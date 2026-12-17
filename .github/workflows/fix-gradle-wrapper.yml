@@ -5,6 +5,11 @@ on:
   repository_dispatch:
     types: [fix-gradle-wrapper]
 
+# The final step commits and pushes the regenerated wrapper checksum,
+# so the job needs write access to repository contents (and nothing else).
+permissions:
+  contents: write
+
 jobs:
   fix-wrapper:
     runs-on: ubuntu-latest
