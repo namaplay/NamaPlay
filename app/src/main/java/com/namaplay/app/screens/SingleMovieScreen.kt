@@ -1,0 +1,1210 @@
+package com.namaplay.app.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
+import androidx.compose.material3.Button
+import com.namaplay.app.ui.theme.GlassCard as Card
+import com.namaplay.app.ui.theme.DialogShape
+import com.namaplay.app.ui.theme.PillShape
+import com.namaplay.app.ui.theme.NamaMotion
+import com.namaplay.app.ui.theme.detailCoverScrim
+import com.namaplay.app.ui.theme.LocalVisualStyle
+import com.namaplay.app.ui.theme.VisualStyle
+import com.namaplay.app.ui.theme.glassBorder
+import com.namaplay.app.ui.theme.glassFill
+import com.namaplay.app.ui.theme.rememberReducedMotion
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
+import com.namaplay.app.R
+import com.namaplay.app.navigation.bottomBarClearance
+import com.namaplay.app.navigation.LocalTvFocusEntry
+import com.namaplay.app.navigation.LocalTvFocusRegistry
+import com.namaplay.app.navigation.tvFocusItem
+import com.namaplay.app.navigation.tvDialogInitialFocus
+import com.namaplay.app.VideoPlayerActivity
+import com.namaplay.app.components.CompactPosterCard
+import com.namaplay.app.components.DetailsCountryFlags
+import com.namaplay.app.components.PosterRowCardWidthPhone
+import com.namaplay.app.components.PosterRowCardWidthTv
+import com.namaplay.app.components.FullscreenImageViewer
+import com.namaplay.app.components.PlaylistChooserDialog
+import com.namaplay.app.components.PosterFavoriteDialogs
+import com.namaplay.app.components.rememberPosterFavorites
+import com.namaplay.app.components.SourceDownloadOptions
+import com.namaplay.app.components.DescriptionDetailsSection
+import com.namaplay.app.components.tvFocusBorder
+import com.namaplay.app.data.model.FavoriteItem
+import com.namaplay.app.data.model.MediaSourceSelection
+import com.namaplay.app.data.model.MovieSourceGroups
+import com.namaplay.app.data.model.formatDuration
+import com.namaplay.app.data.model.Movie
+import com.namaplay.app.data.model.Source
+import com.namaplay.app.utils.formatRating
+import com.namaplay.app.utils.CardDisplaySettings
+import com.namaplay.app.utils.SectionVisibilitySettings
+import com.namaplay.app.utils.CacheUtils
+import com.namaplay.app.utils.DeviceUtils
+import com.namaplay.app.utils.DownloadUtils
+import com.namaplay.app.utils.SimilarTitlesPool
+import com.namaplay.app.utils.SimilarTitlesRanking
+import com.namaplay.app.data.repository.CountryNames
+import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.data.repository.MovieRepository
+import com.namaplay.app.data.repository.embeddedQualitySizePairs
+import com.namaplay.app.data.repository.formatFromSources
+import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.utils.StorageUtils
+import com.namaplay.app.utils.TitleLanguage
+import com.namaplay.app.utils.formatDurationText
+import com.namaplay.app.utils.formatQuality
+import com.namaplay.app.utils.formatYear
+import com.namaplay.app.utils.localizeDigits
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.filled.MovieFilter
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.VideoLibrary
+import com.namaplay.app.components.SectionHeading
+import com.namaplay.app.components.genreChipIcon
+import com.namaplay.app.components.DialogTitle
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SingleMovieScreen(
+    movieId: Int,
+    navController: NavController
+) {
+    // Round 60, item 5: content on the first frame. A card tap
+    // publishes the movie to StorageUtils' in-memory cache before
+    // navigating, so peek it synchronously here (memory only, no
+    // disk) and the enter transition slides in the real page
+    // instead of a loading box that popped into content mid-slide.
+    // A cache miss (deep link, process death) loads the file on IO
+    // — never synchronously on the main thread inside the
+    // transition, as before — and crossfades in below.
+    var movie by remember(movieId) {
+        mutableStateOf(StorageUtils.peekCachedMovie(movieId))
+    }
+    var isLoading by remember(movieId) { mutableStateOf(movie == null) }
+    val context = LocalContext.current
+
+    LaunchedEffect(movieId) {
+        if (movie == null) {
+            movie = withContext(Dispatchers.IO) {
+                StorageUtils.loadMovieFromFile(context, movieId)
+            }
+        }
+        isLoading = false
+    }
+    // The loading back button is replaced with a new one when the file arrives.
+    // Re-attach the remembered focus after that replacement on TV.
+    val focusRegistry = LocalTvFocusRegistry.current
+    val focusEntry = LocalTvFocusEntry.current
+    LaunchedEffect(movie?.id, focusEntry) {
+        if (movie != null && DeviceUtils.isTv(context)) {
+            withFrameNanos { }
+            focusRegistry?.restore(focusEntry)
+        }
+    }
+
+    // Directly render content without Scaffold since it's already in MainScreen's Scaffold.
+    // Round 60, item 5: crossfade loading → content (cache-miss
+    // path only; a cache hit starts on content, so no fade runs).
+    val reducedMotion = rememberReducedMotion()
+    Crossfade(
+        targetState = movie,
+        // Round 63: critically-damped spring crossfade;
+        // duration 0 = snap under reduced motion.
+        animationSpec = NamaMotion.enter(
+            duration = if (reducedMotion) 0 else NamaMotion.Standard),
+        label = "movie-details-load"
+    ) { loadedMovie ->
+    if (loadedMovie != null) {
+        MovieDetailsContent(
+            movie = loadedMovie,
+            navController = navController,
+            onBackClick = { navController.popBackStack() },
+            onPlayClick = { source ->
+                // Launch video player activity
+                VideoPlayerActivity.start(
+                    context, source.url, source.type,
+                    movieId = loadedMovie.id, title = loadedMovie.title,
+                    image = loadedMovie.image,
+                    quality = source.quality, faTitle = loadedMovie.faTitle,
+                    countries = loadedMovie.country
+                )
+            },
+            // Remove any padding from parent Scaffold to use full screen
+            modifier = Modifier.fillMaxSize()
+        )
+    } else {
+        // Show loading or error state
+        Box(
+            modifier = Modifier
+                .fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                IconButton(onClick = { navController.popBackStack() },
+                    modifier = Modifier.tvFocusItem("movie-back", initial = true)
+                        .tvFocusBorder(CircleShape)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back)
+                    )
+                }
+                Text(
+                    text = stringResource(if (isLoading) R.string.loading_movies else R.string.movie_not_found),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
+            }
+        }
+    }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+fun MovieDetailsContent(
+    movie: Movie,
+    onBackClick: () -> Unit,
+    onPlayClick: (Source) -> Unit,
+    modifier: Modifier = Modifier,
+    navController: NavController? = null
+) {
+    val context = LocalContext.current
+    var selectedSource by remember(movie.id) { mutableStateOf<Source?>(null) }
+    var showSourceDialog by remember(movie.id) { mutableStateOf(false) }
+    var downloadSource by remember(movie.id) { mutableStateOf<Source?>(null) }
+    var downloadSources by remember(movie.id) { mutableStateOf<List<Source>>(emptyList()) }
+
+    if (showSourceDialog && selectedSource != null) {
+        SourceOptionsDialog(
+            source = selectedSource!!,
+            onDismiss = { showSourceDialog = false },
+            onPlay = { source ->
+                showSourceDialog = false
+                onPlayClick(source)
+            },
+            showDownloadAndCopy = false,
+            showPlayOptions = true
+        )
+    }
+    downloadSource?.let { source ->
+        SourceDownloadOptions(source) {
+            downloadSource = null
+        }
+    }
+    if (downloadSources.isNotEmpty()) {
+        DownloadMenu(sources = downloadSources,
+            onDismiss = { downloadSources = emptyList() })
+    }
+
+    // Round 25: the watch/download links live in a bottom sheet
+    // opened from the two action buttons above Genres (phone/tablet).
+    // TV keeps the inline section — a bottom sheet has no D-pad focus
+    // model (same reason GenreSelector keeps the dropdown on TV).
+    var linksSheetMode by remember(movie.id) { mutableStateOf<LinksSheetMode?>(null) }
+    val isTv = DeviceUtils.isTv(context)
+    val hasLinks = remember(movie.sources) {
+        MovieSourceGroups.allSources(MovieSourceGroups.forMovie(movie.sources)).isNotEmpty()
+    }
+    linksSheetMode?.let { mode ->
+        MovieLinksBottomSheet(
+            movie = movie,
+            mode = mode,
+            onSourceClick = { source ->
+                selectedSource = source
+                showSourceDialog = true
+            },
+            onDownloadSources = { sources ->
+                if (sources.size == 1) downloadSource = sources.first()
+                else downloadSources = sources
+            },
+            onDismissRequest = { linksSheetMode = null }
+        )
+    }
+
+    // Round 25 (F): similar titles, from the item's own genres via the
+    // existing genre endpoint (/api/movie/by/filtres). Round 43
+    // (item 4): all of the item's genres (at most 5) are pooled and
+    // the pool is ranked by SimilarTitlesRanking (round 59: rarity-
+    // weighted genres, franchise kinship, shared director/cast,
+    // network/country/language, quality/year/runtime closeness,
+    // diversity re-rank — see utils/SimilarTitlesRanking.kt). The
+    // ranker excludes the current item, dedupes, and caps at 10.
+    // Round 61 (item 3): the fetch used to run sequentially inside
+    // one catch-all, so ONE failing genre request discarded the
+    // whole pool and the section vanished as if deleted. Pool
+    // fetching is failure-isolated, parallel and self-widening now
+    // (utils/SimilarTitlesPool.kt), and the ranking is guarded
+    // (rankSimilarMoviesSafely) — the section hides only when the
+    // catalogue returns nothing at all. Null while loading.
+    var similarMovies by remember(movie.id) { mutableStateOf<List<Movie>?>(null) }
+    LaunchedEffect(movie.id) {
+        val repository = MovieRepository(context.applicationContext)
+        val pool = SimilarTitlesPool.fetchPool(
+            genreIds = movie.genres.map { it.id },
+            sourceId = movie.id,
+            idOf = { it.id }
+        ) { genreId ->
+            repository.getMovieBatch(
+                page = 0, genreId = genreId, minItems = 12
+            ).items
+        }
+        // Round 65 (item 4): ranking is CPU work over the whole
+        // pool — it ran on the main thread when the fetch landed,
+        // stalling whatever frame/scroll was in flight.
+        similarMovies = withContext(Dispatchers.Default) {
+            SimilarTitlesRanking.rankSimilarMoviesSafely(movie, pool)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            // Round 54, item 1: navigation-bar clearance inside the
+            // scroll (padding after verticalScroll is scrollable
+            // space), so the last section clears the system buttons
+            // while content draws behind the colourless bar.
+            .padding(bottom = bottomBarClearance()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Movie header with background cover and foreground image
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(300.dp)
+        ) {
+            // Background cover image (blurred)
+            // Round 65 (item 4): decode at display size. Without
+            // size() Coil decoded the full-resolution cover/poster
+            // (often 1920px+) for a 300dp header / 133dp poster —
+            // decode + bitmap upload cost on the open path.
+            val density = LocalDensity.current
+            val coverWidthPx = with(density) {
+                LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+            }
+            val coverHeightPx = with(density) { 300.dp.roundToPx() }
+            Image(
+                painter = rememberAsyncImagePainter(
+                    ImageRequest.Builder(LocalContext.current)
+                        .data(movie.cover)
+                        .size(coverWidthPx, coverHeightPx)
+                        .crossfade(NamaMotion.Fast) // round 62: poster lands fast, no lingering fade
+                        .build()
+                ),
+                contentDescription = null,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
+                contentScale = ContentScale.Crop
+            )
+            
+            // Gradient overlay for better text visibility. Round 43 (E):
+            // in glass styles this is detailCoverScrim(), which fades to the
+            // opaque page background (the old surface gradient left the title
+            // on a busy cover, since the glass surface is only 0.35-0.40
+            // alpha); DEFAULT keeps the old surface gradient exactly.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(detailCoverScrim())
+            )
+            
+            // Row to contain poster and movie details side by side
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                // Foreground movie poster
+                // Tap = full-screen viewer. Long-press no longer shows the
+                // Image Options dialog (round 5): Download image / Copy image
+                // link now live at the top of the viewer itself.
+                // Round 59, item 3 — fixed 2:3 poster box (200dp tall,
+                // ~133dp wide) with centre crop, whatever the source
+                // image's own dimensions: before, only the height was
+                // set and ContentScale.Fit let a square/wide source
+                // render squarer/wider than a natural portrait poster,
+                // squeezing the title column beside it. Crop fills the
+                // box with no distortion; the surfaceVariant fill shows
+                // while loading / on error instead of an empty gap.
+                var showFullscreenImage by remember { mutableStateOf(false) }
+
+                Image(
+                    painter = rememberAsyncImagePainter(
+                        ImageRequest.Builder(LocalContext.current)
+                            .data(movie.image)
+                            .size(
+                                with(density) { 134.dp.roundToPx() },
+                                with(density) { 200.dp.roundToPx() }
+                            )
+                            .crossfade(NamaMotion.Fast) // round 62: poster lands fast, no lingering fade
+                            .build()
+                    ),
+                    contentDescription = TitleLanguage.displayTitle(TitleLanguage.usePersianTitles(), movie.title, movie.faTitle),
+                    modifier = Modifier
+                        .height(200.dp)
+                        .aspectRatio(2f / 3f)
+                        .tvFocusItem("movie-poster")
+                        .tvFocusBorder(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .combinedClickable(
+                            onClick = { showFullscreenImage = true }
+                        ),
+                    contentScale = ContentScale.Crop
+                )
+
+                if (showFullscreenImage) {
+                    FullscreenImageViewer(
+                        imageUrl = movie.image,
+                        title = TitleLanguage.displayTitle(
+                            TitleLanguage.usePersianTitles(), movie.title, movie.faTitle
+                        ),
+                        onClose = { showFullscreenImage = false }
+                    )
+                }
+                
+                // Movie details to the right of the poster
+                Column(
+                    modifier = Modifier
+                        .padding(start = 16.dp)
+                        .weight(1f)
+                ) {
+                    // Movie title. Round 53 (item 7): tapping it copies
+                    // the displayed title (the Persian one when Persian
+                    // titles are on — exactly what is on screen, e.g.
+                    // «جوهر»), with the same Toast feedback as the
+                    // description/link copy actions. Supersedes round
+                    // 5's plain, non-copying text. Layout is unchanged:
+                    // no padding added, the ripple/focus border clip to
+                    // the text bounds. On TV the title joins the focus
+                    // order where it sits (after the poster); the
+                    // existing "movie-title" focus key now has a real
+                    // focusable target.
+                    val displayTitle = TitleLanguage.displayTitle(
+                        TitleLanguage.usePersianTitles(), movie.title, movie.faTitle
+                    )
+                    val copyTitleLabel =
+                        stringResource(R.string.details_header_title_copy_action)
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .tvFocusItem("movie-title")
+                            .tvFocusBorder(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                onClickLabel = copyTitleLabel,
+                                role = Role.Button
+                            ) {
+                                val clipboard = context.getSystemService(
+                                    Context.CLIPBOARD_SERVICE
+                                ) as ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    ClipData.newPlainText(
+                                        context.getString(
+                                            R.string.details_header_title_clipboard_label
+                                        ),
+                                        displayTitle
+                                    )
+                                )
+                                Toast.makeText(
+                                    context,
+                                    R.string.details_header_title_copied,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                    )
+                    
+                    // Country and year. The API sends year 0 when it
+                    // has none (Logan) — "امریکا (0)" is a rendering
+                    // bug, not a year: omit the year when it is not
+                    // positive, and hide the line entirely when there
+                    // is neither a country nor a year.
+                    val yearText = if (movie.year > 0) {
+                        formatYear(movie.year, LanguageUtils.getSavedLanguage(context))
+                    } else null
+                    val countryText = buildString {
+                        if (movie.country.isNotEmpty()) {
+                            // Round 20: API country titles are Persian
+                            // only — localise for EN locale like the
+                            // filter dropdowns and the Search flag row.
+                            append(movie.country.joinToString(", ") {
+                                CountryNames.displayCountry(
+                                    it.title,
+                                    LanguageUtils.getSavedLanguage(context)
+                                )
+                            })
+                        }
+                        if (yearText != null) {
+                            if (isNotEmpty()) append(" ")
+                            append("($yearText)")
+                        }
+                    }
+
+                    if (countryText.isNotBlank()) {
+                        // Round 69, item 4 — flag(s) beside the country/year
+                        // line («مجارستان (۲۰۲۵)»): up to three flags + «+N»,
+                        // names stay in the text. Iran = Lion and Sun image.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            // Round 70, item 2: Advanced toggle can
+                            // hide the header flag(s); the country
+                            // names + year text always stay.
+                            remember(context) { CardDisplaySettings.ensureLoaded(context) }
+                            if (movie.country.isNotEmpty() &&
+                                CardDisplaySettings.showDetailsFlag.value
+                            ) {
+                                DetailsCountryFlags(
+                                    countries = movie.country,
+                                    language = LanguageUtils.getSavedLanguage(context)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = countryText,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // Duration (e.g. "2h 5m"), when the API sends one.
+                    formatDuration(movie.duration)?.let { formattedDuration ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccessTime,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = formatDurationText(
+                                    formattedDuration, LanguageUtils.getSavedLanguage(context)
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    
+                    // Rating
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = stringResource(R.string.content_rating),
+                            tint = Color.Yellow,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        
+                        Spacer(modifier = Modifier.width(8.dp))
+                        
+                        Text(
+                            text = formatRating(movie.imdb, LanguageUtils.getSavedLanguage(context)),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        // The rating's source, stated (round 19): the
+                        // header number is the API's `imdb` field.
+                        if (movie.imdb > 0) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "IMDb",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        // The API sends no vote count, so this only shows when one arrives.
+                        if (movie.votes > 0) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.movie_votes,
+                                    java.text.NumberFormat.getInstance().format(movie.votes)
+                                ).localizeDigits(LanguageUtils.getSavedLanguage(context)),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Back button
+            IconButton(
+                onClick = onBackClick,
+                modifier = Modifier
+                    .tvFocusItem("movie-back", initial = true)
+                    .padding(16.dp)
+                    .align(Alignment.TopStart)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), CircleShape)
+                    .tvFocusBorder(CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            
+            // Favorite button
+            var isFavorite by remember { mutableStateOf(false) }
+            val context = LocalContext.current
+            val movieId = movie.id
+            
+            // Check if movie is already favorite. Round 65
+            // (item 4): on IO — the first favourites load decodes
+            // favorites.json, and this effect runs inside the
+            // enter transition. Later opens hit the in-memory
+            // cache and answer immediately.
+            LaunchedEffect(movieId) {
+                isFavorite = withContext(Dispatchers.IO) {
+                    StorageUtils.isFavorite(context, movieId, "movie")
+                }
+            }
+            val favoriteScope = rememberCoroutineScope()
+            
+            var showRemoveFavoriteDialog by remember { mutableStateOf(false) }
+            // Playlist chooser shown right after the heart saves the item.
+            var showPlaylistChooser by remember { mutableStateOf(false) }
+
+            if (showPlaylistChooser) {
+                PlaylistChooserDialog(
+                    itemId = movie.id,
+                    itemType = "movie",
+                    onDismiss = { showPlaylistChooser = false },
+                    onSaved = { showPlaylistChooser = false }
+                )
+            }
+
+            // Confirmation dialog for removing from favorites
+            if (showRemoveFavoriteDialog) {
+                AlertDialog(
+                    onDismissRequest = { showRemoveFavoriteDialog = false },
+                    title = { DialogTitle(stringResource(R.string.favorite_delete), Icons.Default.Delete, destructive = true) },
+                    text = { Text(stringResource(R.string.remove_favorite_confirm_movie)) },
+                    confirmButton = {
+                        TextButton(
+                            modifier = Modifier.tvFocusBorder(CircleShape),
+                            onClick = {
+                                // Round 65 (item 4): UI first, file
+                                // work on IO (one batched playlist
+                                // write instead of one per playlist).
+                                isFavorite = false
+                                showRemoveFavoriteDialog = false
+                                android.widget.Toast.makeText(context, context.getString(R.string.removed_from_favorites), android.widget.Toast.LENGTH_SHORT).show()
+                                favoriteScope.launch(Dispatchers.IO) {
+                                    StorageUtils.removeFavorite(context, movieId, "movie")
+                                    // Also drop it from every playlist, so no stale
+                                    // membership survives the un-heart.
+                                    StorageUtils.removeFavoriteFromAllGroups(
+                                        context, movieId, "movie"
+                                    )
+                                }
+                            }
+                        ) {
+                            Text(stringResource(R.string.remove))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = { showRemoveFavoriteDialog = false },
+                            modifier = Modifier.tvDialogInitialFocus().tvFocusBorder(CircleShape)
+                        ) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
+                )
+            }
+
+            IconButton(
+                onClick = {
+                    if (isFavorite) {
+                        // Show confirmation dialog instead of directly removing
+                        showRemoveFavoriteDialog = true
+                    } else {
+                        // Convert movie to favorite item with sources
+                        val favoriteItem = FavoriteItem(
+                            id = movie.id,
+                            type = "movie",
+                            title = movie.title,
+                            description = movie.description,
+                            year = movie.year,
+                            imdb = movie.imdb,
+                            rating = movie.rating,
+                            duration = movie.duration,
+                            image = movie.image,
+                            cover = movie.cover,
+                            genres = movie.genres,
+                            country = movie.country,
+                            sources = movie.sources, // Include sources in favorites
+                            faTitle = movie.faTitle,
+                            addedAt = System.currentTimeMillis()
+                        )
+                        // Round 65 (item 4): heart flips at once;
+                        // the favourites file write runs on IO and
+                        // the toast + playlist chooser follow it
+                        // (the chooser needs the item saved first).
+                        isFavorite = true
+                        favoriteScope.launch {
+                            withContext(Dispatchers.IO) {
+                                StorageUtils.saveFavorite(context, favoriteItem)
+                            }
+                            android.widget.Toast.makeText(context, context.getString(R.string.added_to_favorites), android.widget.Toast.LENGTH_SHORT).show()
+                            // Ask which playlist(s) to save it in, instead of
+                            // silently adding it to Favorites only.
+                            showPlaylistChooser = true
+                        }
+                    }
+                },
+                modifier = Modifier.tvFocusItem("movie-favorite")
+                    .padding(16.dp)
+                    .align(Alignment.TopEnd)
+                    .tvFocusBorder(CircleShape)
+            ) {
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = stringResource(R.string.content_favorite),
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+        
+        // Round 25: Watch / Download live here now, above Genres, as
+        // two labelled icon buttons — Play opens the watch links,
+        // Download opens the download links, both in a bottom sheet
+        // with the full link list (quality groups, sizes, per-link
+        // rows). The big inline links section further down is gone on
+        // phone/tablet. Disabled when the movie has no links at all.
+        if (!isTv) {
+            WatchDownloadActionsRow(
+                onWatchClick = { linksSheetMode = LinksSheetMode.Watch },
+                onDownloadClick = { linksSheetMode = LinksSheetMode.Download },
+                watchLabel = stringResource(R.string.player_play),
+                downloadLabel = stringResource(R.string.movie_download_options),
+                watchEnabled = hasLinks,
+                downloadEnabled = hasLinks
+            )
+        }
+
+        // Genres (round 22): the chips show EVERY genre the API
+        // returns for the item — the round-21 denylist that removed
+        // curated rows/collections and country/language rows is
+        // reverted. Round 85, item 1: the one exception is
+        // «چینی ژاپنی» (37), removed UI-wide at Jason's explicit
+        // request (isGenreChip). The section hides entirely when
+        // nothing is left.
+        val chipGenres = movie.genres.filter { GenreTranslations.isGenreChip(it) }
+        if (chipGenres.isNotEmpty()) {
+            // Round 69 (items 1+8): heading icon, same language as
+            // the round-68 filter sections.
+            SectionHeading(
+                text = stringResource(R.string.genres_label),
+                icon = Icons.Default.MovieFilter,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp)
+            )
+
+            // Genre chips scroll horizontally (round 19): round 18
+            // switched this to a FlowRow, but each chip's inner
+            // Box used fillMaxSize() — inside a FlowRow that makes
+            // every chip measure at the full row width, so the
+            // chips stacked one per row on a real phone. The fix
+            // is a LazyRow again (as before round 18) with the
+            // chip sized by its content (no fillMaxSize Box) and
+            // contentPadding at the end, so the last chip is never
+            // clipped mid-text ("Most P") and is always reachable
+            // by scrolling.
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(chipGenres) { genre ->
+                    // Tapping a genre opens its results screen (round 9):
+                    // the route carries the genre id, filtering is by id.
+                    Card(
+                        onClick = { navController?.navigate("genre/${genre.id}") },
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                        ),
+                        shape = PillShape,
+                        modifier = Modifier
+                            .height(32.dp) // Fixed height for consistency
+                            .tvFocusItem("movie-genre-${genre.id}")
+                            .tvFocusBorder(PillShape)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            // Round 20: the Box must fill the card's
+                            // height. M3 Card content is a ColumnScope,
+                            // so a wrap-content Box sits top-aligned in
+                            // the 32dp card and the genre text rendered
+                            // high, not vertically centred. fillMaxHeight
+                            // only fills the Card (the LazyRow item), so
+                            // it cannot stretch the row like round 18's
+                            // FlowRow fillMaxSize did.
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            // Round 69 (item 1): the chip carries the
+                            // same genre/collection icon as the
+                            // round-68 filter (genreChipIcon), tinted
+                            // to the chip's own content colour.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = genreChipIcon(genre.title),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    // Genre titles come from the API in Persian
+                                    // only; translate for display in EN locale.
+                                    text = GenreTranslations.displayGenre(
+                                        genre.title,
+                                        LanguageUtils.getSavedLanguage(LocalContext.current)
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        // Description (round 14): labelled fields as cards, ordered by
+        // importance, with the plot in its own expandable card. The copy
+        // button stays pinned at the top of the section and copies
+        // the full description as clean ordered text (round 58). Format fallback (round 16): items whose
+        // description has no "فرمت:" line still show their container
+        // format, derived from the source URLs.
+        // Set layout direction to RTL for the description text
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            DescriptionDetailsSection(
+                description = movie.description,
+                fallbackFormat = remember(movie.sources) {
+                    formatFromSources(movie.sources)
+                },
+                fallbackPairs = remember(movie.sources) {
+                    movie.sources.embeddedQualitySizePairs()
+                },
+                sourceQualities = remember(movie.sources) {
+                    movie.sources.map { it.quality }
+                },
+                headerRating = movie.imdb,
+                // Round 58, item 8: «خلاصه فیلم» plot heading.
+                isSeries = false,
+                // Round 58, item 7: heads the copied description,
+                // exactly as shown in the header above.
+                copyTitle = TitleLanguage.displayTitle(
+                    TitleLanguage.usePersianTitles(), movie.title, movie.faTitle
+                ),
+                modifier = Modifier
+                    .padding(start = 16.dp, end = 16.dp)
+                    .fillMaxWidth()
+            )
+        }
+        // Round 25 (F): similar titles sit below Description. The
+        // section hides while loading, and after loading only when
+        // the catalogue returned nothing at all (round 61, item 3:
+        // the pool fetch is failure-isolated and self-widening, so
+        // a single failed genre request can no longer hide it).
+        // Round 71, item 7: user can hide Similar titles in
+        // Settings → Advanced → Section display (default shown).
+        remember(context) { SectionVisibilitySettings.ensureLoaded(context) }
+        if (SectionVisibilitySettings.showSimilarTitles.value &&
+            !similarMovies.isNullOrEmpty()) {
+            SimilarMoviesSection(
+                movies = similarMovies!!,
+                navController = navController
+            )
+        }
+
+        // Round 25: the inline links section moved to the bottom
+        // sheet above (phone/tablet). TV keeps it inline — a bottom
+        // sheet has no D-pad focus model.
+        if (isTv) {
+            MovieLinksSection(
+                movie = movie,
+                onSourceClick = { source ->
+                    selectedSource = source
+                    showSourceDialog = true
+                },
+                onDownloadSources = { sources ->
+                    if (sources.size == 1) downloadSource = sources.first()
+                    else downloadSources = sources
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+/**
+ * Round 78, item 7 — one option row of [SourceOptionsDialog]
+ * (shared by movie and series). In glass styles primaryContainer
+ * is transparent (round 11) and secondaryContainer only has a
+ * fill when a card colour is picked, so «پخش در نماپلی» was bare
+ * text with no frame next to the framed VLC/MX/KM pills in
+ * Jason's screenshot. Glass now gives every option the same
+ * neutral glass fill + faint border as DownloadOptionsDialog's
+ * actions (round 48); DEFAULT keeps each option's legacy
+ * container/content colours exactly. [emphasised] (Play in
+ * NamaPlay) only bolds the label — same pill, primary emphasis.
+ */
+@Composable
+private fun SourceOptionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconDescription: String?,
+    label: String,
+    legacyContainer: androidx.compose.ui.graphics.Color,
+    legacyContent: androidx.compose.ui.graphics.Color,
+    emphasised: Boolean = false,
+    elevation: androidx.compose.material3.ButtonElevation? = null,
+    // The Download option's solid primary fill is already framed
+    // in every style, so it keeps it in glass too; only the
+    // container-coloured options (transparent in glass) go neutral.
+    neutralInGlass: Boolean = true
+) {
+    val glass = LocalVisualStyle.current != VisualStyle.DEFAULT && neutralInGlass
+    val shape = RoundedCornerShape(16.dp)
+    Button(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().tvFocusBorder(shape)
+            .then(if (glass) Modifier.glassBorder(shape) else Modifier),
+        shape = shape,
+        elevation = elevation,
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = if (glass)
+                glassFill(MaterialTheme.colorScheme.surfaceVariant)
+            else legacyContainer,
+            contentColor = if (glass) MaterialTheme.colorScheme.onSurface
+            else legacyContent
+        )
+    ) {
+        Icon(imageVector = icon, contentDescription = iconDescription,
+            modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label, fontWeight = if (emphasised) FontWeight.Bold else null)
+    }
+}
+
+@Composable
+fun SourceOptionsDialog(
+    source: Source,
+    onDismiss: () -> Unit,
+    onPlay: (Source) -> Unit,
+    showDownloadAndCopy: Boolean = true,
+    showPlayOptions: Boolean = false
+) {
+    var showDownloadOptions by remember(source.url) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val language = LanguageUtils.getSavedLanguage(context)
+    // Round 13: file size from the description's "حجم:" line, when known.
+    val sizeSuffix = CacheUtils.formatSourceSize(source, language)
+        ?.let { " · $it" }.orEmpty()
+    if (showDownloadOptions) {
+        SourceDownloadOptions(source, onDismiss)
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = (source.quality.trim().takeIf { MediaSourceSelection.hasNamedQuality(it) }
+                    ?.let { formatQuality(it, language) }
+                    ?: stringResource(R.string.movie_direct_link_title)) + sizeSuffix,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = { Text(stringResource(R.string.movie_quality_action_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (showDownloadAndCopy) {
+                    SourceOptionButton(
+                        onClick = { showDownloadOptions = true },
+                        modifier = Modifier.tvDialogInitialFocus(),
+                        icon = Icons.Default.Download,
+                        iconDescription = stringResource(R.string.download),
+                        label = stringResource(R.string.movie_download_options),
+                        legacyContainer = MaterialTheme.colorScheme.primary,
+                        legacyContent = MaterialTheme.colorScheme.onPrimary,
+                        elevation = androidx.compose.material3.ButtonDefaults
+                            .elevatedButtonElevation(),
+                        neutralInGlass = false
+                    )
+                }
+                
+                SourceOptionButton(
+                    onClick = { onPlay(source) },
+                    modifier = if (!showDownloadAndCopy)
+                        Modifier.tvDialogInitialFocus() else Modifier,
+                    icon = Icons.Default.PlayArrow,
+                    iconDescription = stringResource(R.string.movie_play_in_app),
+                    label = stringResource(R.string.movie_play_in_app),
+                    legacyContainer = MaterialTheme.colorScheme.primaryContainer,
+                    legacyContent = MaterialTheme.colorScheme.onPrimaryContainer,
+                    emphasised = true
+                )
+
+                if (showPlayOptions) {
+                    SectionHeading(
+                        text = stringResource(R.string.download_options_play),
+                        icon = Icons.Default.PlayCircle
+                    )
+                    SourceOptionButton(
+                        onClick = { DownloadUtils.openWithVLC(context, source.url); onDismiss() },
+                        icon = Icons.Default.PlayArrow,
+                        iconDescription = null,
+                        label = stringResource(R.string.download_options_vlc),
+                        legacyContainer = MaterialTheme.colorScheme.secondaryContainer,
+                        legacyContent = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    SourceOptionButton(
+                        onClick = { DownloadUtils.openWithMXPlayer(context, source.url); onDismiss() },
+                        icon = Icons.Default.PlayArrow,
+                        iconDescription = null,
+                        label = stringResource(R.string.download_options_mx),
+                        legacyContainer = MaterialTheme.colorScheme.secondaryContainer,
+                        legacyContent = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    SourceOptionButton(
+                        onClick = { DownloadUtils.openWithKMPlayer(context, source.url); onDismiss() },
+                        icon = Icons.Default.PlayArrow,
+                        iconDescription = null,
+                        label = stringResource(R.string.download_options_km),
+                        legacyContainer = MaterialTheme.colorScheme.secondaryContainer,
+                        legacyContent = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+
+                if (showDownloadAndCopy) {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText(
+                        context.getString(R.string.movie_links_clipboard), source.url.trim()))
+                    Toast.makeText(context, context.resources.getQuantityString(
+                        R.plurals.movie_links_copied, 1, 1)
+                        .localizeDigits(LanguageUtils.getSavedLanguage(context)),
+                        Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }, modifier = Modifier.fillMaxWidth()
+                    .tvFocusBorder(RoundedCornerShape(16.dp))
+                    .glassBorder(RoundedCornerShape(16.dp)),
+                    shape = RoundedCornerShape(16.dp),
+                    // Round 78, item 7 sweep: framed like the other
+                    // options in glass; DEFAULT keeps the plain
+                    // text-button look (transparent container).
+                    colors = androidx.compose.material3.ButtonDefaults
+                        .textButtonColors(
+                            containerColor =
+                                if (LocalVisualStyle.current != VisualStyle.DEFAULT)
+                                    glassFill(
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                else androidx.compose.ui.graphics.Color.Transparent,
+                            contentColor =
+                                if (LocalVisualStyle.current != VisualStyle.DEFAULT)
+                                    MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.primary
+                        )) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null,
+                        modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.download_options_copy_link))
+                }
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().tvFocusBorder(RoundedCornerShape(16.dp)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        },
+        // Round 10: no explicit fill — GlassAlertDialog's defaults apply
+        // (glassDialogColor: 0.78 floor in glass, surface in DEFAULT) and
+        // its tonal elevation is forced to 0 in glass styles, so the
+        // dialog is one uniform glass surface, not a solid panel with an
+        // accent tint wash on top.
+        shape = DialogShape
+    )
+}
+
+
+fun openUrl(context: Context, url: String) {
+    DownloadUtils.openUrl(context, url)
+}
+
+// Round 25 (F): "Similar titles" carousel below Description. The
+// header uses R.string.similar_titles. The cards are the same
+// CompactPosterCard the grids and rows use (same size as the Home
+// carousel rows), and tapping one saves it to
+// file first, then navigates — details screens load only from file
+// (round-14 lesson, same order as GenreResultsScreen).
+@Composable
+private fun SimilarMoviesSection(
+    movies: List<Movie>,
+    navController: NavController?
+) {
+    val context = LocalContext.current
+    val title = stringResource(R.string.similar_titles)
+    // Round 58, item 10: wider row cards, same as Home (was 170/140dp).
+    val posterWidth = if (DeviceUtils.isTv(context)) PosterRowCardWidthTv
+        else PosterRowCardWidthPhone
+    // Round 42, item 4 — long-press favourite menu on the similar
+    // cards, the same round-9 behaviour as Home / Explore (same menu,
+    // same strings, same dialogs, no new strings). Phone: long-press;
+    // TV: MENU key or held OK (CompactPosterCard's TV key handler,
+    // same convention as ContinueWatchingCard). The dialogs render
+    // unconditionally — on TV too — so the remove-confirm and the
+    // playlist chooser exist wherever the menu can open.
+    val posterFavorites = rememberPosterFavorites()
+    PosterFavoriteDialogs(posterFavorites)
+    // Round 61, item 3: one root Column for header + row (the
+    // series twin sits in a LazyColumn item, where two roots
+    // overlap; both sections share the same shape now).
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Round 69 (item 8): «عناوین مشابه» heading icon.
+    SectionHeading(
+        text = title,
+        icon = Icons.Default.VideoLibrary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp)
+    )
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items(movies, key = { it.id }) { similar ->
+            Box(Modifier.width(posterWidth)) {
+                CompactPosterCard(
+                    title = similar.title, image = similar.image,
+                    imdb = similar.imdb, year = similar.year,
+                    typeLabel = stringResource(R.string.card_movie),
+                    focusKey = "similar-movie-${similar.id}",
+                    faTitle = similar.faTitle, countries = similar.country,
+                    favoriteMenu = posterFavorites.menuFor(similar),
+                    onClick = {
+                        StorageUtils.saveMovieToFile(context, similar)
+                        navController?.navigate("single_movie/${similar.id}")
+                    }
+                )
+            }
+        }
+    }
+    }
+}
+
