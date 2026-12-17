@@ -8,18 +8,73 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+/**
+ * App version.
+ *
+ * The version can be injected from CI (GitHub Actions) so the installed APK
+ * always reports the same version as the release tag used for the build:
+ *
+ *   ./gradlew assembleRelease -PappVersionName=v2.3.0
+ *
+ * When no property is provided (local builds) the fallback below is used.
+ */
+val fallbackVersionName = "2.85.0"
+
+val resolvedVersionName: String = (project.findProperty("appVersionName") as String?)
+    ?.trim()
+    ?.removePrefix("v")
+    ?.removePrefix("V")
+    ?.takeIf { it.isNotBlank() }
+    ?: fallbackVersionName
+
+/**
+ * Derive a monotonically increasing versionCode from the version name
+ * (e.g. 2.3.1 -> 20301). Can also be overridden with -PappVersionCode=123
+ * (the release workflow computes the same value and passes it explicitly).
+ *
+ * Public-release renumbering: Jason's local builds reached 2.85.0
+ * (versionCode 28500), but the first public GitHub release restarts
+ * numbering at v1.0.0. A plain semver-derived code for 1.0.0 (10000)
+ * would be LOWER than the installed 28500, so Android would refuse it
+ * as a downgrade. The public 1.x line therefore carries a +30000
+ * offset: code = 30000 + (major * 10000 + minor * 100 + patch), i.e.
+ * 1.0.0 -> 40000, 1.0.1 -> 40001, 1.2.3 -> 40203 — monotonic across
+ * the whole 1.x line and always above 28500, so public releases
+ * install in place over local 2.85.0. The offset applies ONLY when
+ * major == 1; every other major keeps the plain derivation, so the
+ * local fallback 2.85.0 stays exactly 28500 (never bumped). Before
+ * any future public 2.x line this scheme must be extended first —
+ * plain 2.x codes would fall below the offset 1.x codes.
+ * The release workflow writes the computed code into the release
+ * body as a "Version code: N" line, which the in-app update check
+ * parses to compare codes instead of version names (AppUpdate.kt).
+ */
+val resolvedVersionCode: Int = (project.findProperty("appVersionCode") as String?)
+    ?.trim()
+    ?.toIntOrNull()
+    ?: run {
+        val parts = resolvedVersionName
+            .split(".", "-")
+            .mapNotNull { it.filter { c -> c.isDigit() }.toIntOrNull() }
+        val major = parts.getOrNull(0) ?: 1
+        val minor = parts.getOrNull(1) ?: 0
+        val patch = parts.getOrNull(2) ?: 0
+        val semverCode = (major * 10000) + (minor * 100) + patch
+        if (major == 1) 30000 + semverCode else semverCode
+    }
+
 android {
-    namespace = "com.pira.ccloud"
+    namespace = "com.namaplay.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.pira.ccloud"
-        // Supported Android versions: Android 8.0 (API 24) and higher
-        // Android 7.0 (API 23) and earlier are not supported
+        applicationId = "com.namaplay.app"
+        // Supported Android versions: Android 7.0 (API 24) and higher
+        // Android 6.0 (API 23) and earlier are not supported
         minSdk = 24
         targetSdk = 36
-        versionCode = 21
-        versionName = "2.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -74,13 +129,17 @@ android {
         }
     }
     
-    splits {
-        abi {
-            isEnable = true
-            isUniversalApk = true
+    // Name the single release APK "app-universal-release.apk" so the
+    // existing CI release workflow keeps working with one APK output
+    applicationVariants.all {
+        outputs.all {
+            val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            if (buildType.name == "release") {
+                output.outputFileName = "app-universal-release.apk"
+            }
         }
     }
-    
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -134,7 +193,12 @@ dependencies {
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.accompanist.systemuicontroller)
+    // Round 43 (E): Haze — real backdrop blur for the floating bottom nav
+    // pill in glass styles (see ui/theme/HazeGlass.kt). 1.1.1 pinned in
+    // libs.versions.toml: Haze >= 1.2.0 needs Kotlin 2.1 metadata.
+    implementation(libs.haze.android)
     implementation(libs.coil.compose)
+    implementation(libs.coil.svg) // Round 22 (G): SVG Live TV logos
     
     // ExoPlayer for video playback
     implementation("androidx.media3:media3-exoplayer:1.4.1")
@@ -151,12 +215,30 @@ dependencies {
     
     // ViewModel
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+
+    // App lock: device biometric / device-credential prompt (BiometricPrompt).
+    // 1.2.0-alpha05 is the newest release; the stable 1.1.0 has no
+    // PromptInfo.setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL),
+    // which the lock needs, so the alpha is required. It also pulls in
+    // androidx.fragment, which is what makes FragmentActivity (the
+    // BiometricPrompt host) available to MainActivity/VideoPlayerActivity.
+    implementation("androidx.biometric:biometric:1.2.0-alpha05")
+
+    // App lock: ProcessLifecycleOwner for app foreground/background detection.
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     
     // Leanback for TV support
     implementation(libs.androidx.leanback)
     implementation(libs.androidx.leanback.preference)
+
+    // Round 48 (item 5): WorkManager periodic check for new episodes of
+    // followed series (device-only local notifications, no push service).
+    implementation(libs.androidx.work.runtime.ktx)
     
     testImplementation(libs.junit)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
