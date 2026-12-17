@@ -1,0 +1,341 @@
+package com.namaplay.app.data.repository
+
+import com.namaplay.app.data.model.TvChannel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * Repository for fetching and parsing live TV channels from the
+ * iptv-org public playlists (https://github.com/iptv-org/iptv).
+ */
+class IptvRepository {
+
+    companion object {
+        // Default playlist: Persian language channels
+        const val PERSIAN_PLAYLIST_URL = "https://iptv-org.github.io/iptv/languages/fas.m3u"
+
+        // Grouped by country
+        const val COUNTRY_PLAYLIST_URL = "https://iptv-org.github.io/iptv/index.country.m3u"
+
+        // Grouped by category
+        const val CATEGORY_PLAYLIST_URL = "https://iptv-org.github.io/iptv/index.m3u"
+
+        // Simple in-memory cache so switching tabs doesn't re-download
+        // playlists. Concurrent: playlist fetches run on IO threads and
+        // can race (country + category pickers, tab switches).
+        private val cache = ConcurrentHashMap<String, List<TvChannel>>()
+
+        /**
+         * Emoji flag for a country name used by iptv-org group-titles.
+         * Falls back to a generic globe if the country is unknown.
+         *
+         * Round 67, item 1: Iran returns "" — its flag is the bundled
+         * Lion and Sun image, rendered by CountryFlagLabel
+         * (components/CountryFlag.kt), never the 🇮🇷 emoji (Islamic
+         * Republic emblem). Returning empty here means a call site
+         * that still concatenates flagFor into a string shows just
+         * the country name instead of the wrong flag.
+         */
+        fun flagFor(country: String): String =
+            if (CountryNames.isIranName(country)) ""
+            else COUNTRY_FLAGS[country] ?: "\uD83C\uDF10" // 🌐
+
+        /**
+         * Localised display name for an iptv-org country group-title.
+         *
+         * The playlists (index.country.m3u) carry English country names only
+         * (190 distinct values, verified live 2026-12-07). In FA locale the
+         * real Persian country name is used, resolved through
+         * [java.util.Locale] display names (CLDR data, no hardcoded list of
+         * ~190 translations): English name -> ISO code -> Persian name.
+         * "International" / "Undefined" are not countries and are handled
+         * explicitly. Unknown names fall back to the raw English value.
+         * In EN locale the name is returned unchanged.
+         */
+        fun displayCountryName(country: String, language: String): String {
+            if (language != "fa") return country
+            when (country.trim()) {
+                "International" -> return "بین‌المللی"
+                "Undefined" -> return "تعریف‌نشده"
+            }
+            val code = ENGLISH_NAME_TO_ISO[country.trim()] ?: return country
+            return try {
+                java.util.Locale("", code).getDisplayCountry(java.util.Locale("fa"))
+                    .takeIf { it.isNotBlank() } ?: country
+            } catch (_: Exception) {
+                country
+            }
+        }
+
+        /**
+         * Localised display name for an iptv-org category group-title.
+         *
+         * Category group-titles (index.m3u, languages/fas.m3u) are English,
+         * a closed set of ~29 base categories, sometimes joined with ';'
+         * ("Animation;Kids"). Each segment is translated via [CATEGORY_FA]
+         * and re-joined with "، " in FA locale; unknown segments are left
+         * as-is. In EN locale the value is returned unchanged.
+         */
+        fun displayCategoryName(category: String, language: String): String {
+            if (language != "fa") return category
+            return category.split(';').joinToString("، ") { segment ->
+                val name = segment.trim()
+                CATEGORY_FA[name] ?: name
+            }
+        }
+
+        /** English country name -> ISO 3166 code, built from Locale data. */
+        private val ENGLISH_NAME_TO_ISO: Map<String, String> by lazy {
+            val map = mutableMapOf<String, String>()
+            for (code in java.util.Locale.getISOCountries()) {
+                val name = java.util.Locale("", code)
+                    .getDisplayCountry(java.util.Locale.ENGLISH)
+                if (name.isNotBlank()) map[name] = code
+            }
+            // iptv-org spellings that CLDR display names do not match
+            // (CLDR: "Côte d'Ivoire", "Czechia", "Cabo Verde", "Türkiye",
+            // "Congo - Kinshasa"/"Congo - Brazzaville", "Hong Kong SAR China",
+            // "Macao SAR China", "Réunion", "Curaçao", "St. Kitts & Nevis",
+            // "St. Lucia", "St. Vincent & Grenadines", "Caribbean Netherlands",
+            // "Vatican", "Palestine, State of", "Myanmar (Burma)",
+            // "Antigua & Barbuda", "Bosnia & Herzegovina", "Trinidad & Tobago";
+            // "Kosovo" has no ISO 3166 code (XK is user-assigned), so
+            // getISOCountries() never yields it).
+            map.putAll(
+                mapOf(
+                    "Ivory Coast" to "CI", "Czech Republic" to "CZ", "Cape Verde" to "CV",
+                    "Turkey" to "TR", "Turkiye" to "TR",
+                    "Democratic Republic of the Congo" to "CD",
+                    "Republic of the Congo" to "CG",
+                    "Hong Kong" to "HK", "Macao" to "MO", "Reunion" to "RE",
+                    "Curacao" to "CW",
+                    "Saint Kitts and Nevis" to "KN", "Saint Lucia" to "LC",
+                    "Saint Vincent and the Grenadines" to "VC",
+                    "Bonaire" to "BQ", "Vatican City" to "VA",
+                    "Palestine" to "PS", "Myanmar" to "MM",
+                    "Antigua and Barbuda" to "AG", "Bosnia and Herzegovina" to "BA",
+                    "Trinidad and Tobago" to "TT", "Kosovo" to "XK"
+                )
+            )
+            map
+        }
+
+        /** Base iptv-org category -> Persian name (closed set, live 2026-12-07). */
+        private val CATEGORY_FA: Map<String, String> = mapOf(
+            "Animation" to "انیمیشن", "Auto" to "خودرو", "Business" to "کسب‌وکار",
+            "Classic" to "کلاسیک", "Comedy" to "کمدی", "Cooking" to "آشپزی",
+            "Culture" to "فرهنگ", "Documentary" to "مستند", "Education" to "آموزش",
+            "Entertainment" to "سرگرمی", "Family" to "خانوادگی", "General" to "عمومی",
+            "Interactive" to "تعاملی", "Kids" to "کودکان", "Legislative" to "قانون‌گذاری",
+            "Lifestyle" to "سبک زندگی", "Movies" to "فیلم‌ها", "Music" to "موسیقی",
+            "News" to "اخبار", "Outdoor" to "فضای باز", "Public" to "دسترسی عمومی",
+            "Relax" to "آرامش", "Religious" to "مذهبی", "Science" to "علمی",
+            "Series" to "سریال‌ها", "Shop" to "خرید", "Sports" to "ورزشی",
+            "Travel" to "سفر", "Undefined" to "تعریف‌نشده", "Weather" to "هواشناسی"
+        )
+
+        private val COUNTRY_FLAGS: Map<String, String> = mapOf(
+            "Afghanistan" to "🇦🇫", "Albania" to "🇦🇱", "Algeria" to "🇩🇿", "Andorra" to "🇦🇩",
+            "Angola" to "🇦🇴", "Antigua and Barbuda" to "🇦🇬", "Argentina" to "🇦🇷", "Armenia" to "🇦🇲",
+            "Aruba" to "🇦🇼", "Australia" to "🇦🇺", "Austria" to "🇦🇹", "Azerbaijan" to "🇦🇿",
+            "Bahamas" to "🇧🇸", "Bahrain" to "🇧🇭", "Bangladesh" to "🇧🇩", "Barbados" to "🇧🇧",
+            "Belarus" to "🇧🇾", "Belgium" to "🇧🇪", "Belize" to "🇧🇿", "Benin" to "🇧🇯",
+            "Bolivia" to "🇧🇴", "Bonaire" to "🇧🇶", "Bosnia and Herzegovina" to "🇧🇦", "Brazil" to "🇧🇷",
+            "British Virgin Islands" to "🇻🇬", "Brunei" to "🇧🇳", "Bulgaria" to "🇧🇬", "Burkina Faso" to "🇧🇫",
+            "Burundi" to "🇧🇮", "Cambodia" to "🇰🇭", "Cameroon" to "🇨🇲", "Canada" to "🇨🇦", "Cape Verde" to "🇨🇻",
+            "Chad" to "🇹🇩", "Chile" to "🇨🇱", "China" to "🇨🇳", "Colombia" to "🇨🇴",
+            "Comoros" to "🇰🇲", "Costa Rica" to "🇨🇷", "Croatia" to "🇭🇷", "Cuba" to "🇨🇺",
+            "Curacao" to "🇨🇼", "Cyprus" to "🇨🇾", "Czech Republic" to "🇨🇿",
+            "Democratic Republic of the Congo" to "🇨🇩", "Denmark" to "🇩🇰", "Dominica" to "🇩🇲",
+            "Dominican Republic" to "🇩🇴", "Ecuador" to "🇪🇨", "Egypt" to "🇪🇬", "El Salvador" to "🇸🇻",
+            "Equatorial Guinea" to "🇬🇶", "Eritrea" to "🇪🇷", "Estonia" to "🇪🇪", "Ethiopia" to "🇪🇹",
+            "Fiji" to "🇫🇯", "Finland" to "🇫🇮", "France" to "🇫🇷", "French Guiana" to "🇬🇫",
+            "French Polynesia" to "🇵🇫", "Gabon" to "🇬🇦", "Gambia" to "🇬🇲", "Georgia" to "🇬🇪",
+            "Germany" to "🇩🇪", "Ghana" to "🇬🇭", "Greece" to "🇬🇷", "Greenland" to "🇬🇱",
+            "Grenada" to "🇬🇩", "Guadeloupe" to "🇬🇵", "Guam" to "🇬🇺", "Guatemala" to "🇬🇹",
+            "Guernsey" to "🇬🇬", "Guinea" to "🇬🇳", "Guinea-Bissau" to "🇬🇼", "Guyana" to "🇬🇾",
+            "Haiti" to "🇭🇹", "Honduras" to "🇭🇳", "Hong Kong" to "🇭🇰", "Hungary" to "🇭🇺",
+            "Iceland" to "🇮🇸", "India" to "🇮🇳", "Indonesia" to "🇮🇩", "International" to "🌍",
+            // No "Iran" entry: Lion and Sun image, never 🇮🇷 (round 67).
+            "Iraq" to "🇮🇶", "Ireland" to "🇮🇪", "Israel" to "🇮🇱",
+            "Italy" to "🇮🇹", "Ivory Coast" to "🇨🇮", "Jamaica" to "🇯🇲", "Japan" to "🇯🇵",
+            "Jersey" to "🇯🇪", "Jordan" to "🇯🇴", "Kazakhstan" to "🇰🇿", "Kenya" to "🇰🇪",
+            "Kiribati" to "🇰🇮", "Kosovo" to "🇽🇰", "Kuwait" to "🇰🇼", "Kyrgyzstan" to "🇰🇬",
+            "Laos" to "🇱🇦", "Latvia" to "🇱🇻", "Lebanon" to "🇱🇧", "Lesotho" to "🇱🇸",
+            "Liberia" to "🇱🇷", "Libya" to "🇱🇾", "Liechtenstein" to "🇱🇮", "Lithuania" to "🇱🇹",
+            "Luxembourg" to "🇱🇺", "Macao" to "🇲🇴", "Madagascar" to "🇲🇬", "Malawi" to "🇲🇼",
+            "Malaysia" to "🇲🇾", "Maldives" to "🇲🇻", "Mali" to "🇲🇱", "Malta" to "🇲🇹",
+            "Martinique" to "🇲🇶", "Mauritania" to "🇲🇷", "Mauritius" to "🇲🇺", "Mexico" to "🇲🇽",
+            "Moldova" to "🇲🇩", "Monaco" to "🇲🇨", "Mongolia" to "🇲🇳", "Montenegro" to "🇲🇪",
+            "Montserrat" to "🇲🇸", "Morocco" to "🇲🇦", "Mozambique" to "🇲🇿", "Myanmar" to "🇲🇲",
+            "Namibia" to "🇳🇦", "Nepal" to "🇳🇵", "Netherlands" to "🇳🇱", "New Caledonia" to "🇳🇨",
+            "New Zealand" to "🇳🇿", "Nicaragua" to "🇳🇮", "Niger" to "🇳🇪", "Nigeria" to "🇳🇬", "North Korea" to "🇰🇵",
+            "North Macedonia" to "🇲🇰", "Norway" to "🇳🇴", "Oman" to "🇴🇲", "Pakistan" to "🇵🇰",
+            "Palestine" to "🇵🇸", "Panama" to "🇵🇦", "Papua New Guinea" to "🇵🇬", "Paraguay" to "🇵🇾",
+            "Peru" to "🇵🇪", "Philippines" to "🇵🇭", "Poland" to "🇵🇱", "Portugal" to "🇵🇹",
+            "Puerto Rico" to "🇵🇷", "Qatar" to "🇶🇦", "Republic of the Congo" to "🇨🇬",
+            "Reunion" to "🇷🇪", "Romania" to "🇷🇴", "Russia" to "🇷🇺", "Rwanda" to "🇷🇼",
+            "Saint Kitts and Nevis" to "🇰🇳", "Saint Lucia" to "🇱🇨",
+            "Saint Vincent and the Grenadines" to "🇻🇨", "Samoa" to "🇼🇸", "San Marino" to "🇸🇲",
+            "Saudi Arabia" to "🇸🇦", "Senegal" to "🇸🇳", "Serbia" to "🇷🇸", "Seychelles" to "🇸🇨",
+            "Sierra Leone" to "🇸🇱", "Singapore" to "🇸🇬", "Sint Maarten" to "🇸🇽",
+            "Slovakia" to "🇸🇰", "Slovenia" to "🇸🇮", "Somalia" to "🇸🇴", "South Africa" to "🇿🇦",
+            "South Korea" to "🇰🇷", "South Sudan" to "🇸🇸", "Spain" to "🇪🇸", "Sri Lanka" to "🇱🇰",
+            "Sudan" to "🇸🇩", "Suriname" to "🇸🇷", "Sweden" to "🇸🇪", "Switzerland" to "🇨🇭",
+            "Syria" to "🇸🇾", "Taiwan" to "🇹🇼", "Tajikistan" to "🇹🇯", "Tanzania" to "🇹🇿",
+            "Thailand" to "🇹🇭", "Togo" to "🇹🇬", "Tonga" to "🇹🇴", "Trinidad and Tobago" to "🇹🇹",
+            "Tunisia" to "🇹🇳", "Turkiye" to "🇹🇷", "Turkey" to "🇹🇷", "Turkmenistan" to "🇹🇲",
+            "Uganda" to "🇺🇬", "Ukraine" to "🇺🇦", "Undefined" to "🌐",
+            "United Arab Emirates" to "🇦🇪", "United Kingdom" to "🇬🇧", "United States" to "🇺🇸",
+            "Uruguay" to "🇺🇾", "Uzbekistan" to "🇺🇿", "Vanuatu" to "🇻🇺", "Vatican City" to "🇻🇦",
+            "Venezuela" to "🇻🇪", "Vietnam" to "🇻🇳", "Western Sahara" to "🇪🇭", "Yemen" to "🇾🇪",
+            "Zambia" to "🇿🇲", "Zimbabwe" to "🇿🇼"
+        )
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        // Whole-call budget: a drip-feeding server must not hold a
+        // playlist load (and its spinner) open indefinitely.
+        .callTimeout(90, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    /**
+     * Fetch and parse an M3U playlist into a list of [TvChannel].
+     * Results are cached in memory for the lifetime of the process.
+     */
+    suspend fun getChannels(playlistUrl: String, forceRefresh: Boolean = false): List<TvChannel> {
+        if (!forceRefresh) {
+            cache[playlistUrl]?.let { return it }
+        }
+        return withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(playlistUrl)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) NamaPlay/2.56.0")
+                .build()
+            // Round 65, item 2: same shared retry policy as the
+            // catalogue (transient timeout/reset/408/429/5xx retry
+            // with backoff, genuine 4xx fails at once, cancellation
+            // never surfaces as an error and really cancels the
+            // download). Parsing stays outside the retry.
+            val body = retryTransientNetwork {
+                val result = client.newCall(request).executeCancellableBodyString()
+                if (result.code !in 200..299) {
+                    throw HttpStatusException(result.code, result.retryAfterMs)
+                }
+                result.body?.takeIf { it.isNotBlank() }
+                    ?: throw java.io.IOException("Empty playlist response")
+            }
+            val channels = parseM3u(body)
+            if (channels.isNotEmpty()) {
+                cache[playlistUrl] = channels
+            }
+            channels
+        }
+    }
+
+    /**
+     * Parses an extended M3U playlist. Supports:
+     *  - #EXTINF attributes: tvg-id, tvg-logo, group-title, http-user-agent, http-referrer
+     *  - #EXTVLCOPT:http-user-agent / http-referrer directives
+     */
+    fun parseM3u(content: String): List<TvChannel> {
+        val channels = ArrayList<TvChannel>(4096)
+        var name = ""
+        var logo = ""
+        var group = ""
+        var tvgId = ""
+        var userAgent: String? = null
+        var referer: String? = null
+        var pendingInfo = false
+        var index = 0
+
+        for (rawLine in content.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            when {
+                line.startsWith("#EXTINF", ignoreCase = true) -> {
+                    tvgId = extractAttr(line, "tvg-id")
+                    logo = extractAttr(line, "tvg-logo")
+                    group = extractAttr(line, "group-title")
+                    userAgent = extractAttr(line, "http-user-agent").ifEmpty { null }
+                    referer = extractAttr(line, "http-referrer").ifEmpty { null }
+                    name = extInfName(line)
+                    pendingInfo = true
+                }
+                line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
+                    val opt = line.removePrefix("#EXTVLCOPT:")
+                    when {
+                        opt.startsWith("http-user-agent=", ignoreCase = true) ->
+                            userAgent = opt.substringAfter('=').trim().ifEmpty { null }
+                        opt.startsWith("http-referrer=", ignoreCase = true) ->
+                            referer = opt.substringAfter('=').trim().ifEmpty { null }
+                    }
+                }
+                line.startsWith("#") -> {
+                    // Other directives (#EXTM3U, #EXTGRP etc.) — ignore
+                }
+                else -> {
+                    // Stream URL line
+                    if (pendingInfo && (line.startsWith("http://") || line.startsWith("https://"))) {
+                        channels.add(
+                            TvChannel(
+                                id = tvgId.ifEmpty { "ch_$index" },
+                                name = name.ifEmpty { "Channel ${index + 1}" },
+                                logo = logo,
+                                group = group,
+                                url = line,
+                                userAgent = userAgent,
+                                referer = referer
+                            )
+                        )
+                        index++
+                    }
+                    // Reset state for the next entry
+                    name = ""
+                    logo = ""
+                    group = ""
+                    tvgId = ""
+                    userAgent = null
+                    referer = null
+                    pendingInfo = false
+                }
+            }
+        }
+        return channels
+    }
+
+    /**
+     * Channel name from an #EXTINF line: everything after the first
+     * comma that is outside quoted attribute values. (The old
+     * substringAfterLast(',') truncated names containing a comma, and
+     * a comma inside e.g. group-title="News, World" must not split.)
+     */
+    private fun extInfName(line: String): String {
+        var inQuotes = false
+        for (i in line.indices) {
+            when (line[i]) {
+                '"' -> inQuotes = !inQuotes
+                ',' -> if (!inQuotes) return line.substring(i + 1).trim()
+            }
+        }
+        return ""
+    }
+
+    private fun extractAttr(line: String, attr: String): String {
+        val key = "$attr=\""
+        val start = line.indexOf(key)
+        if (start == -1) return ""
+        val valueStart = start + key.length
+        val end = line.indexOf('"', valueStart)
+        if (end == -1) return ""
+        return line.substring(valueStart, end).trim()
+    }
+}
