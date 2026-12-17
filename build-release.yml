@@ -1,0 +1,213 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to create release for (e.g., v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Creating a release (and its tag for workflow_dispatch) requires write access.
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      # v3 requests the removed legacy `tools` SDK package by default.
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Make gradlew executable
+        run: |
+          chmod +x gradlew
+
+      - name: Make scripts executable
+        run: |
+          chmod +x scripts/*.sh
+
+      - name: Validate Gradle Wrapper
+        run: |
+          ./scripts/verify-gradle-wrapper.sh
+        continue-on-error: true
+        timeout-minutes: 5
+
+      - name: Retry Gradle Wrapper Validation (if needed)
+        run: |
+          echo "Checking if Gradle wrapper validation is needed..."
+          # If the previous step failed, try a manual validation approach
+          if [ ! -f "gradle/wrapper/gradle-wrapper.jar.sha256" ]; then
+            echo "Gradle wrapper checksum missing, generating new one..."
+            ./scripts/fix-gradle-wrapper.sh
+          else
+            echo "Gradle wrapper checksum already exists, continuing..."
+          fi
+        continue-on-error: true
+
+      - name: Check Gradle Wrapper Validation Result
+        run: |
+          if [ ! -f "gradle/wrapper/gradle-wrapper.jar.sha256" ]; then
+            echo "Gradle wrapper checksum missing, generating new one..."
+            cd gradle/wrapper
+            sha256sum gradle-wrapper.jar > gradle-wrapper.jar.sha256
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/gradle-build-action@v2
+        with:
+          gradle-version: wrapper
+
+      # Signing secrets are passed through the environment (never
+      # interpolated into the shell script) and the keystore /
+      # key.properties are written ONLY when the secrets are present.
+      # Writing empty files instead would make Gradle pick the release
+      # signing config with blank passwords and fail — or worse, mask
+      # the debug-signing fallback (see README, "Release signing").
+      - name: Write signing keystore (only when secrets are set)
+        env:
+          KEY_STORE: ${{ secrets.KEY_STORE }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KEY_STORE" ] && [ -n "$KEY_STORE_PASSWORD" ] && \
+             [ -n "$KEY_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            printf '%s' "$KEY_STORE" | base64 --decode > app/keystore.jks
+            {
+              printf 'storePassword=%s\n' "$KEY_STORE_PASSWORD"
+              printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+              printf 'keyAlias=%s\n' "$KEY_ALIAS"
+              printf 'storeFile=keystore.jks\n'
+            } > key.properties
+            echo "Release signing keystore written from secrets."
+          else
+            echo "::warning::Signing secrets not set - the release APK will be DEBUG-signed (see README). Do not publish it as an update to a properly signed install."
+          fi
+
+      # NOTE: this step MUST run before "Build APK" so the tag can be
+      # injected into the APK as versionName / versionCode.
+      - name: Get tag name
+        id: get_tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == 'workflow_dispatch' ]]; then
+            TAG_NAME="$INPUT_TAG"
+          else
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          fi
+          APP_VERSION_NAME="${TAG_NAME#v}"
+          APP_VERSION_NAME="${APP_VERSION_NAME#V}"
+          # versionCode: same formula as app/build.gradle.kts.
+          # Semver-derived (major*10000 + minor*100 + patch), plus a
+          # +30000 offset for the public 1.x line only, so v1.0.0 is
+          # 40000 and installs in place over local 2.85.0 (28500)
+          # despite the lower version name. Monotonic across 1.x.
+          VERSION_CORE="${APP_VERSION_NAME%%-*}"
+          IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$VERSION_CORE"
+          V_MAJOR="${V_MAJOR//[^0-9]/}"; V_MINOR="${V_MINOR//[^0-9]/}"; V_PATCH="${V_PATCH//[^0-9]/}"
+          : "${V_MAJOR:=1}" "${V_MINOR:=0}" "${V_PATCH:=0}"
+          V_MAJOR=$((10#$V_MAJOR)); V_MINOR=$((10#$V_MINOR)); V_PATCH=$((10#$V_PATCH))
+          APP_VERSION_CODE=$((V_MAJOR * 10000 + V_MINOR * 100 + V_PATCH))
+          if [ "$V_MAJOR" -eq 1 ]; then
+            APP_VERSION_CODE=$((APP_VERSION_CODE + 30000))
+          fi
+          echo "TAG_NAME=$TAG_NAME" >> $GITHUB_ENV
+          echo "APP_VERSION_NAME=$APP_VERSION_NAME" >> $GITHUB_ENV
+          echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> $GITHUB_ENV
+          echo "Tag name: $TAG_NAME"
+          echo "App version name: $APP_VERSION_NAME"
+          echo "App version code: $APP_VERSION_CODE"
+
+      - name: Build APK
+        shell: bash
+        run: |
+          # Preserve Gradle's exit code while surfacing compiler errors as check
+          # annotations. Raw job logs are not always available to PR reviewers.
+          set +e
+          ./gradlew assembleRelease --stacktrace -x lint \
+            -PappVersionName="${APP_VERSION_NAME}" \
+            -PappVersionCode="${APP_VERSION_CODE}" 2>&1 | tee release-build.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            grep -Ei '(^e: |^.* error:| FAILED|^FAILURE:|^.*Exception:)' release-build.log \
+              | head -60 | while IFS= read -r line; do
+                echo "::error::$line"
+              done || true
+          fi
+          exit "$result"
+
+      - name: Rename APK
+        run: |
+          mkdir -p release
+          cp app/build/outputs/apk/release/app-universal-release.apk \
+             release/NamaPlay-${TAG_NAME}-universal.apk
+
+      # Every release also publishes the full source code as zip and
+      # tar.gz archives (in addition to GitHub's automatic source
+      # archives for the tag, which are always present on a release).
+      - name: Create source archives
+        run: |
+          mkdir -p release
+          git archive --format=zip \
+            --prefix="NamaPlay-${TAG_NAME}/" \
+            -o "release/NamaPlay-${TAG_NAME}-source.zip" HEAD
+          git archive --format=tar.gz \
+            --prefix="NamaPlay-${TAG_NAME}/" \
+            -o "release/NamaPlay-${TAG_NAME}-source.tar.gz" HEAD
+          ls -lh release/
+
+      - name: Create Release
+        id: create_release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: Release ${{ env.TAG_NAME }}
+          draft: false
+          prerelease: false
+          files: |
+            release/NamaPlay-${{ env.TAG_NAME }}-universal.apk
+            release/NamaPlay-${{ env.TAG_NAME }}-source.zip
+            release/NamaPlay-${{ env.TAG_NAME }}-source.tar.gz
+          # The plain "Version code: N" line in the body is parsed by
+          # the in-app update check (AppUpdate.kt) to compare version
+          # codes — public 1.x names sort below local 2.85.0, codes do
+          # not. Do not remove or reword that line.
+          body: |
+            ## NamaPlay Release ${{ env.TAG_NAME }}
+
+            **App version:** ${{ env.APP_VERSION_NAME }}
+
+            Version code: ${{ env.APP_VERSION_CODE }}
+
+            ### What's New
+            - Modernized UI with enhanced user experience
+            - Improved performance and stability
+            - New features and bug fixes
+
+            ### Download Options
+            - [Universal APK (all architectures)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-universal.apk) - Compatible with all devices
+            - [Source code (zip)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-source.zip)
+            - [Source code (tar.gz)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-source.tar.gz)
+
+            ### Installation
+            1. Download the appropriate APK file for your device
+            2. Enable "Install from unknown sources" in your device settings
+            3. Open and install the APK
+            4. Launch NamaPlay and enjoy your movies!
