@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
-    <style name="Theme.CCloud" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Round 54, item 1: colourless navigation bar from the very first
+         frame (before MainActivity/NamaPlayTheme run): transparent, no
+         system contrast scrim behind the 3-button bar. The parent is a
+         Light theme, so without this its default bar colour could show
+         as a strip; the resolved theme background is painted as the
+         window background by NamaPlayTheme, and content draws behind
+         the bar (see MainActivity). Ignored on Android 15+, where the
+         bars are transparent by platform rule and contrast enforcement
+         is switched off in code. -->
+    <style name="Theme.NamaPlay" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
+    </style>
     
-    <style name="Theme.CCloud.FullScreen" parent="Theme.CCloud">
+    <style name="Theme.NamaPlay.FullScreen" parent="Theme.NamaPlay">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowFullscreen">true</item>

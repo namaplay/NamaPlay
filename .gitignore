@@ -13,3 +13,41 @@
 .externalNativeBuild
 .cxx
 local.properties
+.kotlin/
+
+# Release signing keys (never commit)
+key.properties
+keystore.jks
+keystore/
+
+# Signing material anywhere in the tree (never commit)
+*.jks
+*.keystore
+app/keystore.jks
+
+# Local / IDE state
+local.properties
+.idea/
+
+# Build outputs and release artifacts
+**/build/
+*.apk
+*.aab
+*.apks
+*.idsig
+release/
+*.log
+*.hprof
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing / secret material in other common forms (never commit)
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+.env
+.env.*
+!.env.example

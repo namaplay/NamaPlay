@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Round 13: files served by the FileProvider for sharing a poster image
+     from the fullscreen viewer. Only the app's own cache subfolder is
+     exposed; nothing in public storage and nothing else in the cache.
+     Round 85 (item 4): cache/updates/ holds the APK downloaded by the
+     About update check, handed to the system installer the same way. -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="shared-images" path="shared-images/" />
+    <cache-path name="updates" path="updates/" />
+</paths>
