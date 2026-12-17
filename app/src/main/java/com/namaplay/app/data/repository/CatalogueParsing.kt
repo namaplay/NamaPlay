@@ -1,0 +1,714 @@
+package com.namaplay.app.data.repository
+
+import com.namaplay.app.utils.cachedRegex
+
+import com.namaplay.app.data.model.Episode
+import com.namaplay.app.data.model.Season
+import com.namaplay.app.data.model.formatDuration
+import com.namaplay.app.data.model.formatDurationMinutes
+import org.json.JSONObject
+
+/**
+ * Shared parsing helpers for the catalogue API
+ * (https://server-hi-speed-iran.info, key in [ApiConfig]).
+ */
+
+/**
+ * Vote count for a catalogue item.
+ *
+ * Verified against live responses on 2026-12-06: NO vote-count field exists
+ * in any endpoint the app calls (/api/movie/by/filtres, /api/serie/by/filtres,
+ * /api/poster/by/filtres, /api/search, /api/season/by/serie). Items carry
+ * only `imdb` and `rating`; descriptions contain no vote text either, and
+ * there is no single-item detail endpoint (probed patterns all 404). So
+ * this returns 0 in practice. The common key spellings are accepted so a
+ * future API field lights the count up without code changes. Never invent
+ * a number: 0 means "unknown", and the UI hides it.
+ */
+internal fun parseVotes(obj: JSONObject): Int {
+    if (obj.has("votes")) return obj.optInt("votes", 0)
+    if (obj.has("vote_count")) return obj.optInt("vote_count", 0)
+    if (obj.has("voteCount")) return obj.optInt("voteCount", 0)
+    if (obj.has("numVotes")) return obj.optInt("numVotes", 0)
+    if (obj.has("imdbVotes")) {
+        // imdbVotes may arrive as a grouped string ("1,234") or a plain number.
+        val raw = obj.optString("imdbVotes", "").replace(",", "").trim()
+        raw.toIntOrNull()?.let { return it }
+        return obj.optInt("imdbVotes", 0)
+    }
+    return 0
+}
+
+/**
+ * Duration labels the provider uses in description text, longest
+ * first so "مدت زمان نمایش فیلم" wins over "مدت زمان" over "مدت".
+ * Mirrors the parser's canonical duration labels
+ * ([canonicalDescriptionLabel] in ExpandableTextComponent) plus the
+ * "مدت فیل" typo (A Streetcar Named Desire) — a small duplication,
+ * kept here so the repository fallback does not depend on the UI
+ * parser. Only used for the fallback below, never for display cards.
+ */
+private val DESCRIPTION_DURATION_LABELS = listOf(
+    "مدت زمان نمایش فیلم", "میانگین مدت زمان هر قسمت", "متوسط زمان هر قسمت",
+    "مدت زمان تقریبی هر قسمت", "مدت زمان هر قسمت", "مدت زمان نمایش",
+    "مدت زمان پخش", "مدت زمان سریال", "مدت زمان فیلم", "مدت زمان",
+    "مدت فیلم", "مدت فیل", "مدت هر قسمت", "مدت انیمیشن", "مدت پخش",
+    "زمان هر قسمت", "زمان انیمیشن", "زمان سریال", "زمان فیلم",
+    "زمان پخش", "زمان", "مدت"
+)
+private val DESCRIPTION_DURATION_LABEL_PATTERN = cachedRegex(
+    "(" + DESCRIPTION_DURATION_LABELS.joinToString("|") { Regex.escape(it) } +
+        """)\s*[:：﹕∶]"""
+)
+
+/**
+ * Parses the `duration` field and normalises it into a consistent display
+ * string via [formatDuration]. Accepts a JSON number (minutes) or a string
+ * ("87 min", bare "100", "2h 15m", series "1 فصل"); null / "N/A" -> null.
+ *
+ * Round 43: when the structured value is missing, "N/A" or unparseable
+ * ("6.8", "31S min"), a movie falls back to its description's مدت /
+ * مدت زمان line (18 of the 1,029 movies with no structured duration in
+ * the round-42 corpus carry a usable one there). A real structured
+ * value always wins over the description. Movies only: a series'
+ * structured duration is its season count and a series description
+ * مدت is per-episode, which must never stand in for the season count.
+ *
+ * Round 45: a bare structured "100" is the provider's placeholder for
+ * "unknown", not a 100-minute runtime — La La Land (128 دقیقه in its
+ * description) and The Big Short (130 دقیقه) both carry it, so the
+ * header showed a fake "1h 40m" against the مدت زمان card. Census on
+ * 13,014 cached items: bare "100" on 1,224 movies + 221 series; of
+ * the 792 such movies with a description مدت only 14 actually run
+ * 100 minutes (bare-numeric structured values agree with the
+ * description 16 times and disagree 778, while the real "N min"
+ * format agrees 36 / disagrees 11 — the round-43 "895/982 disagree"
+ * was mostly this placeholder). "100 min" is the real format and
+ * stays. So bare "100" counts as missing: movies fall back to the
+ * description مدت (header and card agree), series show no duration
+ * instead of a fake runtime in place of a season count.
+ */
+internal fun parseDuration(obj: JSONObject): String? {
+    val raw = obj.opt("duration")
+    if (raw != null && raw != JSONObject.NULL) {
+        if (raw is Number) return formatDurationMinutes(raw.toInt())
+        // Round 45: bare "100" is the unknown-placeholder (see above).
+        if (raw.toString().trim() != "100") {
+            formatDuration(raw.toString())?.let { return it }
+        }
+    }
+    if (obj.optString("type") != "movie") return null
+    return parseDurationFromDescription(obj.optString("description", ""))
+}
+
+/**
+ * First usable مدت value in [description], normalised via
+ * [formatDuration], or null. The label must start the line (a "مدت" /
+ * "زمان" inside plot prose is not a label); the value may sit on the
+ * next line when the label line is empty. Unparseable values ("N/A",
+ * a bare "دقیقه" with no number) do not stop the search — a later
+ * مدت line may carry a real value.
+ */
+internal fun parseDurationFromDescription(description: String?): String? {
+    if (description.isNullOrBlank()) return null
+    val lines = description.lines()
+    for ((index, rawLine) in lines.withIndex()) {
+        val line = rawLine.replace('\u200C', ' ').replace(cachedRegex("\\s+"), " ").trim()
+        val match = DESCRIPTION_DURATION_LABEL_PATTERN.find(line) ?: continue
+        if (match.range.first != 0) continue
+        var after = line.substring(match.range.last + 1).trim()
+        if (after.isEmpty()) {
+            for (next in lines.subList(index + 1, lines.size)) {
+                val trimmed = next.trim()
+                if (trimmed.isEmpty()) continue
+                // Another label line (letters then a colon before any
+                // digit — "سال انتشار : 2018") is a field, not the
+                // value; a clock ("01:39:13") starts with a digit.
+                if (cachedRegex("""^[^:：﹕∶\d]{1,30}[:：﹕∶]""").containsMatchIn(trimmed)) break
+                after = trimmed
+                break
+            }
+        }
+        if (after.isEmpty()) continue
+        formatDuration(after)?.let { return it }
+    }
+    return null
+}
+
+/**
+ * Persian title for a catalogue item, parsed from its description.
+ *
+ * Verified against live responses on 2026-12-07 (675 sampled items:
+ * 210 movies, 210 series, 255 search results): the API has NO separate
+ * Persian-title field, but the description carries one under several
+ * labels, in priority order:
+ *
+ * 1. "نام پارسی" / "نام فارسی", with an optional "فیلم"/"سریال"/"انیمیشن"
+ *    word and any colon form — "نام پارسی:", "نام پارسی سریال :",
+ *    "نام فارسی :" (series use the "سریال" form almost exclusively:
+ *    107/120 series in the first sample; the old parser only matched the
+ *    bare "نام پارسی:" form and missed them all).
+ * 2. "نام فیلم" / "نام سریال" / "نام انیمیشن" / "نام اثر" — the older
+ *    catalogue format, used when no "نام پارسی" line exists (e.g. The
+ *    Odyssey: "نام فیلم: ادیسه ادیسه"; Game Of Thrones: "نام سریال:
+ *    بازی تاج و تخت – Game of Thrones"). "نام دیگر فیلم" and
+ *    "نام اصلی (سریال)" are NOT titles and never match.
+ * 3. A bare "نام:" label (oldest entries, e.g. "نام : عشق اجاره ای"),
+ *    only when it is a real label and not Persian prose.
+ *
+ * A candidate only counts when it contains Persian/Arabic script: some
+ * descriptions repeat the English title under the same label first
+ * ("نام پارسی: Breeder" then "نام پارسی: پرورش‌دهنده"), and the first
+ * Latin-only candidate is skipped so the real Persian name wins. The
+ * name is taken from the same line after the marker, or from the next
+ * non-empty line when the marker line is empty. Arabic letter forms are
+ * normalised to Persian (ي -> ی, ك -> ک) and trailing alternative
+ * titles ("-- …", " – …", " / …", " , …", " | …", dash runs), a
+ * trailing Latin tail ("گودال Cukur"), a parenthesised year and
+ * "قسمت N"/"فصل N" labels are stripped. A bare trailing year is kept —
+ * it can be part of the title ("بلید رانر 2099").
+ *
+ * Round 70: a mixed Latin+Persian candidate is one partially
+ * translated title or a Persian title with the original glued on,
+ * never a title to show mixed. Census over 8,996 cached items
+ * (8,780 with a parsed Persian title): 16 mixed values — a
+ * hyphen-glued Latin tail ("سیرک-The Circus"), a Latin tail plus
+ * year ("جانور Jaanwar 1999", "بالا up 2009"), an embedded Latin
+ * run ("لارا کرفت: Tomb Raider - گهواره زندگی"), pipe-glued fields
+ * ("The Glorious Seven | محصول: 2019 | …") and Blackadder Goes
+ * Forth's "نام پارسی سریال: Blackadder می رود" (verified live
+ * 2026-12-15, series 34056) — the provider translated only the
+ * predicate and left the subject in Latin, so the Persian side
+ * ("می رود") is a verb fragment with no subject: showing the mix
+ * in the header and the fragment alone in the نام پارسی card are
+ * both broken. Such a candidate is rejected here (callers fall
+ * back to the complete original title; the details parser keeps
+ * the provider's whole value in the نام پارسی card), while glued
+ * Latin tails/embedded runs strip to the complete Persian title.
+ * The one legit mixed survivor is a single-letter Latin token
+ * inside a Persian title ("هانتر x هانتر", Hunter x Hunter).
+ *
+ * Returns null when no Persian name is actually present — callers must
+ * fall back to the English title. This is the provider's own Persian
+ * title, never a translation. Parse rate on the live sample: 406/672
+ * unique items before, 669/672 after; the 3 remaining items (two
+ * in-app announcements and "The 100") carry no Persian title at all.
+ */
+internal fun parseFaTitle(description: String?): String? {
+    if (description.isNullOrBlank()) return null
+    // Normalise Arabic letter forms to their Persian equivalents for
+    // MARKER matching. Only ي/ك differ in Persian use; آ/أ/إ/ؤ are
+    // genuine Persian letters and are kept. The replacement is one
+    // char to one char, so match offsets apply to the RAW lines too —
+    // candidates are extracted raw (round 69: the provider's
+    // duplicated name «اديسه ادیسه» is only recognisable as a
+    // duplication while the Arabic/Persian spelling variants are
+    // still distinct; normalising first made it look like a legit
+    // repeated-word title). [cleanFaTitleCandidate] dedupes on the
+    // raw forms, then normalises the surviving name.
+    val normalised = description
+        .replace('\u064A', '\u06CC') // Arabic Yeh ي -> Persian Yeh ی
+        .replace('\u0643', '\u06A9') // Arabic Kaf ك -> Persian Kaf ک
+    val lines = normalised.lines()
+    val rawLines = description.lines()
+    parseFaTitleFromMarkers(lines, rawLines, FA_TITLE_PREFERRED_MARKER)?.let { return it }
+    parseFaTitleFromMarkers(
+        lines, rawLines, FA_TITLE_FALLBACK_MARKER, stripLeadingDescriptor = true
+    )?.let { return it }
+    parseFaTitleFromMarkers(
+        lines, rawLines, FA_TITLE_BARE_MARKER, bareMarker = true,
+        stripLeadingDescriptor = true
+    )?.let { return it }
+    return null
+}
+
+/** "نام پارسی" / "نام فارسی", optional فیلم/سریال/انیمیشن, any colon form. */
+private val FA_TITLE_PREFERRED_MARKER =
+    cachedRegex("""نام\s+(?:پارسی|فارسی)(?:\s+(?:فیلم|سریال|انیمیشن))?\s*[:：﹕∶]""")
+
+/** Older catalogue format: "نام فیلم" / "نام سریال" / "نام انیمیشن" / "نام اثر". */
+private val FA_TITLE_FALLBACK_MARKER =
+    cachedRegex("""نام\s+(?:فیلم|سریال|انیمیشن|اثر)\s*[:：﹕∶]""")
+
+/** Oldest format: a bare "نام:" label. */
+private val FA_TITLE_BARE_MARKER = cachedRegex("""نام\s*[:：﹕∶]""")
+
+/** Description label words: a next-line candidate starting with one of
+ * these is another field, not the title (see [parseFaTitleFromMarkers]). */
+private val NEXT_LINE_LABEL_WORDS = setOf(
+    "نام", "ژانر", "محصول", "زبان", "سال", "تاریخ", "امتیاز", "رده",
+    "ستارگان", "کارگردان", "کشور", "مدت", "تعداد", "سایر", "خلاصه",
+    "داستان", "توضیحات", "نوع", "وضعیت", "شبکه", "کیفیت", "دوبله", "زیرنویس"
+)
+
+private fun hasPersianScript(text: String): Boolean =
+    text.any {
+        it in '\u0600'..'\u06FF' || it in '\uFB50'..'\uFDFF' || it in '\uFE70'..'\uFEFF'
+    }
+
+/**
+ * First Persian-script name found under [marker] in [lines], or null.
+ *
+ * Markers may sit mid-line ("Jumong     نام سریال: افسانه جومونگ"), and a
+ * description may carry the same label twice — first with the English
+ * title, then with the Persian one — so every match is tried in order
+ * and Latin-only candidates are skipped. When the marker line has no
+ * name after the colon, the next non-empty line is tried, unless it
+ * starts with another description label.
+ */
+private fun parseFaTitleFromMarkers(
+    lines: List<String>,
+    rawLines: List<String>,
+    marker: Regex,
+    bareMarker: Boolean = false,
+    stripLeadingDescriptor: Boolean = false
+): String? {
+    for ((index, line) in lines.withIndex()) {
+        val match = marker.find(line) ?: continue
+        // A bare "نام:" is only a label when it is not buried in Persian
+        // prose: "Kiralik Ask     نام : ..." is a label, "… به نام: …"
+        // inside a synopsis sentence is not.
+        if (bareMarker && hasPersianScript(line.substring(0, match.range.first))) continue
+        // Candidate from the RAW line (same offsets — see
+        // [parseFaTitle]): spelling variants must survive until the
+        // duplication check in [cleanFaTitleCandidate].
+        val rawLine = rawLines.getOrElse(index) { line }
+        val after = rawLine.substring(
+            (match.range.last + 1).coerceAtMost(rawLine.length)
+        )
+        cleanFaTitleCandidate(after, stripLeadingDescriptor)?.let { return it }
+        if (after.isBlank()) {
+            for (next in rawLines.subList(index + 1, rawLines.size)) {
+                val trimmed = next.trim()
+                if (trimmed.isEmpty()) continue
+                val firstWord = trimmed.substringBefore(' ').substringBefore(':')
+                    .trim(':', '：', '﹕', '∶')
+                if (firstWord in NEXT_LINE_LABEL_WORDS) break
+                cleanFaTitleCandidate(trimmed, stripLeadingDescriptor)?.let { return it }
+                break
+            }
+        }
+    }
+    return null
+}
+
+/**
+ * Round 70 — whether a Persian title side is only a verb phrase
+ * with no subject ("می رود", "می‌رود", "برمی گردد"): the provider
+ * translated the predicate of the original title and left the
+ * subject in Latin ("نام پارسی سریال: Blackadder می رود"), so the
+ * Persian side alone is a fragment, never a standalone title. A
+ * complete Persian title that merely contains a verb later
+ * ("مردی که می رود") is not this — only a leading verb prefix
+ * (می/نمی/برمی/بازمی, spaced, ZWNJ-joined or glued) counts.
+ */
+internal fun isPersianTitleFragment(text: String): Boolean {
+    val first = text.trim().split(cachedRegex("""\s+""")).firstOrNull()
+        ?.trim('«', '»', '"', '(', ')', ':', '،', ',') ?: return false
+    if (first in setOf("می", "نمی", "برمی", "بازمی")) return true
+    if (cachedRegex("""^(?:ن?می|برمی|بازمی)\u200C""").containsMatchIn(first)) return true
+    return first in setOf(
+        "میرود", "نمی‌رود", "میشود", "می‌شود", "میکند", "می‌کند",
+        "میاید", "می‌آید", "میگردد", "می‌گردد", "میخواهد", "می‌خواهد",
+        "میتواند", "می‌تواند", "میباشد", "می‌باشد", "برمیگردد"
+    )
+}
+
+/**
+ * Cleans one raw name candidate; null when it holds no Persian script
+ * or only a partial translation (see [isPersianTitleFragment]).
+ *
+ * Keeps the first (primary) title when the provider lists alternatives
+ * after "--", " – ", " — ", " / ", " , ", "|" or a run of dashes
+ * ("دوستان --- فرندز", "خاندان اژدها −−−−−− خانه اژدها"); strips a
+ * trailing Latin tail ("گودال Cukur"), a parenthesised year and a
+ * trailing "قسمت N" / "فصل N" label. A single " - " is deliberately
+ * left alone: it can join a real title, so "در برابر نوابغ - همسان"
+ * stays whole. Internal ZWNJs are meaningful Persian half-spaces and
+ * are kept; only stray ones at the edges are trimmed.
+ *
+ * Round 70 (census in [parseFaTitle]): the Latin original also glues
+ * on with a script-boundary hyphen ("سیرک-The Circus"), with a year
+ * ("جانور Jaanwar 1999", "شماره 9 2009 number 9"), as an embedded
+ * run ("لارا کرفت: Tomb Raider - گهواره زندگی") or before a complete
+ * Persian title — all strip to the Persian title. A leading Latin
+ * subject before a Persian verb fragment ("Blackadder می رود") is a
+ * partial translation with no complete Persian title, so the
+ * candidate is rejected and the caller falls back to the original.
+ */
+private fun cleanFaTitleCandidate(raw: String, stripLeadingDescriptor: Boolean): String? {
+    var name = raw.trim()
+    if (name.isEmpty()) return null
+    if (stripLeadingDescriptor) {
+        // "نام اثر: سریال فرار از زندان" — the descriptor is not the title.
+        name = name.replace(cachedRegex("""^(?:فیلم|سریال|انیمیشن)\s+"""), "")
+    }
+    for (separator in listOf("--", " – ", " — ", " / ", " , ", " | ", "|")) {
+        val at = name.indexOf(separator)
+        if (at >= 0) name = name.substring(0, at).trim()
+    }
+    cachedRegex("""[\-‐‑‒–—―−]{2,}""").find(name)?.let {
+        name = name.substring(0, it.range.first).trim()
+    }
+    // Round 70: a hyphen joining the two scripts ("سیرک-The
+    // Circus", "مدرسه هیولا-Cranston Academy: Monster Zone") is
+    // the seam between the Persian title and the glued original,
+    // not title punctuation — open it so the Latin tail strips
+    // below (mirrors the details parser's round-20 rule).
+    name = name
+        .replace(cachedRegex("""([\u0600-\u06FF])-([\p{IsLatin}])"""), "$1 $2")
+        .replace(cachedRegex("""([\p{IsLatin}])-([\u0600-\u06FF])"""), "$1 $2")
+    // Trailing parenthesised year, e.g. "نام (2024)".
+    name = name.replace(cachedRegex("""\(\s*\d{4}\s*\)\s*$"""), "").trim()
+    // Trailing episode/season labels, e.g. "نام قسمت 3", "نام فصل 2".
+    name = name.replace(cachedRegex("""\s+(?:قسمت|فصل|پارت)\s*[0-9۰-۹٠-٩]+\s*$"""), "").trim()
+    // Round 70: a trailing parenthesised chunk after a mixed title
+    // ("ماسک آینه ای Mirrormask (ماسک 3 )") blocks the Latin-tail
+    // strip; it is a provider aside, not title text. A purely
+    // Persian title's parenthesised tail is left alone.
+    cachedRegex("""\s*\([^()]*\)\s*$""").find(name)?.let { paren ->
+        val head = name.substring(0, paren.range.first).trim()
+        if (hasPersianScript(head) && head.any {
+                Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN
+            }
+        ) {
+            name = head
+        }
+    }
+    // Trailing Latin tail: the provider appends the original title after
+    // the Persian one on some old entries ("گودال Cukur" -> "گودال").
+    // Round 70: the tail may carry its year ("جانور Jaanwar 1999",
+    // "بالا up 2009"), lead with it ("شماره 9 2009 number 9") or
+    // contain title punctuation ("مدرسه هیولا Cranston Academy:
+    // Monster Zone"). A bare trailing year after a Persian title
+    // still stays ("بلید رانر 2099") — a year only strips with a
+    // Latin run attached to it.
+    while (true) {
+        val tail = cachedRegex(
+            """\s+[A-Za-zÀ-ÖØ-öø-ÿ]+(?:[\s:：\-–—]+[A-Za-zÀ-ÖØ-öø-ÿ]+)*(?:\s+\d{4})?\s*$"""
+        ).find(name) ?: cachedRegex(
+            """\s+\d{4}\s+[A-Za-zÀ-ÖØ-öø-ÿ]+(?:\s+\d+)?\s*$"""
+        ).find(name) ?: break
+        val rest = name.substring(0, tail.range.first).trim()
+        if (rest.isEmpty() || !hasPersianScript(rest)) break
+        name = rest
+    }
+    // Round 70: a leading Latin run before the Persian side. When
+    // the Persian side is a verb fragment, the Latin run is the
+    // untranslated subject of a partial translation
+    // ("Blackadder می رود") — no complete Persian title exists, so
+    // reject the candidate instead of showing the mix or the
+    // fragment. Before a complete Persian title the Latin run is
+    // the duplicated original and strips, mirroring the tail rule.
+    cachedRegex(
+        """^([A-Za-zÀ-ÖØ-öø-ÿ]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ]+)*)\s+([\u0600-\u06FF].*)$"""
+    ).find(name)?.let { leading ->
+        val persianSide = leading.groupValues[2].trim()
+        if (isPersianTitleFragment(persianSide)) return null
+        name = persianSide
+    }
+    // Round 70: an embedded Latin run inside a Persian title
+    // ("لارا کرفت: Tomb Raider - گهواره زندگی") is the original's
+    // middle glued in; removing it rejoins the Persian title. A
+    // single-letter token is part of the title itself
+    // ("هانتر x هانتر") and stays.
+    name = cachedRegex(
+        """(?<=[\u0600-\u06FF])(\s*[:：])?\s+""" +
+            """([A-Za-zÀ-ÖØ-öø-ÿ]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ]+)*)""" +
+            """\s*[-–—]?\s+(?=[\u0600-\u06FF])"""
+    ).replace(name) { match ->
+        val run = match.groupValues[2]
+        if (run.split(' ').any { it.length >= 2 }) {
+            if (match.groupValues[1].isNotEmpty()) ": " else " "
+        } else {
+            match.value
+        }
+    }
+    name = name.replace(cachedRegex("""\s+"""), " ")
+        .trim(' ', '\t', '.', ',', '،', '!', '؟', '?', ';', ':')
+        .trim('\u200B', '\u200C', '\u200D', '\uFEFF')
+        .trim()
+    if (name.isEmpty() || !hasPersianScript(name)) return null
+    // Round 69: collapse a provider-duplicated name («اديسه ادیسه»)
+    // while the raw spelling variants are still visible, then
+    // normalise Arabic letter forms in the surviving name.
+    return dedupeRepeatedFaTitle(name)
+        .replace('\u064A', '\u06CC') // Arabic Yeh ي -> Persian Yeh ی
+        .replace('\u0643', '\u06A9') // Arabic Kaf ك -> Persian Kaf ک
+}
+
+/** Arabic/Persian letter-form variants of the same word compare
+ * equal; ZWNJ/ZWJ/tatweel and edge punctuation are not content. */
+private fun faTitleTokenKey(token: String): String = token
+    .replace('\u064A', '\u06CC').replace('\u0643', '\u06A9')
+    .replace('\u0629', '\u0647').replace('\u0624', '\u0648')
+    .replace('\u0625', '\u0627').replace('\u0623', '\u0627')
+    .replace(cachedRegex("""[\u200B\u200C\u200D\uFEFF\u0640]"""), "")
+    .trim('.', ',', '،', '!', '؟', '?', ';', ':', '«', '»', '"', '\'', '(', ')', '[', ']')
+
+private val FA_LETTER_FORM_CHARS = setOf('ي', 'ك', 'ة', 'ؤ', 'إ', 'أ', 'ٱ')
+
+/** True when [a] and [b] are the same word written with different
+ * Arabic/Persian letter forms («اديسه» / «ادیسه») — the provider's
+ * duplication signature. Raw-identical tokens are NOT this: a title
+ * that genuinely repeats a word repeats the identical spelling. */
+private fun isLetterFormVariant(a: String, b: String): Boolean =
+    a != b && faTitleTokenKey(a) == faTitleTokenKey(b) &&
+        (a + b).any { it in FA_LETTER_FORM_CHARS }
+
+/** Levenshtein distance <= 1 (one insertion, deletion or substitution). */
+private fun editDistanceAtMostOne(a: String, b: String): Boolean {
+    if (a == b) return true
+    if (kotlin.math.abs(a.length - b.length) > 1) return false
+    if (a.length == b.length) {
+        return a.indices.count { a[it] != b[it] } <= 1
+    }
+    val (short, long) = if (a.length < b.length) a to b else b to a
+    var i = 0
+    var j = 0
+    var skipped = false
+    while (i < short.length && j < long.length) {
+        if (short[i] == long[j]) {
+            i++; j++
+        } else {
+            if (skipped) return false
+            skipped = true
+            j++
+        }
+    }
+    return true
+}
+
+/** Same word in a near spelling («ادیسه» / «اودیسه»): one edit, both
+ * tokens reasonably long so short distinct words never merge. */
+internal fun isNearFaTitleToken(a: String, b: String): Boolean {
+    val ka = faTitleTokenKey(a)
+    val kb = faTitleTokenKey(b)
+    if (ka == kb) return true
+    return minOf(ka.length, kb.length) >= 4 && editDistanceAtMostOne(ka, kb)
+}
+
+/**
+ * Round 69 — collapse a provider-duplicated Persian name.
+ *
+ * The Odyssey (movie 35819) carries «نام فیلم: اديسه ادیسه» — the
+ * same word twice, once with Arabic ي and once with Persian ی — and
+ * a bare «اودیسه» line after it, which the details parser merged in
+ * as a third copy («ادیسه ادیسه اودیسه»). Census over 7,838 نام
+ * values from 7,972 cached/live items: a naive "whole value is a
+ * repetition" collapse destroys real repeated-word titles
+ * («آهسته آهسته», «دوران دوران» Duran Duran, «آینه آینه» Mirror
+ * Mirror, «مادرت مادرت مادرت», «عاشقم باش عاشقم باش» Love Me Love
+ * Me, «مامبو جامبو» Mumbo Jumbo, «تکامل کامل», «کارولینا کارولین»,
+ * «راه‌ راه» = راه‌راه for Stripes). A genuine repetition repeats
+ * the IDENTICAL spelling; provider duplication repeats the word in
+ * a variant spelling. So only variant repetitions collapse:
+ *
+ * 1. The whole value is k >= 2 repetitions of one phrase (tokens
+ *    equal after letter-form/ZWNJ normalisation) and at least one
+ *    repetition differs from the first in Arabic/Persian letter
+ *    forms — or, for a multi-token phrase, only in ZWNJ placement
+ *    («گشت نیمه‌شب گشت نیمه شب»). A single-token ZWNJ-only variant
+ *    is a split compound («راه‌ راه»), never collapsed. Returns one
+ *    phrase.
+ * 2. Three or more tokens, all near-spellings of each other
+ *    ([isNearFaTitleToken]) with at least two distinct normalised
+ *    forms («ادیسه ادیسه اودیسه») — returns the longest form (the
+ *    most complete spelling). Two near tokens stay («مامبو جامبو»),
+ *    and exact repeats stay («مادرت مادرت مادرت»).
+ *
+ * On the census corpus this changes exactly 1 of 7,838 values — the
+ * Odyssey itself — and no legit title. Merge-level duplication (a
+ * separate bare/alternative نام line near-duplicating the stored
+ * value) is handled by [isNearDuplicateFaTitle] at the merge site.
+ */
+internal fun dedupeRepeatedFaTitle(value: String): String {
+    val tokens = value.split(' ').filter { it.isNotEmpty() }
+    val n = tokens.size
+    if (n < 2) return value
+    // 1a. Two halves that are the same phrase in variant spelling,
+    //     including ZWNJ/spacing variants that change the token
+    //     count («گشت نیمه‌شب گشت نیمه شب»): concatenated token keys
+    //     equal, raw halves different beyond punctuation, and not a
+    //     single-token compound split by ZWNJ («راه‌ راه» = راه‌راه).
+    for (split in 1 until n) {
+        val left = tokens.subList(0, split)
+        val right = tokens.subList(split, n)
+        if (left.joinToString("") { faTitleTokenKey(it) } !=
+            right.joinToString("") { faTitleTokenKey(it) }
+        ) {
+            continue
+        }
+        val leftRaw = left.joinToString(" ")
+        val rightRaw = right.joinToString(" ")
+        val beyondPunctuation =
+            leftRaw.trim('.', ',', '،', '!', '؟', '?') !=
+                rightRaw.trim('.', ',', '،', '!', '؟', '?')
+        val letterVariant = tokens.any { token ->
+            token.any { it in FA_LETTER_FORM_CHARS }
+        }
+        if (beyondPunctuation && (letterVariant || left.size >= 2 || right.size >= 2)) {
+            return leftRaw.replace('\u064A', '\u06CC').replace('\u0643', '\u06A9')
+        }
+        // Identical (or punctuation-only) halves are a real
+        // repeated title; no other split can be a variant repeat.
+        return value
+    }
+    // 1b. Whole-value phrase repetition (k >= 2) with a variant
+    //     spelling, token-aligned.
+    for (phraseLen in 1..n / 2) {
+        if (n % phraseLen != 0) continue
+        val isRepetition = (phraseLen until n).all {
+            faTitleTokenKey(tokens[it % phraseLen]) == faTitleTokenKey(tokens[it])
+        }
+        if (!isRepetition) continue
+        val hasVariant = (phraseLen until n).any {
+            val first = tokens[it % phraseLen]
+            val again = tokens[it]
+            isLetterFormVariant(first, again) ||
+                // Multi-token phrase repeated with only ZWNJ
+                // placement changed. Punctuation-only differences
+                // («خبر داغ! خبر داغ») are stylistic, not variants.
+                (phraseLen >= 2 &&
+                    first.trim('.', ',', '،', '!', '؟', '?') !=
+                    again.trim('.', ',', '،', '!', '؟', '?'))
+        }
+        // An exact repetition is a real repeated-word title; a
+        // longer phrase length cannot also divide the value into a
+        // variant repetition once the shortest period is exact.
+        return if (hasVariant) {
+            tokens.take(phraseLen).joinToString(" ")
+                .replace('\u064A', '\u06CC').replace('\u0643', '\u06A9')
+        } else {
+            value
+        }
+    }
+    // 2. Three or more near-spelling variants of one word.
+    if (n >= 3 && tokens.drop(1).all { isNearFaTitleToken(tokens[0], it) }) {
+        val forms = tokens.map { faTitleTokenKey(it) }.toSet()
+        if (forms.size >= 2) return tokens.maxByOrNull { it.length } ?: value
+    }
+    return value
+}
+
+/**
+ * Round 69 — whether [candidate] merely repeats the Persian name
+ * already stored in [existing] in a near spelling, so merging it
+ * would duplicate the name («ادیسه» stored, bare line «اودیسه»
+ * arriving). True when every candidate token near-matches some
+ * existing token ([isNearFaTitleToken]) and the candidate is no
+ * longer than the stored value. Distinct alternative titles (any
+ * token with no near match) still merge as before.
+ */
+internal fun isNearDuplicateFaTitle(existing: String, candidate: String): Boolean {
+    val oldTokens = existing.split(' ', '،', ',').filter { it.isNotEmpty() }
+    val newTokens = candidate.split(' ', '،', ',').filter { it.isNotEmpty() }
+    if (oldTokens.isEmpty() || newTokens.isEmpty()) return false
+    if (newTokens.size > oldTokens.size) return false
+    return newTokens.all { new ->
+        oldTokens.any { old -> isNearFaTitleToken(old, new) }
+    }
+}
+
+/**
+ * Whether an episode row is a teaser/trailer, not a real episode.
+ *
+ * Verified against live /api/season/by/serie responses on 2026-12-07
+ * (40 series, ~200 season objects): the ONLY teaser spelling the API
+ * sends is an episode titled exactly "تیزر" (8 occurrences; no "teaser",
+ * "تریلر" or numbered variant). There is no type/flag field on episodes —
+ * the title is the marker. A teaser is still a watchable trailer row, so
+ * this only excludes it from *counts* (see [countLogicalSeasonsAndEpisodes]);
+ * the episode list itself keeps the row.
+ */
+internal fun isTeaserEpisode(title: String?): Boolean {
+    val t = title?.trim().orEmpty()
+    if (t.isEmpty()) return false
+    if (t.equals("تیزر", ignoreCase = true) || t.equals("teaser", ignoreCase = true) ||
+        t.equals("تریلر", ignoreCase = true) || t.equals("trailer", ignoreCase = true)
+    ) return true
+    // "تیزر ..." / "Teaser: ..." — a teaser with a suffix is still a teaser.
+    return t.startsWith("تیزر ") || t.startsWith("تیزر-") || t.startsWith("تیزر:") ||
+        t.lowercase().startsWith("teaser ") || t.lowercase().startsWith("teaser:") ||
+        t.startsWith("تریلر ") || t.startsWith("تریلر-")
+}
+
+/** Persian ordinal words the API uses in season titles ("فصل اول ..."). */
+private val PERSIAN_ORDINALS = mapOf(
+    "اول" to 1, "دوم" to 2, "سوم" to 3, "چهارم" to 4, "پنجم" to 5,
+    "ششم" to 6, "هفتم" to 7, "هشتم" to 8, "نهم" to 9, "دهم" to 10,
+    "یازدهم" to 11, "دوازدهم" to 12, "سیزدهم" to 13, "چهاردهم" to 14,
+    "پانزدهم" to 15, "شانزدهم" to 16, "هفدهم" to 17, "هجدهم" to 18,
+    "نوزدهم" to 19, "بیستم" to 20
+)
+
+/**
+ * Logical season number parsed from an API season title.
+ *
+ * Season titles are always "فصل <ordinal> [quality] [زیرنویس|دوبله پارسی]",
+ * e.g. "فصل اول 720 زیرنویس", "فصل دوم 1080 زیرنویس", "فصل اول 720 دوبله پارسی"
+ * (verified live 2026-12-07). Returns null when the title carries no
+ * recognisable season number, so callers can fall back to the raw season id.
+ */
+internal fun parseLogicalSeasonNumber(seasonTitle: String?): Int? {
+    if (seasonTitle.isNullOrBlank()) return null
+    val match = cachedRegex("""فصل\s+(\S+)""").find(seasonTitle) ?: return null
+    val token = match.groupValues[1].trimEnd('،', ',', '.', ')')
+    PERSIAN_ORDINALS[token]?.let { return it }
+    val ascii = token.map { Character.digit(it, 10) }.joinToString("")
+    return ascii.toIntOrNull()
+}
+
+/** Episode number from a title ("قسمت 12", "S01E12"); null when unnumbered. */
+private fun episodeNumberForCount(title: String): Int? {
+    val digits = cachedRegex("""(?i)s[0-9۰-۹٠-٩]+e([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
+        ?: cachedRegex("""قسمت\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
+        ?: cachedRegex("""(?i)(?:episode|ep)\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
+        ?: return null
+    return digits.map { Character.digit(it, 10) }.joinToString("").toIntOrNull()
+}
+
+/**
+ * Logical season + episode counts for a series, from the raw seasons list.
+ *
+ * Root cause of the wrong counts (verified live 2026-12-07): the API returns
+ * ONE season object per quality variant of the same logical season, so the
+ * raw list double- (or triple-)counts everything. E.g. Gordon (id 36290):
+ * description says 1 season / 7 episodes, but /api/season/by/serie returns
+ * "فصل اول 720 زیرنویس" (7 eps) AND "فصل اول 1080 زیرنویس" (7 eps) — the
+ * naive `seasons.size` / `sumOf { episodes.size }` showed "2 seasons ·
+ * 14 episodes". Frank Riva (36245, 2 فصل / 6 قسمت) returned 4 season objects
+ * (فصل اول/دوم × 720/1080) for the same reason. Cross-checked against the
+ * description's own numbers ("N فصل" in `duration`, "تعداد قسمت ها: N قسمت"
+ * in the description) on 24 sampled series: naive counting mismatched 21/24;
+ * this logical counting matches 17/24, and the other 7 are still-airing
+ * series where the API simply has fewer episodes released than the
+ * description's planned total (e.g. The Sacred Jewel: 14 planned, 2 released
+ * + 1 teaser) — the count then correctly shows what is actually available.
+ *
+ * Rules: group raw seasons by logical season number (unparseable titles fall
+ * back to their raw season id, so nothing is ever under-counted); within a
+ * logical season, de-duplicate episodes by episode number (falling back to
+ * the normalised title for unnumbered episodes); exclude teasers
+ * ([isTeaserEpisode]); a logical season with no real episodes (e.g. a
+ * teaser-only season) does not count as a season. The raw seasons list is
+ * left untouched — it doubles as the season/track picker (720 vs 1080 are
+ * separate selectable tracks), so only the *count* is de-duplicated.
+ *
+ * Returns (logicalSeasonCount, distinctRealEpisodeCount).
+ */
+internal fun countLogicalSeasonsAndEpisodes(seasons: List<Season>): Pair<Int, Int> {
+    val episodesBySeason = linkedMapOf<String, MutableSet<Any>>()
+    for (season in seasons) {
+        val key = parseLogicalSeasonNumber(season.title)?.let { "season-$it" }
+            ?: "raw-${season.id}"
+        val seen = episodesBySeason.getOrPut(key) { mutableSetOf() }
+        for (episode in season.episodes) {
+            if (isTeaserEpisode(episode.title)) continue
+            val number = episodeNumberForCount(episode.title)
+            seen.add(number ?: episode.title.trim().lowercase())
+        }
+    }
+    val realSeasons = episodesBySeason.values.filter { it.isNotEmpty() }
+    return realSeasons.size to realSeasons.sumOf { it.size }
+}
