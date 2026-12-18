@@ -128,18 +128,18 @@ class HeaderDragRtlRound73Test {
 
         // Persian: title sits physically RIGHT of the logo, so a
         // rightward drag moves the logo earlier, past the title.
-        val rtl = drag(order, "logo", 0f, deltaPhysical = 60f, isRtl = true)
+        val rtl = drag(order, "logo", 0f, deltaPhysical = 110f, isRtl = true)
         assertEquals(listOf("logo", "title", "language", "theme"), rtl.order)
         assertEquals(
-            132f + 60f,
+            132f + 110f,
             renderedX(rtl.order, "logo", rtl.offsetLogicalPx, isRtl = true),
             eps
         )
 
-        val ltr = drag(order, "logo", 0f, deltaPhysical = -60f, isRtl = false)
+        val ltr = drag(order, "logo", 0f, deltaPhysical = -110f, isRtl = false)
         assertEquals(rtl.order, ltr.order)
         assertEquals(
-            132f - 60f,
+            132f - 110f,
             renderedX(ltr.order, "logo", ltr.offsetLogicalPx, isRtl = false),
             eps
         )
@@ -150,19 +150,21 @@ class HeaderDragRtlRound73Test {
         val order = HeaderOrderLogic.DEFAULT_ORDER
 
         // Theme disc: RTL physical x 0 (left edge); finger right
-        // 30 (toward language, not far enough to swap) → x 30.
-        val rtlTheme = drag(order, "theme", 0f, 30f, isRtl = true)
+        // 20 (toward language, not far enough to swap) → x 20.
+        // (Round 87 swaps once the edge passes the neighbour's
+        // centre, at 28 of travel for the 48-pitch cluster.)
+        val rtlTheme = drag(order, "theme", 0f, 20f, isRtl = true)
         assertEquals(order, rtlTheme.order)
         assertEquals(
-            30f,
+            20f,
             renderedX(rtlTheme.order, "theme", rtlTheme.offsetLogicalPx, true),
             eps
         )
-        // LTR mirror: theme at x 272, finger left 30 → x 242.
-        val ltrTheme = drag(order, "theme", 0f, -30f, isRtl = false)
+        // LTR mirror: theme at x 272, finger left 20 → x 252.
+        val ltrTheme = drag(order, "theme", 0f, -20f, isRtl = false)
         assertEquals(order, ltrTheme.order)
         assertEquals(
-            272f - 30f,
+            272f - 20f,
             renderedX(ltrTheme.order, "theme", ltrTheme.offsetLogicalPx, false),
             eps
         )

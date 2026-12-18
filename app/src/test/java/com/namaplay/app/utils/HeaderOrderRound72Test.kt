@@ -423,8 +423,11 @@ class HeaderOrderRound72Test {
             listOf("title", "language", "logo", "theme"), left.order)
         // Dragging physically right moves it logically earlier,
         // past the title.
+        // Round 87: swap fires when the trailing edge passes the
+        // title's centre, so this needs a longer drag than the old
+        // reserved-span centre threshold did.
         val right = drag(
-            HeaderOrderLogic.DEFAULT_ORDER, "logo", 0f, 60f, isRtl = true)
+            HeaderOrderLogic.DEFAULT_ORDER, "logo", 0f, 110f, isRtl = true)
         assertEquals(
             listOf("logo", "title", "language", "theme"), right.order)
     }

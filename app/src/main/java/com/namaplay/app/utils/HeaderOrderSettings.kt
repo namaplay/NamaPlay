@@ -295,16 +295,6 @@ object HeaderOrderLogic {
     private const val EXTRA = "extra"
 
     /**
-     * Fraction of a neighbour's width the dragged centre must enter
-     * its span by before they swap — the same early-swap fraction
-     * as the filter pills / bottom bar (FilterPillOrder), so the
-     * neighbour glides aside before the dragged element covers it.
-     * The reverse threshold sits a full neighbour span behind the
-     * swap point, so swaps cannot oscillate.
-     */
-    const val SWAP_FRACTION = 0.10f
-
-    /**
      * Round 82, item 7 — header drag was difficult to start:
      * the old per-element detectDragGesturesAfterLongPress
      * needed a ~500ms perfectly-still hold (any drift past
@@ -374,21 +364,27 @@ object HeaderOrderLogic {
      * dragged element's current visual offset from its laid-out
      * position; [deltaPhysicalPx] is the finger's physical travel
      * since the last event (negated into logical travel in RTL,
-     * where the end edge is on the physical left). The visual
-     * position is clamped inside the pill, then the dragged
-     * element swaps with a neighbour whenever its centre has
-     * entered the neighbour's span by [SWAP_FRACTION] of the
-     * neighbour's width — repeatedly, so one fast drag can cross
-     * several slots. The centre is clamped to the pill (a wide
-     * title may overshoot the edge while dragged to the last
-     * slot, then glides back on release). After each swap the
-     * offset is reduced by the
-     * element's layout jump, so it stays exactly under the finger
-     * while the neighbour glides to its new slot.
+     * where the end edge is on the physical left).
      *
-     * The layout parameters are the same as [layout]'s; the layout
-     * is recomputed for each candidate order because slot anchors
-     * (not packed widths) decide where neighbours sit.
+     * Round 87 — Jason's recording showed elements covering each
+     * other, a neighbour sliced into a ghost crescent, and the
+     * title/logo clipped outside the pill at the edges. Causes:
+     * the math used the title's RESERVED span (38% of the pill)
+     * instead of its measured text width, so its centre/thresholds
+     * were far from the visible text; the centre-only clamp let
+     * half an element leave the pill; and a centre-entry swap
+     * threshold let a wide title cover a disc completely before
+     * the disc glided aside. Now [titleContentPx] (measured text
+     * width, 0 = reserved) drives the title's effective span —
+     * aligned inside its reserved span exactly as MainSectionHeader
+     * aligns it — the whole effective element is clamped inside
+     * the pill, and a swap fires when the dragged element's
+     * leading edge passes the neighbour's effective centre, so
+     * the neighbour moves before it is covered. Full-element
+     * clamping still reaches every swap: the leading edge can
+     * touch the pill edge, past any neighbour centre. After each
+     * swap the offset absorbs the element's effective layout
+     * jump, so it stays exactly under the finger.
      */
     fun dragStep(
         order: List<String>,
@@ -402,7 +398,8 @@ object HeaderOrderLogic {
         buttonPx: Float,
         extraWidthPx: Float,
         extraPreferredXPx: Float,
-        gapPx: Float
+        gapPx: Float,
+        titleContentPx: Float = 0f
     ): DragStep {
         var currentOrder = sanitize(order)
         if (draggedId !in currentOrder || widthPx <= 0f) {
@@ -413,44 +410,51 @@ object HeaderOrderLogic {
             extraWidthPx, extraPreferredXPx, gapPx
         )
         var currentLayout = layoutFor(currentOrder)
-        val draggedWidth = currentLayout.widths.getValue(draggedId)
+        // Effective (visible) width/x: only the title differs from
+        // its reserved span, aligned by slot as in the composable.
+        fun effWidth(id: String): Float {
+            val reserved = currentLayout.widths.getValue(id)
+            return if (id == TITLE && titleContentPx > 0f)
+                minOf(reserved, titleContentPx) else reserved
+        }
+        fun effX(id: String): Float {
+            val reserved = currentLayout.widths.getValue(id)
+            val eff = effWidth(id)
+            val slot = currentOrder.indexOf(id)
+            val align = when (slot) {
+                0 -> 0f
+                3 -> reserved - eff
+                else -> (reserved - eff) / 2f
+            }
+            return currentLayout.positions.getValue(id) + align
+        }
+        val draggedWidth = effWidth(draggedId)
         var offset = offsetLogicalPx +
             (if (isRtl) -deltaPhysicalPx else deltaPhysicalPx)
-        // Keep the dragged element's CENTRE inside the pill (the
-        // bottom-bar / filter-pill clamp). Clamping the whole
-        // element inside would strand a wide title: its centre
-        // could never reach the entry threshold of a disc in the
-        // last slot, so it could never be dragged to the end.
-        val baseX = currentLayout.positions.getValue(draggedId)
-        offset = offset.coerceIn(
-            -baseX - draggedWidth / 2f,
-            widthPx - baseX - draggedWidth / 2f
-        )
+        // Whole element inside the pill: never clipped at an edge.
+        val baseX = effX(draggedId)
+        offset = offset.coerceIn(-baseX, widthPx - baseX - draggedWidth)
 
         while (true) {
             val index = currentOrder.indexOf(draggedId)
-            val center = currentLayout.positions.getValue(draggedId) +
-                draggedWidth / 2f + offset
+            val visualX = effX(draggedId) + offset
             val later = currentOrder.getOrNull(index + 1)
             val earlier = currentOrder.getOrNull(index - 1)
             val swapWith = when {
-                later != null && center >
-                    currentLayout.positions.getValue(later) +
-                    currentLayout.widths.getValue(later) * SWAP_FRACTION -> later
-                earlier != null && center <
-                    currentLayout.positions.getValue(earlier) +
-                    currentLayout.widths.getValue(earlier) *
-                    (1f - SWAP_FRACTION) -> earlier
+                later != null && visualX + draggedWidth >
+                    effX(later) + effWidth(later) / 2f -> later
+                earlier != null && visualX <
+                    effX(earlier) + effWidth(earlier) / 2f -> earlier
                 else -> null
             } ?: break
-            val oldBaseX = currentLayout.positions.getValue(draggedId)
+            val oldBaseX = effX(draggedId)
             currentOrder = move(
                 currentOrder, draggedId,
                 if (swapWith == later) 1 else -1
             )
             currentLayout = layoutFor(currentOrder)
             // Stay under the finger: absorb the layout jump.
-            offset -= currentLayout.positions.getValue(draggedId) - oldBaseX
+            offset -= effX(draggedId) - oldBaseX
         }
         return DragStep(currentOrder, offset)
     }

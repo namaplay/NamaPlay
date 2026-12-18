@@ -239,7 +239,11 @@ fun MainSectionHeader(
             buttonPx = geometry.buttonPx,
             extraWidthPx = geometry.extraWidthPx,
             extraPreferredXPx = geometry.extraPreferredXPx,
-            gapPx = geometry.gapPx
+            gapPx = geometry.gapPx,
+            // Round 87: measured title text width, not its
+            // reserved span (see HeaderOrderLogic.dragStep).
+            titleContentPx = elementStates.getValue(
+                HeaderOrderLogic.TITLE).contentWidthPx.toFloat()
         )
         dragOrderState.value = step.order
         dragOffsetState.floatValue = step.offsetLogicalPx
@@ -530,7 +534,6 @@ fun MainSectionHeader(
                             isTv = isTv,
                             isRtl = isRtl,
                             isDragging = draggingId == id,
-                            dragBacking = discBacking,
                             state = elementStates.getValue(id),
                             canMoveEarlier = slotIndex > 0,
                             canMoveLater = slotIndex < visibleOrder.lastIndex,
@@ -786,7 +789,6 @@ private fun HeaderDraggableElement(
     isTv: Boolean,
     isRtl: Boolean,
     isDragging: Boolean,
-    dragBacking: Color,
     state: HeaderElementState,
     canMoveEarlier: Boolean,
     canMoveLater: Boolean,
@@ -865,9 +867,10 @@ private fun HeaderDraggableElement(
                 // no shadow either; scale + zIndex + the opaque
                 // backing below are the pickup cue, and opacity
                 // now stays stable for the whole drag.
-                val scale = if (isDragging) 1.05f else 1f
-                scaleX = scale
-                scaleY = scale
+                // Round 87: no pickup scale — 1.05 pushed the
+                // element past the pill edge (clipping) and over
+                // neighbours; the drag math now clamps the whole
+                // element inside, and scale would break that.
             }
             .onFocusChanged { hasFocus = it.hasFocus }
             .then(
@@ -914,30 +917,10 @@ private fun HeaderDraggableElement(
                 }
             }
     ) {
-        // While dragging, an opaque matte backing behind the
-        // element (the filter-pill round-50 pattern): in glass
-        // styles the pill fill is translucent, so a dragged title
-        // or disc travelling over a neighbour would otherwise show
-        // it through and the two would collide visually. In
-        // DEFAULT the pill is already opaque and the backing is
-        // never visible. It exists only during the user's own
-        // drag, so it cannot flash on section switches.
-        // Round 77, item 3: the backing colour is [dragBacking] —
-        // the pill body's exact opaque shade (headerGlassPillColor
-        // since round 80) — NOT the
-        // raw opaque surface it was before. Raw surface against
-        // the 0.55-alpha glass pill was a visibly different shade
-        // patch that appeared at pickup, travelled with the
-        // element and vanished on release (glass-only dim/bright
-        // of the segment under it). Resting-shade backing keeps
-        // the neighbour hidden with no opacity step at all.
-        if (isDragging) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(dragBacking, PillShape)
-            )
-        }
+        // Round 87: NO opaque backing while dragging. The pill
+        // body is opaque (round 79), so the backing only sliced a
+        // covered neighbour into a ghost crescent in Jason's
+        // recording; zIndex alone keeps the dragged element on top.
         content()
         if (isTv) {
             DropdownMenu(
