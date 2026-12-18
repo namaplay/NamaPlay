@@ -102,7 +102,9 @@ import com.namaplay.app.components.PosterFavoriteDialogs
 import com.namaplay.app.components.PosterFavoriteMenu
 import com.namaplay.app.components.PosterFavoriteState
 import com.namaplay.app.components.PosterListRow
+import com.namaplay.app.components.GridColumnsToggle
 import com.namaplay.app.components.ViewModeToggle
+import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberPosterFavorites
 import com.namaplay.app.components.rememberViewMode
 import com.namaplay.app.data.model.Country
@@ -113,6 +115,8 @@ import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.SectionVisibilitySettings
 import com.namaplay.app.utils.StorageUtils
+import com.namaplay.app.utils.EXPLORE_DEFAULT_GRID_COLUMNS
+import com.namaplay.app.utils.GridSection
 import com.namaplay.app.utils.ViewMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
@@ -161,6 +165,13 @@ fun SearchScreen(
     // Grid/list presentation, persisted and shared with the other poster
     // screens (see rememberViewMode). Phone path only; TV returns below.
     val (viewMode, onViewModeChange) = rememberViewMode()
+    // Round 86, item 1: Search shares Explore's 2/3-column choice
+    // (it had only the grid/list toggle, fixed at 3 columns).
+    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+        section = GridSection.EXPLORE,
+        sectionDefault = EXPLORE_DEFAULT_GRID_COLUMNS,
+        wideColumns = DeviceUtils.getGridColumns(context)
+    )
     
     // Request focus when the screen is first displayed (mobile only; on TV the
     // native EditText handles its own focus and IME)
@@ -457,6 +468,7 @@ fun SearchScreen(
                 SearchResultsGrid(viewModel.searchResults, navController, context, header = {},
                     onPosterClick = { viewModel.recordSearchHistory() },
                     viewMode = viewMode, onViewModeChange = onViewModeChange,
+                    gridColumns = gridColumns, onGridColumnsChange = onGridColumnsChange,
                     posterFavorites = posterFavorites)
             }
         } else {
@@ -1095,9 +1107,11 @@ fun SearchResultsGrid(
     onPosterClick: () -> Unit = {},
     viewMode: ViewMode = ViewMode.GRID,
     onViewModeChange: (ViewMode) -> Unit = {},
+    gridColumns: Int? = null,
+    onGridColumnsChange: (Int) -> Unit = {},
     posterFavorites: PosterFavoriteState? = null
 ) {
-    val columns = DeviceUtils.getGridColumns(LocalContext.current)
+    val columns = gridColumns ?: DeviceUtils.getGridColumns(LocalContext.current)
     // API pages can repeat a title. Keep each focus target and lazy key unique.
     val uniquePosters = remember(posters) { posters.distinctBy { "${it.type}:${it.id}" } }
     if (viewMode == ViewMode.LIST) {
@@ -1124,7 +1138,8 @@ fun SearchResultsGrid(
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         // Grid/list switch, at the top of the results next to the search bar.
         item(key = "view-mode", span = { GridItemSpan(maxLineSpan) }) {
-            ViewModeToggleRow(current = viewMode, onChange = onViewModeChange)
+            ViewModeToggleRow(current = viewMode, onChange = onViewModeChange,
+                gridColumns = columns, onGridColumnsChange = onGridColumnsChange)
         }
         items(uniquePosters, key = { "${it.type}:${it.id}" }) { poster ->
             PosterItem(
@@ -1151,8 +1166,17 @@ fun SearchResultsGrid(
 
 /** Grid/list switch row, right-aligned at the top of the results. */
 @Composable
-private fun ViewModeToggleRow(current: ViewMode, onChange: (ViewMode) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+private fun ViewModeToggleRow(
+    current: ViewMode, onChange: (ViewMode) -> Unit,
+    gridColumns: Int? = null, onGridColumnsChange: (Int) -> Unit = {}
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically) {
+        // Round 86, item 1: 2/3 columns next to grid/list, grid only,
+        // exactly like Explore/Favourites.
+        if (current == ViewMode.GRID && gridColumns != null) {
+            GridColumnsToggle(current = gridColumns, onChange = onGridColumnsChange)
+        }
         ViewModeToggle(current = current, onChange = onChange)
     }
 }

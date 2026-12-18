@@ -3133,9 +3133,18 @@ fun VideoPlayerScreen(
                 // landscape (same pattern as durationAndRetryingText
                 // below). Same text, same style as before; maxLines 1
                 // so it can never wrap and grow the footer.
+                // Round 86, item 2: FIXED width for both times. While
+                // scrubbing the preview time changes every frame and
+                // its proportional digits changed the text width,
+                // shoving the action buttons sideways (violent shake
+                // in Jason's recording). A width reserved from the
+                // duration's format keeps every footer control still.
+                val timeTextWidth = if (duration >= 3_600_000L) 80.dp else 56.dp
                 val currentTimeText: @Composable () -> Unit = {
                     Text(
                         text = formatTime(currentPosition).localizeDigits(appLanguage),
+                        modifier = Modifier.width(timeTextWidth),
+                        textAlign = TextAlign.Center,
                         color = Color.White,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.Medium,
@@ -3158,6 +3167,8 @@ fun VideoPlayerScreen(
                 val durationAndRetryingText: @Composable () -> Unit = {
                     Text(
                         text = formatTime(duration).localizeDigits(appLanguage),
+                        modifier = Modifier.width(timeTextWidth),
+                        textAlign = TextAlign.Center,
                         color = Color.White,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontWeight = FontWeight.Medium,
@@ -3182,13 +3193,19 @@ fun VideoPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                        // Round 86, item 2: shape on the background, NOT
+                        // clip() — clip cut the scrub time bubble that
+                        // floats above the footer down to a thin black
+                        // line trailing the thumb. Background shape
+                        // keeps the rounded gradient and lets the
+                        // bubble draw whole.
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Black.copy(alpha = 0.15f),
                                 0.4f to Color.Black.copy(alpha = 0.40f),
                                 1f to Color.Black.copy(alpha = 0.65f)
-                            )
+                            ),
+                            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                         )
                         // Round 34 — portrait bottom clearance is 12dp
                         // (was the shared 6dp): the buttons sit in the

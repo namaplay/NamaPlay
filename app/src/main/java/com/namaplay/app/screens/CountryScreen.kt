@@ -86,7 +86,9 @@ import com.namaplay.app.components.PosterFavoriteDialogs
 import com.namaplay.app.components.PosterFavoriteState
 import com.namaplay.app.components.PosterListRow
 import com.namaplay.app.components.rememberPosterFavorites
+import com.namaplay.app.components.GridColumnsToggle
 import com.namaplay.app.components.ViewModeToggle
+import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberViewMode
 import com.namaplay.app.components.TvRefreshButton
 import com.namaplay.app.components.tvFocusBorder
@@ -97,6 +99,8 @@ import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.data.model.Poster
 import com.namaplay.app.ui.country.CountryViewModel
 import com.namaplay.app.utils.DeviceUtils
+import com.namaplay.app.utils.EXPLORE_DEFAULT_GRID_COLUMNS
+import com.namaplay.app.utils.GridSection
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.ViewMode
 import androidx.compose.material.icons.filled.Check
@@ -216,6 +220,12 @@ fun CountryScreen(
     // Grid/list presentation, persisted and shared with the other poster
     // screens (see rememberViewMode). Phone path only; TV returns above.
     val (viewMode, onViewModeChange) = rememberViewMode()
+    // Round 86 sweep: Country shares Explore's 2/3-column choice.
+    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+        section = GridSection.EXPLORE,
+        sectionDefault = EXPLORE_DEFAULT_GRID_COLUMNS,
+        wideColumns = DeviceUtils.getGridColumns(LocalContext.current)
+    )
 
     // Round 49 (item 4): country posters had no long-press menu at all,
     // so a series here could not be followed (or favourited) without
@@ -402,7 +412,11 @@ fun CountryScreen(
 
         // Grid/list switch, next to the sort filter above.
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.End) {
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically) {
+            if (viewMode == ViewMode.GRID) {
+                GridColumnsToggle(current = gridColumns, onChange = onGridColumnsChange)
+            }
             ViewModeToggle(current = viewMode, onChange = onViewModeChange)
         }
 
@@ -411,7 +425,7 @@ fun CountryScreen(
     when {
             isLoading && posters.isEmpty() -> {
                 // Show modern loading animation when initial posters are loading
-                CountryLoadingScreen(header = phoneHeader)
+                CountryLoadingScreen(header = phoneHeader, columns = gridColumns)
             }
             errorMessage != null && posters.isEmpty() -> {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -451,7 +465,8 @@ fun CountryScreen(
                         onRefresh = { viewModel.refresh() },
                         onLoadMore = { viewModel.loadMorePosters() },
                         navController = navController,
-                        posterFavorites = posterFavorites
+                        posterFavorites = posterFavorites,
+                        gridColumns = gridColumns
                     )
                 }
             }
@@ -459,8 +474,8 @@ fun CountryScreen(
 }
 
 @Composable
-fun CountryLoadingScreen(header: @Composable () -> Unit = {}) {
-    val columns = DeviceUtils.getGridColumns(LocalContext.current)
+fun CountryLoadingScreen(header: @Composable () -> Unit = {}, columns: Int? = null) {
+    val columns = columns ?: DeviceUtils.getGridColumns(LocalContext.current)
     LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -492,12 +507,13 @@ fun CountryPosterGrid(
     onLoadMore: () -> Unit,
     navController: NavController? = null,
     header: @Composable () -> Unit = {},
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    gridColumns: Int? = null
 ) {
     val postersList = posters.distinctBy { "${it.type}:${it.id}" }
     val context = LocalContext.current
     
-    val columns = DeviceUtils.getGridColumns(LocalContext.current)
+    val columns = gridColumns ?: DeviceUtils.getGridColumns(LocalContext.current)
     PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()) {
     LazyVerticalGrid(

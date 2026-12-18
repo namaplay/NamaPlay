@@ -3,7 +3,7 @@ package com.namaplay.app.components
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -217,17 +217,19 @@ fun PlayerSeekBar(
     // timestamp is the preview.
     var barWidthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    // The track thickens and the handle grows while scrubbing, springing
-    // back at rest — pure presentation, the drag math below is untouched.
+    // The track thickens and the handle grows while scrubbing and
+    // settles back at rest — pure presentation, drag math untouched.
+    // Round 86, item 2: short tween, not spring(): spring overshoot
+    // made the thumb/track bounce while scrubbing.
     val trackWidthPx by animateFloatAsState(
         targetValue = with(density) { (if (dragging) 6.dp else 4.dp).toPx() },
-        animationSpec = spring(), label = "seekTrackWidth"
+        animationSpec = tween(durationMillis = 120), label = "seekTrackWidth"
     )
     val thumbRadiusPx by animateFloatAsState(
         targetValue = with(density) {
             (if (dragging) SEEK_THUMB_DRAGGING_RADIUS_DP else SEEK_THUMB_REST_RADIUS_DP).dp.toPx()
         },
-        animationSpec = spring(), label = "seekThumbRadius"
+        animationSpec = tween(durationMillis = 120), label = "seekThumbRadius"
     )
     // Round 50, item 1: pin LTR (see class doc) so the bubble offset
     // and any start/end alignment stay physical-left based in RTL UI.

@@ -55,13 +55,17 @@ import com.namaplay.app.components.PosterFavoriteState
 import com.namaplay.app.components.rememberPosterFavorites
 import com.namaplay.app.components.PosterListRow
 import com.namaplay.app.components.TvRefreshButton
+import com.namaplay.app.components.GridColumnsToggle
 import com.namaplay.app.components.ViewModeToggle
+import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberViewMode
 import com.namaplay.app.components.tvFocusBorder
 import com.namaplay.app.data.model.Movie
 import com.namaplay.app.data.model.Series
 import com.namaplay.app.data.repository.GenreRepository
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.utils.EXPLORE_DEFAULT_GRID_COLUMNS
+import com.namaplay.app.utils.GridSection
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.navigation.bottomBarClearance
 import com.namaplay.app.navigation.tvFocusItem
@@ -148,6 +152,12 @@ fun GenreResultsScreen(
     var genreTitle by remember(genreId) { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(GenreResultsTab.MOVIES) }
     val (viewMode, onViewModeChange) = rememberViewMode()
+    // Round 86 sweep: Genre results share Explore's 2/3 columns.
+    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+        section = GridSection.EXPLORE,
+        sectionDefault = EXPLORE_DEFAULT_GRID_COLUMNS,
+        wideColumns = DeviceUtils.getGridColumns(context)
+    )
     // Round 49 (item 4): genre results had no long-press menu at all,
     // so a series here could not be followed (or favourited) without
     // opening it. Same shared poster menu as Search/Explore — favourite
@@ -241,6 +251,9 @@ fun GenreResultsScreen(
                 if (selectedTab == GenreResultsTab.MOVIES) moviesViewModel.refresh()
                 else seriesViewModel.refresh()
             })
+            if (viewMode == ViewMode.GRID) {
+                GridColumnsToggle(current = gridColumns, onChange = onGridColumnsChange)
+            }
             ViewModeToggle(current = viewMode, onChange = onViewModeChange)
         }
 
@@ -307,6 +320,7 @@ fun GenreResultsScreen(
                     needsManualLoadMore = moviesViewModel.needsManualLoadMore,
                     errorMessage = moviesViewModel.errorMessage,
                     viewMode = viewMode,
+                    gridColumns = gridColumns,
                     onRefresh = moviesViewModel::refresh,
                     onLoadMore = moviesViewModel::loadMoreMovies,
                     onRetry = moviesViewModel::retry,
@@ -331,6 +345,7 @@ fun GenreResultsScreen(
                     needsManualLoadMore = seriesViewModel.needsManualLoadMore,
                     errorMessage = seriesViewModel.errorMessage,
                     viewMode = viewMode,
+                    gridColumns = gridColumns,
                     onRefresh = seriesViewModel::refresh,
                     onLoadMore = seriesViewModel::loadMoreSeries,
                     onRetry = seriesViewModel::retry,
@@ -370,6 +385,7 @@ private fun GenreResultsContent(
     needsManualLoadMore: Boolean,
     errorMessage: String?,
     viewMode: ViewMode,
+    gridColumns: Int? = null,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
@@ -495,7 +511,7 @@ private fun GenreResultsContent(
             }
         }
         else -> {
-            val columns = DeviceUtils.getGridColumns(LocalContext.current)
+            val columns = gridColumns ?: DeviceUtils.getGridColumns(LocalContext.current)
             PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
                 modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
