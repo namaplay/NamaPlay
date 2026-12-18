@@ -111,6 +111,13 @@ NamaPlay requires Android 7.0 (API 24) or newer. After downloading the
 APK, install it and allow installation from the browser or file
 manager if Android requests permission. No registration is required.
 
+> ℹ️ Because NamaPlay is new and distributed outside Google Play,
+> Google Play Protect may show a warning during installation. Only
+> download NamaPlay from this repository's official Releases page.
+> If you trust the download, tap **More details** and then
+> **Install anyway**. The full source code is available in this
+> repository.
+
 ## 🛠️ Technical overview
 
 NamaPlay is a single-activity Kotlin application. The interface is
