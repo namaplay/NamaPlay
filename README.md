@@ -6,6 +6,17 @@
 
 **English** · [فارسی](README.fa.md)
 
+<p align="center">
+  <a href="https://github.com/namaplay1/NamaPlay/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/namaplay1/NamaPlay/total?style=for-the-badge&color=brightgreen"/></a>
+  <img alt="Kotlin" src="https://img.shields.io/github/languages/top/namaplay1/NamaPlay?style=for-the-badge&color=blue"/>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/namaplay1/NamaPlay?style=for-the-badge&color=brightgreen"/></a>
+  <a href="https://github.com/namaplay1/NamaPlay/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/namaplay1/NamaPlay?style=for-the-badge&color=blue"/></a>
+  <a href="https://github.com/namaplay1/NamaPlay/issues"><img alt="Issues" src="https://img.shields.io/github/issues/namaplay1/NamaPlay?style=for-the-badge&color=orange"/></a>
+  <a href="https://github.com/namaplay1/NamaPlay/actions/workflows/check-android.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/namaplay1/NamaPlay/check-android.yml?branch=master&style=for-the-badge&label=build"/></a>
+  <img alt="Android 7.0+" src="https://img.shields.io/badge/Android-7.0%2B-brightgreen?style=for-the-badge&logo=android&logoColor=white"/>
+  <img alt="UI: Jetpack Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose-purple?style=for-the-badge"/>
+</p>
+
 NamaPlay is an Android application for browsing and watching movies, TV
 series and live TV channels, with a complete Persian and English
 interface. It is designed for phones, tablets and Android TV, and no
