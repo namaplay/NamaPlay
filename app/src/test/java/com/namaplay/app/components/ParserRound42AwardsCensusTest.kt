@@ -3,6 +3,8 @@ package com.namaplay.app.components
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 
@@ -95,6 +97,13 @@ class ParserRound42AwardsCensusTest {
     private val PLOT_ORPHAN_QUANTIFIER = Regex(
         """(?:$NUMBER|چند)\s+بار\s*$"""
     )
+
+    @Before
+    fun requireCensusData() {
+        // Census data is a local harness input, not in the repo;
+        // skip (not fail) where it is absent, e.g. CI.
+        Assume.assumeTrue("census data not present", censusDir.isDirectory)
+    }
 
     @Test
     fun awardsClassCensus() {

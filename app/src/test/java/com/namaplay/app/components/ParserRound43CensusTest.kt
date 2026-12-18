@@ -2,6 +2,8 @@ package com.namaplay.app.components
 
 import org.json.JSONArray
 import org.junit.Assert.assertTrue
+import org.junit.Assume
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 
@@ -450,6 +452,13 @@ class ParserRound43CensusTest {
             return false
         }
         return false
+    }
+
+    @Before
+    fun requireCensusData() {
+        // Census data is a local harness input, not in the repo;
+        // skip (not fail) where it is absent, e.g. CI.
+        Assume.assumeTrue("census data not present", censusDir.isDirectory)
     }
 
     @Test

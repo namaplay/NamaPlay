@@ -400,10 +400,11 @@ class AppUpdateRound85Test {
 
     @Test
     fun repositoryConstantIsTheSingleFillInPoint() {
-        // Pinned for round 85: Jason's repo does not exist yet,
-        // so checks report NotConfigured instead of faking one.
-        // Filling GITHUB_OWNER/GITHUB_REPO at upload flips this.
-        assertFalse(AppUpdateConfig.isConfigured)
+        // Published 2026-12-18: the single fill-in point now
+        // points at the real public repository.
+        assertTrue(AppUpdateConfig.isConfigured)
+        assertEquals("namaplay1", AppUpdateConfig.GITHUB_OWNER)
+        assertEquals("NamaPlay", AppUpdateConfig.GITHUB_REPO)
         assertEquals(
             "https://api.github.com/repos/owner/repo/releases/latest",
             AppUpdateConfig.latestReleaseApiUrl("owner", "repo")

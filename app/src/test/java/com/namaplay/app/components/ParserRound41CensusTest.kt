@@ -8,6 +8,8 @@ import com.namaplay.app.data.repository.qualityNumberOf
 import com.namaplay.app.data.repository.qualityVariantRank
 import org.json.JSONArray
 import org.junit.Assert.assertTrue
+import org.junit.Assume
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 
@@ -147,6 +149,13 @@ class ParserRound41CensusTest {
             sizes.unmatchedSizes.isNotEmpty() || sizes.sharedRange != null
         val showCard = hasQualityField || (hasFoldedSizesPreFix && hasVolumeField)
         return if (showCard) shownUnmatched.size else 0
+    }
+
+    @Before
+    fun requireCensusData() {
+        // Census data is a local harness input, not in the repo;
+        // skip (not fail) where it is absent, e.g. CI.
+        Assume.assumeTrue("census data not present", censusDir.isDirectory)
     }
 
     @Test
