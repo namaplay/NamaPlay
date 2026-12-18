@@ -175,8 +175,8 @@ storeFile=<path to the .jks, relative to the app/ folder>
 
 ## 🙏 خاستگاه و سپاسگزاری
 
-نما‌پلی بر پایهٔ [**ccloud**](https://github.com/code3-dev/CCloud)،
-پروژهٔ اصلی، ساخته شده و اعتبار آن کار اصلی متعلق به ccloud است. از
+نما‌پلی بر پایهٔ [**CCloud**](https://github.com/code3-dev/CCloud)،
+پروژهٔ اصلی، ساخته شده و اعتبار آن کار اصلی متعلق به CCloud است. از
 [دارک‌نما](https://github.com/DarkNamaTv/DarkNamaApp) نیز به‌عنوان
 بخشی از تاریخچهٔ این پروژه یاد و تشکر می‌شود. از آن زمان، رابط
 کاربری، تجربهٔ فارسی، پخش‌کننده، قابلیت‌های کتابخانه و بخش بزرگی از

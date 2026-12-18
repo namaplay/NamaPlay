@@ -168,9 +168,9 @@ workflow log records which signing path was used.
 
 ## 🙏 Origin and acknowledgements
 
-NamaPlay is based on [**ccloud**](https://github.com/code3-dev/CCloud),
+NamaPlay is based on [**CCloud**](https://github.com/code3-dev/CCloud),
 the original project, and credit for that original work belongs to
-ccloud. [DarkNama](https://github.com/DarkNamaTv/DarkNamaApp) is also
+CCloud. [DarkNama](https://github.com/DarkNamaTv/DarkNamaApp) is also
 acknowledged as part of this project's history. Since then, the interface, the
 Persian experience, the player, the library features and much of the
 application's behavior have been extensively reworked and expanded.
