@@ -159,20 +159,11 @@ jobs:
           cp app/build/outputs/apk/release/app-universal-release.apk \
              release/NamaPlay-${TAG_NAME}-universal.apk
 
-      # Every release also publishes the full source code as zip and
-      # tar.gz archives (in addition to GitHub's automatic source
-      # archives for the tag, which are always present on a release).
-      - name: Create source archives
-        run: |
-          mkdir -p release
-          git archive --format=zip \
-            --prefix="NamaPlay-${TAG_NAME}/" \
-            -o "release/NamaPlay-${TAG_NAME}-source.zip" HEAD
-          git archive --format=tar.gz \
-            --prefix="NamaPlay-${TAG_NAME}/" \
-            -o "release/NamaPlay-${TAG_NAME}-source.tar.gz" HEAD
-          ls -lh release/
-
+      # Source code zip/tar.gz: GitHub automatically attaches its own
+      # "Source code (zip)" and "Source code (tar.gz)" archives to
+      # every release/tag, so no custom archives are created/uploaded
+      # here (they would only duplicate GitHub's). The release body
+      # links below point at those automatic archives.
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@v3
@@ -183,8 +174,6 @@ jobs:
           prerelease: false
           files: |
             release/NamaPlay-${{ env.TAG_NAME }}-universal.apk
-            release/NamaPlay-${{ env.TAG_NAME }}-source.zip
-            release/NamaPlay-${{ env.TAG_NAME }}-source.tar.gz
           # The plain "Version code: N" line in the body is parsed by
           # the in-app update check (AppUpdate.kt) to compare version
           # codes — public 1.x names sort below local 2.85.0, codes do
@@ -203,8 +192,8 @@ jobs:
 
             ### Download Options
             - [Universal APK (all architectures)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-universal.apk) - Compatible with all devices
-            - [Source code (zip)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-source.zip)
-            - [Source code (tar.gz)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-source.tar.gz)
+            - [Source code (zip)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.zip)
+            - [Source code (tar.gz)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.tar.gz)
 
             ### Installation
             1. Download the appropriate APK file for your device
