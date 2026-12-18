@@ -200,3 +200,25 @@ jobs:
             2. Enable "Install from unknown sources" in your device settings
             3. Open and install the APK
             4. Launch NamaPlay and enjoy your movies!
+
+            ---
+
+            ## انتشار نما‌پلی ${{ env.TAG_NAME }}
+
+            **نسخه برنامه:** ${{ env.APP_VERSION_NAME }}
+
+            ### تازه‌ها
+            - رابط کاربری مدرن‌تر و تجربه کاربری بهتر
+            - کارایی و پایداری بیشتر
+            - قابلیت‌های جدید و رفع اشکال‌ها
+
+            ### گزینه‌های دانلود
+            - [فایل نصب عمومی (همه معماری‌ها)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-universal.apk) - سازگار با همه دستگاه‌ها
+            - [کد منبع (zip)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.zip)
+            - [کد منبع (tar.gz)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.tar.gz)
+
+            ### نصب
+            ۱. فایل نصب مناسب دستگاهتان را دانلود کنید
+            ۲. گزینه «نصب از منابع ناشناخته» را در تنظیمات دستگاه فعال کنید
+            ۳. فایل نصب را باز و نصب کنید
+            ۴. نما‌پلی را اجرا کنید و از فیلم‌هایتان لذت ببرید!
