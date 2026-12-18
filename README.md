@@ -49,6 +49,21 @@ independent review, bug reports and corrections are genuinely welcome.
 | 👤 **Account** | Not required |
 | 💾 **User data** | Favorites, playlists, history and settings are stored on the device |
 
+## 📸 Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.jpg" alt="NamaPlay home screen" width="30%"/>
+  <img src="docs/screenshots/explore.jpg" alt="NamaPlay explore screen" width="30%"/>
+  <img src="docs/screenshots/details.jpg" alt="NamaPlay series details" width="30%"/>
+</p>
+<p align="center">
+  <img src="docs/screenshots/favourites.jpg" alt="NamaPlay favourites screen" width="30%"/>
+  <img src="docs/screenshots/settings.jpg" alt="NamaPlay settings screen" width="30%"/>
+</p>
+<p align="center">
+  <img src="docs/screenshots/player.jpg" alt="NamaPlay video player" width="92%"/>
+</p>
+
 ## ✨ What NamaPlay offers
 
 ### 🔍 Discovery and search

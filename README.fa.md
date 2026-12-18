@@ -50,6 +50,21 @@
 | 👤 **حساب کاربری** | لازم نیست |
 | 💾 **داده‌های کاربر** | علاقه‌مندی‌ها، فهرست‌ها، تاریخچه و تنظیمات روی دستگاه ذخیره می‌شوند |
 
+## 📸 اسکرین‌شات‌ها
+
+<p align="center">
+  <img src="docs/screenshots/home.jpg" alt="صفحهٔ خانهٔ نما‌پلی" width="30%"/>
+  <img src="docs/screenshots/explore.jpg" alt="صفحهٔ کاوش نما‌پلی" width="30%"/>
+  <img src="docs/screenshots/details.jpg" alt="صفحهٔ جزئیات سریال در نما‌پلی" width="30%"/>
+</p>
+<p align="center">
+  <img src="docs/screenshots/favourites.jpg" alt="صفحهٔ علاقه‌مندی‌های نما‌پلی" width="30%"/>
+  <img src="docs/screenshots/settings.jpg" alt="صفحهٔ تنظیمات نما‌پلی" width="30%"/>
+</p>
+<p align="center">
+  <img src="docs/screenshots/player.jpg" alt="پخش‌کنندهٔ ویدیوی نما‌پلی" width="92%"/>
+</p>
+
 ## ✨ نما‌پلی چه ارائه می‌دهد
 
 ### 🔍 کشف و جستجو
