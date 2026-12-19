@@ -1,13 +1,15 @@
-### What's fixed
-- Player: during an internet stall, only the loading ring shows — controls no longer pop up.
-- Header: long-press drag reorder is smooth like the other sections, with the original layout restored exactly.
-- Section switching: soft crossfade with a very slight rise.
-- Press highlight: soft and card-shaped instead of the grey square.
+### Changelog
+- Fixed player controls appearing during buffering; only the loading indicator is shown while playback is stalled.
+- Fixed header drag-reorder animation and restored the original header layout in all element orders.
+- Improved section transitions with a subtle crossfade and rise.
+- Replaced the rectangular press ripple with a soft, shape-matched highlight.
 
 ---
 
-### اصلاح‌ها
-- پخش‌کننده: هنگام مشکل اینترنت فقط حلقه بارگذاری دیده می‌شود و دکمه‌ها ظاهر نمی‌شوند.
-- هدر: جابه‌جایی با نگه‌داشتن و کشیدن مثل بقیه بخش‌ها نرم شد و چیدمان اصلی دقیقاً برگشت.
-- جابه‌جایی بخش‌ها: محو شدن ملایم با بالا آمدن خیلی کم.
-- هایلایت فشار: نرم و هم‌شکل کارت، به‌جای مربع خاکستری.
+## نما‌پلی
+
+### تغییرات
+- رفع نمایش دکمه‌های پخش‌کننده هنگام بافرینگ؛ در زمان توقف پخش فقط نشانگر بارگذاری نمایش داده می‌شود.
+- رفع انیمیشن جابه‌جایی اجزای هدر و بازگشت چیدمان اصلی در همه ترتیب‌ها.
+- بهبود گذار بین بخش‌ها با محو شدن ملایم و حرکت جزئی رو به بالا.
+- جایگزینی هایلایت مستطیلی با هایلایت نرم و هم‌شکل عنصر.
