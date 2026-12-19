@@ -162,24 +162,22 @@ jobs:
       # Source code zip/tar.gz: GitHub automatically attaches its own
       # "Source code (zip)" and "Source code (tar.gz)" archives to
       # every release/tag, so no custom archives are created/uploaded
-      # here (they would only duplicate GitHub's). The release body
-      # links below point at those automatic archives.
-      # Release notes: exact, short, bilingual bullets live in
+      # here (they would only duplicate GitHub's).
+      # Release notes style (Jason, 2026-12-20): short, professional,
+      # exact bilingual changelog bullets only — no beginner-style
+      # explanations and no Assets/Files/Download section (GitHub
+      # shows the assets itself). Bullets live in
       # docs/release-notes.md (edit that file before each release).
       # The plain "Version code: N" line is parsed by the in-app
       # update check (AppUpdate.kt) — do not remove or reword it.
       - name: Compose release body
         run: |
           {
-            echo "## NamaPlay ${TAG_NAME} · نما‌پلی"
+            echo "## NamaPlay ${TAG_NAME}"
             echo
             echo "Version code: ${APP_VERSION_CODE}"
             echo
             cat docs/release-notes.md
-            echo
-            echo "### Download · دانلود"
-            echo "- [NamaPlay-${TAG_NAME}-universal.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/NamaPlay-${TAG_NAME}-universal.apk)"
-            echo "- [Source code (zip)](https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG_NAME}.zip) · [Source code (tar.gz)](https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG_NAME}.tar.gz)"
           } > release-body.md
           cat release-body.md
 
