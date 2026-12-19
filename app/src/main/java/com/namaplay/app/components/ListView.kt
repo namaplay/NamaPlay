@@ -320,7 +320,7 @@ fun PosterListRow(
         Box(modifier = modifier) {
             GlassCard(
                 onClick = null,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().clip(LargeCardShape)
                     .combinedClickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,

@@ -99,39 +99,40 @@ class HeaderStabilityRound79Test {
     }
 
     @Test fun `element geometry identical with and without extra action`() {
-        // No shake: Home/Favourites (no extra) vs Discover Live
-        // TV tab (40dp help overlay) vs standalone Live TV (40dp
-        // actions) place every element at the same x/width, at
-        // the 312dp phone pill interior (HeaderOrderRound72Test
-        // geometry) and the 880dp TV interior (48dp refresh).
-        fun layout(
-            width: Float, button: Float,
-            extraWidth: Float, extraPreferredX: Float
-        ) = HeaderOrderLogic.layout(
-            order = HeaderOrderLogic.DEFAULT_ORDER,
-            widthPx = width,
-            titleReservedPx = width * 0.38f,
-            logoPx = 48f,
-            buttonPx = button,
-            extraWidthPx = extraWidth,
-            extraPreferredXPx = extraPreferredX,
-            gapPx = 8f
-        )
-        val phoneNone = layout(312f, 40f, 0f, 0f)
-        val phoneOverlay = layout(
-            312f, 40f, 40f, 312f - (40f * 2 + 8f) - 8f - 40f)
-        val phoneActions = layout(
-            312f, 40f, 40f, 312f - (40f * 2 + 8f) - 40f)
-        val tvNone = layout(880f, 48f, 0f, 0f)
-        val tvRefresh = layout(
-            880f, 48f, 48f, 880f - (48f * 2 + 8f) - 48f)
-        for ((a, b) in listOf(
-            phoneNone to phoneOverlay,
-            phoneNone to phoneActions,
-            tvNone to tvRefresh
-        )) {
-            assertEquals(a.positions, b.positions)
-            assertEquals(a.widths, b.widths)
+        // No shake: Home/Favourites (no extra) vs Discover
+        // Live TV tab (40dp help overlay) vs standalone Live
+        // TV (40dp actions) place every element at the same
+        // x/width, at the 312dp phone pill interior and the
+        // 880dp TV interior (48dp refresh). Round 90: the
+        // original fixed slots (title flush start, logo
+        // centred, language+theme 8dp cluster at the end),
+        // and the extra action is a fixed overlay at its
+        // original spot before the cluster, so the slot
+        // geometry does not depend on it at all.
+        for ((width, button) in listOf(312f to 40f, 880f to 48f)) {
+            val widths = HeaderOrderLogic.elementWidths(75f, 48f, button)
+            val starts = HeaderOrderLogic.slotStarts(
+                HeaderOrderLogic.DEFAULT_ORDER, widths, 8f, width)
+            assertEquals(0f, starts.getValue("title"), 0.01f)
+            assertEquals(
+                (width - 48f) / 2f, starts.getValue("logo"), 0.01f)
+            assertEquals(
+                width - button * 2f - 8f,
+                starts.getValue("language"), 0.01f)
+            assertEquals(
+                width - button, starts.getValue("theme"), 0.01f)
+            // Extra spot is a fixed logical x ending 8dp
+            // before the original cluster (stacked overlay
+            // 8dp further toward the centre).
+            val actionsX = HeaderOrderLogic.extraActionLogicalX(
+                width, button, 8f, button)
+            assertEquals(
+                starts.getValue("language") - 8f - button,
+                actionsX, 0.01f)
+            val overlayX = HeaderOrderLogic.extraActionLogicalX(
+                width, button, 8f, button,
+                offsetFromClusterPx = button + 8f)
+            assertEquals(actionsX - button - 8f, overlayX, 0.01f)
         }
     }
 }

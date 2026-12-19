@@ -1143,14 +1143,14 @@ fun VideoPlayerScreen(
     var isSeeking by remember { mutableStateOf(false) }
     // Round 32 — double-tap seek must not pop the controls (Item D).
     // A seek on a remote stream rebuffers: the player flips to
-    // STATE_BUFFERING and Player.isPlaying goes false, and the
-    // listener below shows the controls on both transitions — that
-    // is the path round 31 missed (it only silenced the gesture
-    // side). While a double-tap seek is in flight, those two
-    // show-controls paths are suppressed; the flag clears when
+    // STATE_BUFFERING and Player.isPlaying goes false. Round 88 made
+    // a genuine stall hide the controls on both transitions (see
+    // bufferingControlsDecision), but a double-tap seek must do
+    // neither — hidden stays hidden, visible keeps its auto-hide
+    // schedule. While a double-tap seek is in flight, both listener
+    // paths keep the current visibility; the flag clears when
     // playback resumes, or in the 500ms delayed reset below, so
-    // it can never stick and a genuine later stall still shows
-    // the controls.
+    // it can never stick.
     var doubleTapSeekActive by remember { mutableStateOf(false) }
     var actuallyPlaying by remember { mutableStateOf(false) } // Player.isPlaying, not playWhenReady
     var playerError by remember { mutableStateOf<PlaybackException?>(null) }
@@ -1458,12 +1458,48 @@ fun VideoPlayerScreen(
         }
     }
     
+    // Round 88 — one place that turns the pure decisions in
+    // PlayerControlsAutoHide.kt into overlay visibility, reading the
+    // live player/state at event time. Buffering with playWhenReady
+    // true hides the controls (spinner only) unless locked, a
+    // panel/dialog is open, scrubbing, a double-tap seek or a
+    // hold-for-speed gesture is in flight, or an error/retry owns
+    // the overlay; a genuine pause shows them. Tap-to-show is the
+    // gesture handler below, untouched.
+    fun currentPlaybackPhase(): ControlsPlaybackPhase =
+        when (exoPlayer?.playbackState) {
+            Player.STATE_BUFFERING -> ControlsPlaybackPhase.BUFFERING
+            Player.STATE_READY -> ControlsPlaybackPhase.READY
+            Player.STATE_ENDED -> ControlsPlaybackPhase.ENDED
+            else -> ControlsPlaybackPhase.IDLE
+        }
+    fun applyControlsDecision(decision: ControlsVisibilityDecision) {
+        when (decision) {
+            ControlsVisibilityDecision.SHOW -> showControls = true
+            ControlsVisibilityDecision.HIDE -> showControls = false
+            ControlsVisibilityDecision.KEEP -> Unit
+        }
+    }
+    fun bufferingDecision(): ControlsVisibilityDecision =
+        bufferingControlsDecision(
+            playWhenReady = exoPlayer?.playWhenReady ?: isPlaying,
+            isLocked = isLocked,
+            isPanelOrDialogOpen = showTrackSelectionDialog || showSpeedDropdown,
+            isScrubbing = isSeeking,
+            isDoubleTapSeekActive = doubleTapSeekActive,
+            isHoldingForSpeed = isHoldingForSpeed,
+            hasPlayerError = playerError != null,
+            isRetrying = isRetrying
+        )
+
     // Listen to player events and handle cleanup
     val playerListener = remember(exoPlayer) {
         object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
-                // playWhenReady alone stays true during buffering. The timer only
-                // runs while Player.isPlaying is true, and restarts after a stall.
+                // playWhenReady alone stays true during buffering, so
+                // this callback alone cannot tell a stall from a
+                // genuine pause — stoppedPlayingControlsDecision
+                // checks playWhenReady + phase (round 88).
                 actuallyPlaying = playing
                 if (playing) {
                     // Playback resumed after a double-tap seek: the
@@ -1473,10 +1509,26 @@ fun VideoPlayerScreen(
                     onPlaybackStarted()
                     exoPlayer?.let { onSavePlayback(it, false) }
                 } else {
-                    // Round 32: a seek rebuffers, which flips isPlaying
-                    // false — do not pop the controls for a double-tap
-                    // seek (Item D); a genuine pause still shows them.
-                    if (!doubleTapSeekActive) showControls = true
+                    // Round 88: a buffering stall (playWhenReady true)
+                    // hides the controls instead of popping them for
+                    // the whole stall; a genuine pause, ended, idle
+                    // or a suppression still shows them, and a
+                    // double-tap seek / error / retry / open panel /
+                    // locked / scrubbing keeps visibility as it is.
+                    applyControlsDecision(
+                        stoppedPlayingControlsDecision(
+                            playWhenReady = exoPlayer?.playWhenReady ?: isPlaying,
+                            phase = currentPlaybackPhase(),
+                            isLocked = isLocked,
+                            isPanelOrDialogOpen = showTrackSelectionDialog ||
+                                showSpeedDropdown,
+                            isScrubbing = isSeeking,
+                            isDoubleTapSeekActive = doubleTapSeekActive,
+                            isHoldingForSpeed = isHoldingForSpeed,
+                            hasPlayerError = playerError != null,
+                            isRetrying = isRetrying
+                        )
+                    )
                 }
                 // Only mark an episode watched after media actually starts playing.
                 if (playing && !hasMarkedAsWatched && seriesId != null && seasonId != null && episodeId != null) {
@@ -1534,10 +1586,16 @@ fun VideoPlayerScreen(
                         isPlaying = false
                         showControls = true
                     } else if (playbackState == Player.STATE_BUFFERING) {
-                        // Round 32: a double-tap seek rebuffers — do not
-                        // pop the controls for seek-triggered buffering
-                        // (Item D); a genuine later stall still shows them.
-                        if (!doubleTapSeekActive) showControls = true
+                        // Round 88: buffering with playWhenReady true
+                        // hides the controls (centre spinner only) —
+                        // it used to force-show them for the whole
+                        // stall. Locked, an open panel/dialog,
+                        // scrubbing, a double-tap seek, hold-for-speed
+                        // and an error/retry in flight keep the
+                        // current visibility; buffering while paused
+                        // shows them. A tap during the stall shows
+                        // them again and auto-hide hides them again.
+                        applyControlsDecision(bufferingDecision())
                     }
                 } catch (e: Exception) {
                     // Ignore duration errors
@@ -1686,12 +1744,15 @@ fun VideoPlayerScreen(
     // PlayerControlsAutoHide.kt), not a one-shot timer. Every isActive
     // input is a key below, so the effect relaunches the moment a
     // blocking condition clears (unpause, dialog closed, seek/hold
-    // finished, error gone); the player's actual playing state and the
-    // last-interaction deadline are polled inside the loop instead of
-    // being sampled once at launch, which is how a tap during a stall
-    // used to leave the controls up for good. While paused/ended, a
-    // panel or the speed dropdown is open, or an error/retry is
-    // showing, isActive is false and the controls stay.
+    // finished, error gone); the player's live playWhenReady/phase
+    // and the last-interaction deadline are polled inside the loop
+    // instead of being sampled once at launch. Round 88: buffering
+    // with playWhenReady true may hide, so controls a tap showed
+    // during a stall hide again after the delay instead of staying
+    // up for the whole stall. While paused/ended, a panel or the
+    // speed dropdown is open, or an error/retry is showing,
+    // isActive is false and the controls stay. Locked is not a
+    // blocker here: the lock icon keeps its show/auto-hide cycle.
     LaunchedEffect(exoPlayer, showControls, isPlaying, isSeeking,
         isHoldingForSpeed, showTrackSelectionDialog, showSpeedDropdown,
         playerError, isRetrying) {
@@ -1703,9 +1764,17 @@ fun VideoPlayerScreen(
                     playerError == null && !isRetrying
             },
             // Read straight from the player, not the listener-fed
-            // actuallyPlaying flag: buffering postpones the hide, it
-            // can no longer kill the timer.
-            canHide = { exoPlayer?.isPlaying == true },
+            // actuallyPlaying flag. Round 88: buffering with
+            // playWhenReady true can hide (tap during a stall
+            // auto-hides again); pause/ended/idle/error/retry cannot.
+            canHide = {
+                canAutoHideControls(
+                    playWhenReady = exoPlayer?.playWhenReady == true,
+                    phase = currentPlaybackPhase(),
+                    hasPlayerError = playerError != null,
+                    isRetrying = isRetrying
+                )
+            },
             hide = { showControls = false },
             nowNanos = { SystemClock.elapsedRealtimeNanos() }
         )

@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -572,6 +573,9 @@ fun NamaPlayTheme(
         CompositionLocalProvider(
             LocalVisualStyle provides style,
             LocalContentColor provides themedColorScheme.onBackground,
+            LocalIndication provides remember(themedColorScheme.onSurface) {
+                SoftPressIndication(themedColorScheme.onSurface)
+            },
             LocalDensity provides scaledDensity
         ) {
             when {

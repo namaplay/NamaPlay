@@ -186,7 +186,18 @@ object NamaMotion {
      *  Round 82's effective peak offset was 0.6 x 8dp = 4.8dp
      *  (alpha 0.40 start); 6dp rise-only keeps the same
      *  order of softness with no dim. */
-    const val SectionEnterRiseDp = 6f
+    const val SectionEnterRiseDp = 4f
+
+    /** Round 92: soft crossfade start alpha. Deliberately
+     *  high — round 82 faded from 0.40 and washed the whole
+     *  section grey/dim; 0.88 reads as a gentle fade with no
+     *  dim wash, and the leaving section is already alpha 0
+     *  (AppNavigation registry), so nothing ghosts through. */
+    const val SectionEnterStartAlpha = 0.88f
+
+    fun sectionEnterAlpha(progress: Float): Float =
+        SectionEnterStartAlpha +
+            (1f - SectionEnterStartAlpha) * progress.coerceIn(0f, 1f)
 
     /**
      * Progress a section enter starts from, given the gate's

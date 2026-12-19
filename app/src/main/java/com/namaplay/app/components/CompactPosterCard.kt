@@ -669,6 +669,7 @@ fun CompactPosterCard(
                             }
                         } else Modifier
                     )
+                    .clip(shape)
                     .combinedClickable(
                         interactionSource = interaction,
                         indication = LocalIndication.current,

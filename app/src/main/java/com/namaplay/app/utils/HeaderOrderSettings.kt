@@ -14,15 +14,26 @@ import com.namaplay.app.components.FilterPillOrder
  *
  * The order is stored LOGICALLY (start → end): the default
  * [HeaderOrderLogic.DEFAULT_ORDER] is title, logo, language,
- * theme, which is the pre-round-72 pill's positions in both
- * languages — in Persian (RTL) the title sits at the right, the
- * logo in the centre, language inner and the theme button at
- * the left edge; in English (LTR) the same logical sequence
- * runs left → right with the theme button at the right edge.
+ * theme — in Persian (RTL) the title sits at the right and
+ * the theme button at the left edge; in English (LTR) the
+ * same logical sequence runs left → right with the theme
+ * button at the right edge. Round 90: the four positions
+ * are the ORIGINAL fixed slots (start-flush, centred,
+ * end cluster pair) in every order — see
+ * [HeaderOrderLogic.slotStarts].
  * Switching language mirrors the user's order instead of
  * scrambling it. (Round 81, item 4 had swapped the theme button
  * with a heart/favourites button; round 82, item 5 removed the
  * header heart entirely and restored the theme button here.)
+ *
+ * Round 88 made the drag smooth with the shared packed
+ * LazyRow, but its slot-pitch boxes carried dead space
+ * with the title/logo in non-default orders; round 89's
+ * equal-gap resting layout fixed that by changing the
+ * default look (logo off-centre, buttons unclustered),
+ * which Jason rejected. Round 90 keeps the original
+ * arrangement as fixed slot anchors and animates each
+ * element to its slot (see [HeaderOrderLogic.dragStep]).
  *
  * Live state follows the [BottomBarSettings] pattern: snapshot
  * state here, every update persists and publishes at once, so
@@ -106,358 +117,210 @@ object HeaderOrderLogic {
     ): Float = if (isRtl) totalWidthPx - logicalX - elementWidthPx else logicalX
 
     /**
-     * Physical (screen) offset for a logical drag offset: in RTL
-     * logical travel toward the end edge is physical travel to the
-     * left, so the sign flips; in LTR it passes through. This is
-     * the ONLY mirroring the rendered offset may get — it must be
-     * applied with a layout-direction-agnostic modifier
-     * (`Modifier.absoluteOffset`), never `Modifier.offset`, which
-     * flips x again in RTL (round 73: that double mirror made the
-     * dragged header element, and gliding neighbours, move
-     * opposite the finger in Persian while the swap math — pure
-     * logical coordinates — was already correct).
+     * Round 90 — fixed original slots.
+     *
+     * History: rounds 72–87 anchored elements to the
+     * original positions but the hand-rolled glide
+     * overlapped/ghosted/clipped on the phone; round 88's
+     * packed LazyRow dragged smoothly and reproduced the
+     * default pill, but its item boxes were the default
+     * slot PITCHES, so dead space travelled with the
+     * title/logo and non-default orders bunched at one
+     * end; round 89's content boxes + one equal gap fixed
+     * the bunching by changing the arrangement itself
+     * (logo no longer centred, language/theme no longer
+     * an 8dp cluster), which Jason rejected — the header
+     * must look exactly as it originally did.
+     *
+     * The four positions are therefore the original
+     * arrangement as fixed slot anchors, whatever element
+     * occupies each slot:
+     *
+     *  - slot 0: flush at the start edge (the title's
+     *    original spot; RTL: flush right);
+     *  - slot 1: centred in the pill (the logo's spot);
+     *  - slots 2+3: the end cluster — slot 3 flush at
+     *    the end edge, slot 2 ending [clusterGapPx]
+     *    (the original 8dp) before slot 3 starts, so the
+     *    pair always reads as the original language/theme
+     *    cluster. When both cluster occupants are the
+     *    buttons (or any button-width element) their
+     *    rects are pixel-identical to the original
+     *    language/theme rects; a wider occupant (logo,
+     *    title) extends the cluster toward the centre
+     *    instead of overlapping its cluster neighbour —
+     *    a rigid 40dp rect would slice/cover it.
+     *
+     * The default order is thus pixel-identical to the
+     * pre-round-89 pill: title flush start, logo centred,
+     * language+theme clustered at the end with 8dp
+     * between them, same 8dp pill padding and sizes.
+     * No equal gaps, no floating, no dead space travels.
+     *
+     * Drag feel is round 88's: long-press pickup, the
+     * dragged element follows the finger 1:1 (absolute
+     * positioning, clamped wholly inside the pill),
+     * neighbours glide to their new slot anchors on the
+     * placement spring when a swap lands ([dragStep]),
+     * release settles into the slot, cancel reverts.
+     * Because positions are absolute, a swap never moves
+     * the dragged element — there is no offset to absorb
+     * and no teleport frame.
      */
-    fun visualOffsetPhysicalPx(
-        offsetLogicalPx: Float,
-        isRtl: Boolean
-    ): Float = if (isRtl) -offsetLogicalPx else offsetLogicalPx
 
     /**
-     * Rendered physical x of the dragged element: its laid-out
-     * slot mirrored to physical coordinates, plus the physical
-     * drag offset. For a finger travel of D physical px (before
-     * the centre clamp) this moves by exactly D in BOTH layout
-     * directions — the element stays under the finger — while the
-     * persisted order stays logical (see file doc).
+     * Content width per element: measured (capped) title,
+     * 48dp logo, 40/48dp buttons. Floored at 1px so the
+     * drag math still runs in a degenerate pill.
      */
-    fun renderedPhysicalX(
-        logicalX: Float,
-        elementWidthPx: Float,
-        totalWidthPx: Float,
-        offsetLogicalPx: Float,
-        isRtl: Boolean
-    ): Float = physicalX(logicalX, elementWidthPx, totalWidthPx, isRtl) +
-        visualOffsetPhysicalPx(offsetLogicalPx, isRtl)
-
-    /** One laid-out header: logical x and reserved width per element. */
-    data class HeaderLayout(
-        /** Logical x of each element's reserved span, by element id. */
-        val positions: Map<String, Float>,
-        /** Reserved width of each element, by element id. The title's
-         *  reserved width is its cap; its text may be narrower and is
-         *  aligned inside the span by slot (see MainSectionHeader). */
-        val widths: Map<String, Float>,
-        /** Logical x of the fixed extra action (refresh/help), or
-         *  null when the screen shows none. */
-        val extraX: Float?
+    fun elementWidths(
+        titlePx: Float,
+        logoPx: Float,
+        buttonPx: Float
+    ): Map<String, Float> = mapOf(
+        TITLE to titlePx.coerceAtLeast(1f),
+        LOGO to logoPx.coerceAtLeast(1f),
+        LANGUAGE to buttonPx.coerceAtLeast(1f),
+        THEME to buttonPx.coerceAtLeast(1f)
     )
 
     /**
-     * Slot-anchor layout for the four elements in [order] (logical,
-     * start → end) inside a pill [widthPx] wide.
-     *
-     * The elements are heterogeneous (a wide title, a 48dp logo,
-     * two icon discs) and the pre-round-72 pill is NOT a packed
-     * row: the title hugs the start, the logo is centred in the
-     * whole width (independent of title length — rounds 65–68
-     * header stability), and language+theme form a cluster at the
-     * end. A packed-row layout would move the logo whenever the
-     * title changed between sections, so each SLOT keeps a fixed
-     * anchor instead, whichever element occupies it:
-     *
-     *  - slot 0: the start edge;
-     *  - slot 1: centred in the whole width;
-     *  - slot 2: the inner cluster position (its centre where the
-     *    language disc sits by default);
-     *  - slot 3: the end edge.
-     *
-     * The screen's extra action (TV refresh / help), when present,
-     * is a fixed fifth item between slots 1 and 2 at its current
-     * preferred x ([extraPreferredXPx]), so it never overlaps a
-     * reordered element and the default pill is unchanged.
-     *
-     * Preferred positions are then clamped left-to-right so items
-     * keep their minimum gaps and the last element ends flush at
-     * the end edge: a wide title in slot 2/3 pushes its inner
-     * neighbours toward the start instead of overlapping them or
-     * ellipsising to disc width. The title's reserved width is
-     * [titleReservedPx] (38% of the pill, as before) and only
-     * shrinks when everything cannot fit at all (narrow split
-     * screen), never because the title text is short — positions
-     * are identical on every section, so switching sections cannot
-     * shake the header.
-     *
-     * Minimum gaps: [gapPx] (8dp) between language and theme in
-     * either order (the cluster gap, round 44), half of it between
-     * other element pairs, and minus half of it beside the extra
-     * action: the round-65 overlay form sits one gap before the
-     * cluster, which overlaps the centred logo's transparent box
-     * edge by 4dp, and the default pill must stay pixel-exact.
-     * (The overlap is of transparent box edges only — the logo
-     * image and the help glyph never touch.)
+     * Logical x of each element's slot in [order] — the
+     * fixed original anchors described above. Every
+     * element is clamped wholly inside [widthPx] so a
+     * degenerate narrow pill can never push one out.
      */
-    fun layout(
+    fun slotStarts(
         order: List<String>,
-        widthPx: Float,
-        titleReservedPx: Float,
-        logoPx: Float,
-        buttonPx: Float,
-        extraWidthPx: Float,
-        extraPreferredXPx: Float,
-        gapPx: Float
-    ): HeaderLayout {
+        widths: Map<String, Float>,
+        clusterGapPx: Float,
+        widthPx: Float
+    ): Map<String, Float> {
         val ids = sanitize(order)
-        val hasExtra = extraWidthPx > 0f
-        // Sequence of items to place: the four elements with the
-        // extra action fixed between slots 1 and 2.
-        val sequence = ArrayList<String>(5)
-        sequence.add(ids[0])
-        sequence.add(ids[1])
-        if (hasExtra) sequence.add(EXTRA)
-        sequence.add(ids[2])
-        sequence.add(ids[3])
-
-        fun minGapBetween(a: String, b: String): Float = when {
-            a == EXTRA || b == EXTRA -> -gapPx / 2f
-            (a == LANGUAGE && b == THEME) ||
-                (a == THEME && b == LANGUAGE) -> gapPx
-            else -> gapPx / 2f
-        }
-
-        val fixedWidths = HashMap<String, Float>()
-        fixedWidths[LOGO] = logoPx
-        fixedWidths[LANGUAGE] = buttonPx
-        fixedWidths[THEME] = buttonPx
-        if (hasExtra) fixedWidths[EXTRA] = extraWidthPx
-        val minGapsTotal = (0 until sequence.lastIndex).sumOf {
-            minGapBetween(sequence[it], sequence[it + 1]).toDouble()
-        }.toFloat()
-        // The title cap shrinks only when the fixed items plus the
-        // minimum gaps leave it less room than its reserved width.
-        val titleWidth = minOf(
-            titleReservedPx,
-            (widthPx - fixedWidths.values.sum() - minGapsTotal)
-                .coerceAtLeast(0f)
+        fun w(index: Int) = widths[ids[index]] ?: 0f
+        val starts = listOf(
+            0f,
+            (widthPx - w(1)) / 2f,
+            widthPx - w(3) - clusterGapPx - w(2),
+            widthPx - w(3)
         )
-        val widths = HashMap(fixedWidths)
-        widths[TITLE] = titleWidth
-
-        // Preferred x per slot anchor (see doc). The slot-2 anchor
-        // centre is where the language disc sits by default: one
-        // disc + the cluster gap + half a disc from the end edge.
-        val slot2Center = widthPx - (buttonPx + gapPx + buttonPx / 2f)
-        fun preferredX(item: String): Float {
-            val w = widths.getValue(item)
-            return when (item) {
-                EXTRA -> extraPreferredXPx
-                ids[0] -> 0f
-                ids[1] -> widthPx / 2f - w / 2f
-                ids[2] -> slot2Center - w / 2f
-                else -> widthPx - w
-            }
+        return ids.indices.associate { index ->
+            ids[index] to starts[index]
+                .coerceIn(0f, (widthPx - w(index)).coerceAtLeast(0f))
         }
-
-        val positions = HashMap<String, Float>()
-        var previousEnd = 0f
-        for (index in sequence.indices) {
-            val item = sequence[index]
-            val w = widths.getValue(item)
-            val x = when {
-                index == 0 -> 0f
-                index == sequence.lastIndex -> widthPx - w
-                else -> {
-                    val low = previousEnd +
-                        minGapBetween(sequence[index - 1], item)
-                    // Reserve room for every later item and the
-                    // minimum gaps between them.
-                    var suffix = 0f
-                    for (later in index..sequence.lastIndex) {
-                        suffix += widths.getValue(sequence[later])
-                        if (later < sequence.lastIndex) {
-                            suffix += minGapBetween(
-                                sequence[later], sequence[later + 1])
-                        }
-                    }
-                    val high = maxOf(low, widthPx - suffix)
-                    preferredX(item).coerceIn(low, high)
-                }
-            }
-            positions[item] = x
-            previousEnd = x + w
-        }
-        return HeaderLayout(
-            positions = ids.associateWith { positions.getValue(it) },
-            widths = ids.associateWith { widths.getValue(it) },
-            extraX = if (hasExtra) positions[EXTRA] else null
-        )
     }
 
-    private const val EXTRA = "extra"
+    /** One drag event: the (possibly reordered) ids and
+     *  the dragged element's clamped logical x, which the
+     *  composable renders verbatim under the finger. */
+    data class DragStep(val ids: List<String>, val logicalXPx: Float)
 
     /**
-     * Round 82, item 7 — header drag was difficult to start:
-     * the old per-element detectDragGesturesAfterLongPress
-     * needed a ~500ms perfectly-still hold (any drift past
-     * touch slop cancelled it) on the element's own small
-     * bounds only (40dp discs, the title's text width and
-     * line height). Pickup is now pill-level (see
-     * MainSectionHeader): a hold of [PICKUP_MS] anywhere on
-     * the pill — full height, gaps included — picks up the
-     * nearest element, tolerating finger drift up to
-     * [PICKUP_SLOP_FACTOR] × touch slop before giving up to
-     * scroll/tap. 300ms stays well clear of a tap, and
-     * nothing is consumed before pickup, so taps and page
-     * scroll starting on the pill behave exactly as before.
-     */
-    const val PICKUP_MS = 300L
-
-    /** Drift tolerance before pickup, × touch slop. */
-    const val PICKUP_SLOP_FACTOR = 1.5f
-
-    /**
-     * The element a pill-level long press at physical [xPx]
-     * picks up: the one whose physical centre is nearest.
-     * Physical coordinates make this identical in RTL and LTR
-     * (centres are already mirrored by the layout), including
-     * at both pill edges — a press in the gap beyond the end
-     * element still grabs that element. Ties resolve in
-     * [DEFAULT_ORDER] so the result is deterministic. Null
-     * when no centres are known yet (before first layout).
-     */
-    fun nearestElementId(
-        centersPhysicalPx: Map<String, Float>,
-        xPx: Float
-    ): String? {
-        var best: String? = null
-        var bestDistance = Float.MAX_VALUE
-        for (id in DEFAULT_ORDER) {
-            val center = centersPhysicalPx[id] ?: continue
-            val distance = kotlin.math.abs(center - xPx)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                best = id
-            }
-        }
-        return best
-    }
-
-    /**
-     * True when physical [xPx] is inside the fixed extra
-     * action's slot (help/refresh button): a long press there
-     * belongs to that button, never to reorder pickup. A
-     * zero width means no extra action is shown.
-     */
-    fun isInExtraSlot(
-        xPx: Float,
-        extraLeftPhysicalPx: Float,
-        extraWidthPx: Float
-    ): Boolean = extraWidthPx > 0f &&
-        xPx >= extraLeftPhysicalPx &&
-        xPx <= extraLeftPhysicalPx + extraWidthPx
-
-    /** One drag event: the (possibly reordered) ids and the logical
-     *  offset to keep rendering the dragged element with. */
-    data class DragStep(val order: List<String>, val offsetLogicalPx: Float)
-
-    /**
-     * Drag step in logical coordinates. [offsetLogicalPx] is the
-     * dragged element's current visual offset from its laid-out
-     * position; [deltaPhysicalPx] is the finger's physical travel
-     * since the last event (negated into logical travel in RTL,
-     * where the end edge is on the physical left).
+     * Swap decision for a dragged element whose logical
+     * start is [draggedLogicalXPx] (the composable keeps
+     * it clamped inside the pill; clamped again here).
      *
-     * Round 87 — Jason's recording showed elements covering each
-     * other, a neighbour sliced into a ghost crescent, and the
-     * title/logo clipped outside the pill at the edges. Causes:
-     * the math used the title's RESERVED span (38% of the pill)
-     * instead of its measured text width, so its centre/thresholds
-     * were far from the visible text; the centre-only clamp let
-     * half an element leave the pill; and a centre-entry swap
-     * threshold let a wide title cover a disc completely before
-     * the disc glided aside. Now [titleContentPx] (measured text
-     * width, 0 = reserved) drives the title's effective span —
-     * aligned inside its reserved span exactly as MainSectionHeader
-     * aligns it — the whole effective element is clamped inside
-     * the pill, and a swap fires when the dragged element's
-     * leading edge passes the neighbour's effective centre, so
-     * the neighbour moves before it is covered. Full-element
-     * clamping still reaches every swap: the leading edge can
-     * touch the pill edge, past any neighbour centre. After each
-     * swap the offset absorbs the element's effective layout
-     * jump, so it stays exactly under the finger.
+     * A swap toward the end lands when the dragged centre
+     * passes the midpoint between its slot centre and the
+     * neighbour's, or earlier when its leading edge
+     * passes the neighbour centre — whichever comes
+     * first, so a wide title swaps before it fully covers
+     * a narrow neighbour (the round-87 lesson) while the
+     * 8dp cluster pair swaps at its midpoint, before the
+     * discs stack. Toward the start the mirror rule
+     * applies, capped [hysteresisPx] behind the midpoint
+     * so the reverse threshold always sits behind the
+     * forward one and a pair cannot oscillate under a
+     * steady finger. Only swaps in the direction the
+     * centre has travelled from its current slot centre
+     * are considered, so one event can cross several
+     * slots on a fast drag but can never ping-pong.
      */
     fun dragStep(
         order: List<String>,
         draggedId: String,
-        offsetLogicalPx: Float,
-        deltaPhysicalPx: Float,
-        isRtl: Boolean,
+        draggedLogicalXPx: Float,
+        widths: Map<String, Float>,
+        clusterGapPx: Float,
         widthPx: Float,
-        titleReservedPx: Float,
-        logoPx: Float,
-        buttonPx: Float,
-        extraWidthPx: Float,
-        extraPreferredXPx: Float,
-        gapPx: Float,
-        titleContentPx: Float = 0f
+        hysteresisPx: Float
     ): DragStep {
-        var currentOrder = sanitize(order)
-        if (draggedId !in currentOrder || widthPx <= 0f) {
-            return DragStep(currentOrder, offsetLogicalPx)
+        val ids = sanitize(order).toMutableList()
+        val draggedWidth = widths[draggedId]
+            ?: return DragStep(ids, draggedLogicalXPx)
+        if (draggedId !in ids || widthPx <= 0f) {
+            return DragStep(ids, draggedLogicalXPx)
         }
-        fun layoutFor(ids: List<String>): HeaderLayout = layout(
-            ids, widthPx, titleReservedPx, logoPx, buttonPx,
-            extraWidthPx, extraPreferredXPx, gapPx
-        )
-        var currentLayout = layoutFor(currentOrder)
-        // Effective (visible) width/x: only the title differs from
-        // its reserved span, aligned by slot as in the composable.
-        fun effWidth(id: String): Float {
-            val reserved = currentLayout.widths.getValue(id)
-            return if (id == TITLE && titleContentPx > 0f)
-                minOf(reserved, titleContentPx) else reserved
-        }
-        fun effX(id: String): Float {
-            val reserved = currentLayout.widths.getValue(id)
-            val eff = effWidth(id)
-            val slot = currentOrder.indexOf(id)
-            val align = when (slot) {
-                0 -> 0f
-                3 -> reserved - eff
-                else -> (reserved - eff) / 2f
+        val x = draggedLogicalXPx
+            .coerceIn(0f, (widthPx - draggedWidth).coerceAtLeast(0f))
+        val centre = x + draggedWidth / 2f
+        // At most one swap per slot crossed.
+        repeat(ids.size) {
+            val index = ids.indexOf(draggedId)
+            val starts = slotStarts(ids, widths, clusterGapPx, widthPx)
+            val slotCentre = (starts[draggedId] ?: 0f) + draggedWidth / 2f
+            if (centre >= slotCentre) {
+                if (index >= ids.lastIndex) return DragStep(ids, x)
+                val neighbour = ids[index + 1]
+                val neighbourWidth = widths[neighbour] ?: 0f
+                val neighbourCentre =
+                    (starts[neighbour] ?: 0f) + neighbourWidth / 2f
+                val threshold = minOf(
+                    (slotCentre + neighbourCentre) / 2f,
+                    neighbourCentre - draggedWidth / 2f +
+                        neighbourWidth * 0.10f
+                )
+                if (centre <= threshold) return DragStep(ids, x)
+                ids[index] = neighbour
+                ids[index + 1] = draggedId
+            } else {
+                if (index <= 0) return DragStep(ids, x)
+                val neighbour = ids[index - 1]
+                val neighbourWidth = widths[neighbour] ?: 0f
+                val neighbourCentre =
+                    (starts[neighbour] ?: 0f) + neighbourWidth / 2f
+                val midpoint = (neighbourCentre + slotCentre) / 2f
+                val threshold = minOf(
+                    maxOf(
+                        midpoint - hysteresisPx,
+                        neighbourCentre + draggedWidth / 2f -
+                            neighbourWidth * 0.10f
+                    ),
+                    midpoint - hysteresisPx / 4f
+                )
+                if (centre >= threshold) return DragStep(ids, x)
+                ids[index] = neighbour
+                ids[index - 1] = draggedId
             }
-            return currentLayout.positions.getValue(id) + align
         }
-        val draggedWidth = effWidth(draggedId)
-        var offset = offsetLogicalPx +
-            (if (isRtl) -deltaPhysicalPx else deltaPhysicalPx)
-        // Whole element inside the pill: never clipped at an edge.
-        val baseX = effX(draggedId)
-        offset = offset.coerceIn(-baseX, widthPx - baseX - draggedWidth)
-
-        while (true) {
-            val index = currentOrder.indexOf(draggedId)
-            val visualX = effX(draggedId) + offset
-            val later = currentOrder.getOrNull(index + 1)
-            val earlier = currentOrder.getOrNull(index - 1)
-            val swapWith = when {
-                later != null && visualX + draggedWidth >
-                    effX(later) + effWidth(later) / 2f -> later
-                earlier != null && visualX <
-                    effX(earlier) + effWidth(earlier) / 2f -> earlier
-                else -> null
-            } ?: break
-            val oldBaseX = effX(draggedId)
-            currentOrder = move(
-                currentOrder, draggedId,
-                if (swapWith == later) 1 else -1
-            )
-            currentLayout = layoutFor(currentOrder)
-            // Stay under the finger: absorb the layout jump.
-            offset -= effX(draggedId) - oldBaseX
-        }
-        return DragStep(currentOrder, offset)
+        return DragStep(ids, x)
     }
+
+    /**
+     * Logical x of a fixed extra action (TV refresh /
+     * Live TV help): its original spot, ending
+     * [clusterGapPx] before the original button cluster
+     * starts, extending toward the centre. It is anchored
+     * to the original cluster — not to the current order
+     * — so it never hops mid-drag, showing/hiding it
+     * never moves the four elements (round 65), and the
+     * header is pixel-stable across sections.
+     * [offsetFromClusterPx] stacks a second extra
+     * (overlay help beside actions) further toward the
+     * centre by that much.
+     */
+    fun extraActionLogicalX(
+        widthPx: Float,
+        buttonPx: Float,
+        clusterGapPx: Float,
+        extraWidthPx: Float,
+        offsetFromClusterPx: Float = 0f
+    ): Float {
+        val clusterStart = widthPx - buttonPx * 2f - clusterGapPx
+        return clusterStart - clusterGapPx -
+            offsetFromClusterPx - extraWidthPx
+    }
+
 }
 
 /**

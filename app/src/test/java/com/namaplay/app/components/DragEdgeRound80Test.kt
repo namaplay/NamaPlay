@@ -32,7 +32,7 @@ import kotlin.math.abs
  * frame model of the Iran/Azerbaijan drag (fa + en, with and
  * without the scroll pin), edge swaps in both directions for
  * every drag-math variant (chipStep, playlistChipStep, gridStep,
- * header dragStep), centre continuity (no snap-back) and no
+ * header chipStep), centre continuity (no snap-back) and no
  * oscillation while holding after an edge swap.
  */
 class DragEdgeRound80Test {
@@ -360,54 +360,54 @@ class DragEdgeRound80Test {
 
     @Test
     fun headerEdgeElementsSwapBothLanguages() {
-        // Header is a custom layout (no lazy anchor); pin its
-        // edge swaps anyway: title at the start edge past the
-        // logo, theme at the end edge past language, fa + en,
-        // with centre continuity across the swap.
+        // Round 90: header elements sit in fixed original
+        // slots (no lazy container, so no scroll anchor to
+        // pin); edge swaps are HeaderOrderLogic.dragStep
+        // over the slot anchors. Pin the edge swaps anyway:
+        // title at the start edge past the logo, theme at
+        // the end edge past language, fa + en, with the
+        // dragged element exactly under the finger (no
+        // snap-back).
         val width = 312f
-        fun drag(dragged: String, deltaPhysical: Float, rtl: Boolean) =
-            HeaderOrderLogic.dragStep(
-                order = HeaderOrderLogic.DEFAULT_ORDER,
-                draggedId = dragged,
-                offsetLogicalPx = 0f,
-                deltaPhysicalPx = deltaPhysical,
-                isRtl = rtl,
-                widthPx = width,
-                titleReservedPx = width * 0.38f,
-                logoPx = 48f,
-                buttonPx = 40f,
-                extraWidthPx = 0f,
-                extraPreferredXPx = 0f,
-                gapPx = 8f
-            )
+        val widths = HeaderOrderLogic.elementWidths(75f, 48f, 40f)
+        fun drag(dragged: String, deltaPhysical: Float, rtl: Boolean):
+            Pair<List<String>, Float> {
+            val elementWidth = widths.getValue(dragged)
+            val startPhysical = HeaderOrderLogic.physicalX(
+                HeaderOrderLogic.slotStarts(
+                    HeaderOrderLogic.DEFAULT_ORDER, widths, 8f, width
+                ).getValue(dragged),
+                elementWidth, width, rtl)
+            val physicalX = (startPhysical + deltaPhysical)
+                .coerceIn(0f, width - elementWidth)
+            val logicalX = if (rtl)
+                width - physicalX - elementWidth else physicalX
+            val step = HeaderOrderLogic.dragStep(
+                HeaderOrderLogic.DEFAULT_ORDER, dragged, logicalX,
+                widths, 8f, width, 16f)
+            return step.ids to physicalX
+        }
         // Title inward: physically left in Persian, right in English.
         assertEquals(
             listOf("logo", "title", "language", "theme"),
-            drag("title", -90f, true).order
+            drag("title", -90f, true).first
         )
         assertEquals(
             listOf("logo", "title", "language", "theme"),
-            drag("title", 90f, false).order
+            drag("title", 90f, false).first
         )
         // Theme inward: physically right in Persian (theme sits
         // at the left edge), left in English.
         assertEquals(
             listOf("title", "logo", "theme", "language"),
-            drag("theme", 60f, true).order
+            drag("theme", 70f, true).first
         )
         assertEquals(
             listOf("title", "logo", "theme", "language"),
-            drag("theme", -60f, false).order
+            drag("theme", -70f, false).first
         )
-        // Centre continuity for the title swap (English): centre
-        // after = slot centre + residual offset = start centre +
-        // finger travel, so nothing snaps.
-        val step = drag("title", 90f, false)
-        val layout = HeaderOrderLogic.layout(
-            step.order, width, width * 0.38f, 48f, 40f, 0f, 0f, 8f
-        )
-        val centerAfter = layout.positions.getValue("title") +
-            width * 0.38f / 2f + step.offsetLogicalPx
-        assertEquals(width * 0.38f / 2f + 90f, centerAfter, 0.01f)
+        // Finger continuity for the title swap (English):
+        // rendered x is exactly start x + finger travel.
+        assertEquals(90f, drag("title", 90f, false).second, 0.01f)
     }
 }

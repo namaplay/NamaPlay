@@ -291,6 +291,7 @@ fun ContinueWatchingCard(
                         }
                     } else Modifier
                 )
+                .clip(shape)
                 .combinedClickable(
                     interactionSource = interaction,
                     // Round 80, item 4: phone body/title tap is a

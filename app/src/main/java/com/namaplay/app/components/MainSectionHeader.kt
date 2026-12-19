@@ -1,15 +1,18 @@
 package com.namaplay.app.components
 
-import androidx.compose.animation.core.animateIntOffsetAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,50 +28,48 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import com.namaplay.app.R
 import com.namaplay.app.navigation.AppScreens
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.ui.theme.LocalVisualStyle
-import com.namaplay.app.ui.theme.NamaMotion
 import com.namaplay.app.ui.theme.sectionRiseCounter
-import com.namaplay.app.ui.theme.rememberReducedMotion
 import com.namaplay.app.ui.theme.VisualStyle
 import com.namaplay.app.ui.theme.chromePillColor
 import com.namaplay.app.ui.theme.glassChrome
@@ -77,11 +78,15 @@ import com.namaplay.app.ui.theme.PillShape
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.HeaderOrderLogic
 import com.namaplay.app.utils.HeaderOrderSettings
-import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
 
-/** Shared main-page header: the logo is centered in the *whole* width, not a weighted row.
+/** Shared main-page header pill: four reorderable elements
+ * (title, logo, language, theme) resting in the ORIGINAL
+ * fixed slots — title flush at the start edge, logo
+ * centred in the pill, language+theme clustered at the
+ * end edge with the original 8dp spacing (RTL mirrored) —
+ * in whatever order the user put them (round 90).
  *
  * Round 22 — Telegram-style floating pill, designed as a set with the
  * floating pill bottom navigation (BottomNavigation.kt): the same fully
@@ -113,30 +118,33 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Live TV screens it embeds) and Favorites — and the TV pinned
  * headers too.
  *
- * Round 72 (Worker B) — the four elements can be reordered by
- * long-press drag (phone) or the MENU / long-OK move menu (TV),
- * like the bottom-bar tabs and filter pills; the order persists
- * (HeaderOrderSettings) and round-trips through backups. The
- * default order keeps the pre-round-72 pill's positions, in both
- * languages: the order is stored logically (start → end: title,
+ * Round 72 — the four elements can be reordered by long-press
+ * drag (phone) or the MENU / long-OK move menu (TV); the order
+ * persists (HeaderOrderSettings) and round-trips through
+ * backups. The order is stored logically (start → end: title,
  * logo, language, theme — "favorites" in stored orders from
- * v2.81.0, mapped in place) and mirrored physically in RTL. Layout is
- * the slot-anchor solver in HeaderOrderLogic — first element at
- * the start edge, second centred, third at the inner cluster
- * anchor, last at the end edge, the screen's extra action fixed
- * between the second and third — so positions never depend on
- * title length and a section switch cannot shake the header
- * (rounds 65–68). Tap actions are untouched: since round 82
- * (item 7) one pill-level detector owns pickup (300ms hold
- * anywhere on the pill grabs the nearest element; nothing is
- * consumed before pickup), so a tap still cycles the theme,
- * switches the language and sends the logo Home with their
- * usual press feedback.
+ * v2.81.0, mapped in place) and mirrored physically in RTL.
  *
- * Round 73 — the drag/glide offset is applied with
- * absoluteOffset: the values are already physical, and
- * Modifier.offset's own RTL flip double-mirrored them, so in
- * Persian the element moved reversed to the finger.
+ * Round 88's packed LazyRow dragged smoothly but its
+ * slot-pitch boxes carried dead space with the title/logo
+ * in non-default orders; round 89's equal gaps fixed the
+ * bunching by changing the arrangement itself (logo
+ * off-centre, buttons unclustered) and Jason rejected it.
+ * Round 90: the positions are the original fixed slot
+ * anchors (HeaderOrderLogic.slotStarts) in every
+ * permutation — whichever element is dragged into a slot
+ * sits where the original element sat, default order
+ * pixel-identical to the pre-round-89 pill. Each element
+ * is absolutely positioned at its slot anchor and glides
+ * there on the placement spring when a swap (or a TV
+ * move) retargets it; the dragged element follows the
+ * finger 1:1, clamped wholly inside the pill, and swaps
+ * by HeaderOrderLogic.dragStep. Absolute positioning
+ * means a swap never moves the dragged element, so there
+ * is no offset absorption and no teleport frame. Slot
+ * animation only runs while dragging/settling or on a TV
+ * move — at rest and across section switches positions
+ * snap, keeping the header pixel-stable.
  */
 @Composable
 fun MainSectionHeader(
@@ -147,21 +155,25 @@ fun MainSectionHeader(
     logoFocusRequester: FocusRequester? = null,
     actions: @Composable RowScope.() -> Unit = {},
     // Round 65 (item 3): an action that must appear/disappear
-    // WITHOUT moving the language/theme cluster. [actions] sits
-    // in the end row, so adding a button there shifts the
-    // cluster sideways — Discover's Live TV help button did
-    // exactly that: switching to the تلویزیون tab (or back to
-    // Home from it) jumped both header icons 40dp, part of the
-    // header-tremble Jason reported. The overlay action is
-    // drawn in the empty gap between the centred logo and the
-    // cluster, takes no layout space in the row, and the
-    // cluster's position is identical whether it is shown or
-    // not. Use it instead of [actions] for conditional buttons;
-    // combining both would overlap them.
-    // Round 72: both forms are measured and placed as the fixed
-    // extra item in the slot-anchor layout (HeaderOrderLogic), at
-    // the same preferred x as before, so reordering the four
-    // elements can never slide one underneath the extra button.
+    // WITHOUT moving the four elements. In a row it would
+    // shift everything sideways — Discover's Live TV help
+    // button did exactly that: switching to the تلویزیون tab
+    // (or back to Home from it) jumped both header icons
+    // 40dp, part of the header-tremble Jason reported. The
+    // overlay action takes no layout space, so every
+    // element's position is identical whether it is shown or
+    // not. Use it instead of [actions] for conditional
+    // buttons.
+    // Round 90: both forms are measured (onSizeChanged, the
+    // filter-pill measured-width pattern) and drawn as
+    // overlays at their original spot ending 8dp before
+    // the original button cluster ([actions] nearest the
+    // cluster, the overlay form stacked toward the centre
+    // when actions are present), above the resting
+    // elements and below a dragged element. Anchored to
+    // the original cluster, never to the current order,
+    // so they never hop mid-drag. Showing/hiding one
+    // never moves the four elements.
     endOverlayAction: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -203,63 +215,39 @@ fun MainSectionHeader(
     // — the bottom-bar / Explore-tab pattern.
     remember(context) { HeaderOrderSettings.ensureLoaded(context) }
     val storedOrder = HeaderOrderSettings.order.value
-    val draggingIdState = remember { mutableStateOf<String?>(null) }
-    val dragOrderState = remember { mutableStateOf(storedOrder) }
-    val dragOffsetState = remember { mutableFloatStateOf(0f) }
-    val draggingId = draggingIdState.value
-    val visibleOrder = if (draggingId != null) dragOrderState.value
-        else storedOrder
-    // Latest layout geometry, written by the measure policy below
-    // (plain holder, not snapshot state: writing it during layout
-    // must not trigger recomposition). Drag callbacks read it to
-    // run HeaderOrderLogic.dragStep against the real pill width.
-    val geometry = remember { HeaderGeometry() }
-    // Per-element resting-x state for the glide animation, written
-    // by the measure policy (see HeaderElementState).
-    val elementStates = remember {
-        HeaderOrderLogic.DEFAULT_ORDER.associateWith { HeaderElementState() }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOrder by remember { mutableStateOf(storedOrder) }
+    // Physical x of the dragged element under the finger.
+    var dragPhysicalX by remember { mutableFloatStateOf(0f) }
+    // Slot glides run only while dragging/settling or on a
+    // TV move; otherwise positions snap (section switches
+    // and title changes must not move the header).
+    var animateSlots by remember { mutableStateOf(false) }
+    val visibleOrder = if (draggingId != null) dragOrder else storedOrder
+    // The title box is its measured text width,
+    // so the text is measured up front (same style the
+    // Text below renders with) instead of read back from
+    // layout a frame later.
+    val textMeasurer = rememberTextMeasurer()
+    val titleStyle = MaterialTheme.typography.titleLarge
+        .copy(fontWeight = FontWeight.Bold)
+    val measuredTitlePx = remember(title, titleStyle, textMeasurer) {
+        textMeasurer.measure(
+            AnnotatedString(title), titleStyle,
+            maxLines = 1, softWrap = false
+        ).size.width.toFloat()
     }
-
-    fun onDragStart(id: String) {
-        dragOrderState.value = HeaderOrderSettings.order.value
-        dragOffsetState.floatValue = 0f
-        draggingIdState.value = id
-    }
-    fun onDragDelta(id: String, deltaPhysicalPx: Float) {
-        if (draggingIdState.value != id) return
-        val step = HeaderOrderLogic.dragStep(
-            order = dragOrderState.value,
-            draggedId = id,
-            offsetLogicalPx = dragOffsetState.floatValue,
-            deltaPhysicalPx = deltaPhysicalPx,
-            isRtl = isRtl,
-            widthPx = geometry.widthPx,
-            titleReservedPx = geometry.titleReservedPx,
-            logoPx = geometry.logoPx,
-            buttonPx = geometry.buttonPx,
-            extraWidthPx = geometry.extraWidthPx,
-            extraPreferredXPx = geometry.extraPreferredXPx,
-            gapPx = geometry.gapPx,
-            // Round 87: measured title text width, not its
-            // reserved span (see HeaderOrderLogic.dragStep).
-            titleContentPx = elementStates.getValue(
-                HeaderOrderLogic.TITLE).contentWidthPx.toFloat()
-        )
-        dragOrderState.value = step.order
-        dragOffsetState.floatValue = step.offsetLogicalPx
-    }
-    fun onDragEnd() {
-        HeaderOrderSettings.updateOrder(context, dragOrderState.value)
-        draggingIdState.value = null
-        dragOffsetState.floatValue = 0f
-    }
-    fun onDragCancel() {
-        dragOrderState.value = HeaderOrderSettings.order.value
-        draggingIdState.value = null
-        dragOffsetState.floatValue = 0f
-    }
+    // Extra-action widths, kept at their measured maximum so a
+    // help button reappearing (Live TV tab) is at its final x
+    // on the first frame instead of jumping in from an
+    // unmeasured x; alpha 0 until first measured (see below).
+    var actionsWidthPx by remember { mutableIntStateOf(0) }
+    var overlayWidthPx by remember { mutableIntStateOf(0) }
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
     fun onMove(id: String, delta: Int) {
+        animateSlots = true
         HeaderOrderSettings.updateOrder(
             context,
             HeaderOrderLogic.move(HeaderOrderSettings.order.value, id, delta)
@@ -314,231 +302,129 @@ fun MainSectionHeader(
         BoxWithConstraints(
             Modifier.fillMaxWidth().height(58.dp)
                 .padding(horizontal = 8.dp)
-                // Round 82, item 7 — ONE pill-level drag owner.
-                // Before, each element owned a
-                // detectDragGesturesAfterLongPress: pickup needed
-                // a ~500ms perfectly-still hold on the element's
-                // own small bounds (40dp discs, title text width
-                // × line height), and any drift past touch slop
-                // cancelled it — Jason found the header drag
-                // difficult to start. Now a 300ms hold ANYWHERE
-                // on the pill (full 58dp height, gaps and empty
-                // segments included) picks up the nearest element
-                // (HeaderOrderLogic.nearestElementId, physical x
-                // so RTL/LTR behave identically at both edges),
-                // tolerating 1.5× touch-slop drift. Nothing is
-                // consumed before pickup, so taps on the buttons
-                // and page scroll starting on the pill are
-                // exactly as before; a move past the tolerance,
-                // a consumed change (scroll took over), a second
-                // finger or release before the deadline all abort
-                // silently. From pickup the changes are consumed
-                // in the Initial pass, so the element's own
-                // clickable sees a consumed up and never fires,
-                // and the page cannot scroll mid-drag. The extra
-                // action's slot (help/refresh) is excluded: a
-                // long press there belongs to that button. TV
-                // keeps the MENU / long-OK move menu.
-                .pointerInput(isTv, isRtl) {
-                    if (isTv) return@pointerInput
-                    awaitPointerEventScope {
-                        val pickupSlop = viewConfiguration.touchSlop *
-                            HeaderOrderLogic.PICKUP_SLOP_FACTOR
-                        while (true) {
-                            val downEvent = awaitPointerEvent(
-                                PointerEventPass.Initial
-                            )
-                            val down = downEvent.changes
-                                .firstOrNull { it.changedToDown() }
-                                ?: continue
-                            if (HeaderOrderLogic.isInExtraSlot(
-                                    down.position.x,
-                                    geometry.extraPhysicalLeftPx,
-                                    geometry.extraPhysicalWidthPx
-                                )
-                            ) continue
-                            val downPosition = down.position
-                            val downTime = System.currentTimeMillis()
-                            var lastX = downPosition.x
-                            var dragId: String? = null
-                            var finished = false
-                            while (!finished) {
-                                val event = if (dragId == null) {
-                                    val remaining =
-                                        HeaderOrderLogic.PICKUP_MS -
-                                            (System.currentTimeMillis() -
-                                                downTime)
-                                    if (remaining <= 0) null
-                                    else withTimeoutOrNull(remaining) {
-                                        awaitPointerEvent(
-                                            PointerEventPass.Initial
-                                        )
-                                    }
-                                } else {
-                                    awaitPointerEvent(
-                                        PointerEventPass.Initial
-                                    )
-                                }
-                                if (event == null) {
-                                    // Held long enough: pick up
-                                    // the nearest element.
-                                    val centers = elementStates
-                                        .mapValues { (_, state) ->
-                                            state.basePhysicalXPx +
-                                                state.contentWidthPx / 2f
-                                        }
-                                    dragId = HeaderOrderLogic
-                                        .nearestElementId(centers, lastX)
-                                    if (dragId == null) {
-                                        finished = true
-                                    } else {
-                                        haptic.performHapticFeedback(
-                                            HapticFeedbackType.LongPress
-                                        )
-                                        onDragStart(dragId!!)
-                                    }
-                                    continue
-                                }
-                                val change = event.changes
-                                    .firstOrNull { it.id == down.id }
-                                if (change == null) {
-                                    // A second finger aborts.
-                                    if (event.changes.any {
-                                            it.changedToDown()
-                                        }
-                                    ) {
-                                        if (dragId != null) onDragCancel()
-                                        finished = true
-                                    }
-                                    continue
-                                }
-                                when {
-                                    change.changedToUp() -> {
-                                        if (dragId != null) {
-                                            change.consume()
-                                            onDragEnd()
-                                        }
-                                        finished = true
-                                    }
-                                    !change.pressed -> {
-                                        if (dragId != null) {
-                                            onDragCancel()
-                                        }
-                                        finished = true
-                                    }
-                                    dragId == null -> {
-                                        // Pre-pickup: consume
-                                        // nothing. Drift past the
-                                        // tolerance (scroll/tap
-                                        // intent) or a change the
-                                        // page scroll already
-                                        // consumed aborts pickup.
-                                        val drift = hypot(
-                                            change.position.x -
-                                                downPosition.x,
-                                            change.position.y -
-                                                downPosition.y
-                                        )
-                                        if (drift > pickupSlop ||
-                                            change.isConsumed
-                                        ) {
-                                            finished = true
-                                        } else {
-                                            lastX = change.position.x
-                                        }
-                                    }
-                                    else -> {
-                                        change.consume()
-                                        onDragDelta(
-                                            dragId!!,
-                                            change.position.x - lastX
-                                        )
-                                        lastX = change.position.x
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
         ) {
-            val titleMaxWidth = maxWidth * 0.38f
-            // Subcompose so the extra action is measured first and
-            // the slot-anchor layout (which needs its width) is
-            // exact on the first frame — measuring it after
-            // composition would shift reordered elements a frame
-            // late, the header shake rounds 65–68 removed.
-            SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
-                val widthPx = constraints.maxWidth.toFloat()
-                val heightPx = constraints.maxHeight
-                val logoPx = 48.dp.toPx()
-                val buttonPx = (if (isTv) headerIconButtonSizeTv
-                    else headerIconButtonSizePhone).toPx()
-                val gapPx = headerIconButtonSpacing.toPx()
-                val titleReservedPx = widthPx * 0.38f
-                val clusterWidthPx = buttonPx * 2 + gapPx
+            val widthPx = with(density) { maxWidth.toPx() }
+            val logoPx = with(density) { 48.dp.toPx() }
+            val buttonPx = with(density) {
+                (if (isTv) headerIconButtonSizeTv
+                else headerIconButtonSizePhone).toPx()
+            }
+            // Original resting geometry (round 90): content
+            // widths in the fixed original slots. The title
+            // box is the measured text (+ the 24dp icon and
+            // its 6dp spacer when present), capped at 38%
+            // of the pill interior, 180dp, and whatever
+            // leaves the logo, both buttons and three 8dp
+            // minimum gaps their room — past the cap the
+            // text ellipsizes inside its box, as before.
+            val titleIconPx = if (titleIcon != null)
+                with(density) { 30.dp.toPx() } else 0f
+            val titleCapPx = minOf(
+                widthPx * 0.38f,
+                with(density) { 180.dp.toPx() },
+                widthPx - logoPx - buttonPx * 2f -
+                    with(density) { 24.dp.toPx() }
+            ).coerceAtLeast(1f)
+            val titlePx = (measuredTitlePx + titleIconPx)
+                .coerceIn(1f, titleCapPx)
+            val elementWidths = HeaderOrderLogic.elementWidths(
+                titlePx, logoPx, buttonPx)
+            val clusterGapPx = with(density) {
+                headerIconButtonSpacing.toPx()
+            }
+            val titleMaxWidth = with(density) { titlePx.toDp() }
+            // Fixed slot anchors for the visible order,
+            // mirrored to physical x in RTL.
+            val slotLogicalX = HeaderOrderLogic.slotStarts(
+                visibleOrder, elementWidths, clusterGapPx, widthPx)
+            fun slotPhysicalX(id: String): Float =
+                HeaderOrderLogic.physicalX(
+                    slotLogicalX[id] ?: 0f,
+                    elementWidths[id] ?: buttonPx, widthPx, isRtl)
 
-                val extraConstraints = Constraints(
-                    maxWidth = constraints.maxWidth,
-                    maxHeight = heightPx
-                )
-                val actionsPlaceable = subcompose("extra-actions") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        actions()
-                    }
-                }.first().measure(extraConstraints)
-                val overlayPlaceable = subcompose("extra-overlay") {
-                    Box { endOverlayAction() }
-                }.first().measure(extraConstraints)
-                // The two extra forms are alternatives (combining
-                // them overlapped before round 72 too); the wider
-                // one reserves the fixed extra slot. Preferred x
-                // matches each form's pre-round-72 spot: [actions]
-                // flush against the cluster, the overlay one gap
-                // before it (round 65).
-                val extraWidthPx = maxOf(
-                    actionsPlaceable.width, overlayPlaceable.width
-                ).toFloat()
-                val extraPreferredXPx = if (actionsPlaceable.width > 0)
-                    widthPx - clusterWidthPx - extraWidthPx
-                else
-                    widthPx - clusterWidthPx - gapPx - extraWidthPx
+            // After a drag/TV move settles, slot animation
+            // switches off so later title/section changes
+            // snap instead of gliding.
+            LaunchedEffect(draggingId, animateSlots) {
+                if (draggingId == null && animateSlots) {
+                    delay(700)
+                    animateSlots = false
+                }
+            }
 
-                geometry.widthPx = widthPx
-                geometry.titleReservedPx = titleReservedPx
-                geometry.logoPx = logoPx
-                geometry.buttonPx = buttonPx
-                geometry.extraWidthPx = extraWidthPx
-                geometry.extraPreferredXPx = extraPreferredXPx
-                geometry.gapPx = gapPx
-
-                val layout = HeaderOrderLogic.layout(
-                    order = visibleOrder,
+            fun applyDragDelta(id: String, deltaX: Float) {
+                val elementWidth = elementWidths[id] ?: buttonPx
+                // The dragged element follows the finger 1:1,
+                // clamped wholly inside the pill.
+                val newPhysicalX = (dragPhysicalX + deltaX)
+                    .coerceIn(0f, (widthPx - elementWidth)
+                        .coerceAtLeast(0f))
+                dragPhysicalX = newPhysicalX
+                val logicalX = if (isRtl)
+                    widthPx - newPhysicalX - elementWidth
+                else newPhysicalX
+                dragOrder = HeaderOrderLogic.dragStep(
+                    order = dragOrder,
+                    draggedId = id,
+                    draggedLogicalXPx = logicalX,
+                    widths = elementWidths,
+                    clusterGapPx = clusterGapPx,
                     widthPx = widthPx,
-                    titleReservedPx = titleReservedPx,
-                    logoPx = logoPx,
-                    buttonPx = buttonPx,
-                    extraWidthPx = extraWidthPx,
-                    extraPreferredXPx = extraPreferredXPx,
-                    gapPx = gapPx
-                )
+                    hysteresisPx = with(density) { 16.dp.toPx() }
+                ).ids
+            }
 
-                // Fixed composition order (title, logo, language,
-                // theme) whatever the visual order, so focus and
-                // remembered state never jump between elements.
-                val elementPlaceables = HeaderOrderLogic.DEFAULT_ORDER.map { id ->
-                    val slotIndex = visibleOrder.indexOf(id)
-                    val reservedPx = layout.widths.getValue(id)
-                    val placeable = subcompose(id) {
+            Box(Modifier.fillMaxSize()) {
+                // Fixed composition order (default order):
+                // swaps retarget slot anchors, they never
+                // remount an element.
+                for (id in HeaderOrderLogic.DEFAULT_ORDER) {
+                    key(id) {
+                        val isDragging = draggingId == id
                         HeaderDraggableElement(
                             id = id,
                             isTv = isTv,
-                            isRtl = isRtl,
-                            isDragging = draggingId == id,
-                            state = elementStates.getValue(id),
-                            canMoveEarlier = slotIndex > 0,
-                            canMoveLater = slotIndex < visibleOrder.lastIndex,
-                            dragOffsetState = dragOffsetState,
-                            onMove = { delta -> onMove(id, delta) }
+                            isDragging = isDragging,
+                            targetPhysicalX = slotPhysicalX(id),
+                            dragPhysicalX = if (isDragging)
+                                dragPhysicalX else slotPhysicalX(id),
+                            animateSlots = animateSlots,
+                            boxWidthPx = elementWidths[id] ?: buttonPx,
+                            discBacking = discBacking,
+                            canMoveEarlier = visibleOrder.indexOf(id) > 0,
+                            canMoveLater = visibleOrder.indexOf(id) <
+                                visibleOrder.lastIndex,
+                            onMove = { delta -> onMove(id, delta) },
+                            onDragStart = {
+                                haptic.performHapticFeedback(
+                                    HapticFeedbackType.LongPress)
+                                dragOrder = HeaderOrderSettings.order.value
+                                // Start exactly at the element's
+                                // current slot (stored order).
+                                val storedSlots =
+                                    HeaderOrderLogic.slotStarts(
+                                        dragOrder, elementWidths,
+                                        clusterGapPx, widthPx)
+                                dragPhysicalX =
+                                    HeaderOrderLogic.physicalX(
+                                        storedSlots[id] ?: 0f,
+                                        elementWidths[id] ?: buttonPx,
+                                        widthPx, isRtl)
+                                animateSlots = true
+                                draggingId = id
+                            },
+                            onDrag = { deltaX -> applyDragDelta(id, deltaX) },
+                            onDragEnd = {
+                                HeaderOrderSettings.updateOrder(
+                                    context, dragOrder)
+                                draggingId = null
+                            },
+                            onDragCancel = {
+                                // visibleOrder falls back to the
+                                // stored order once draggingId
+                                // clears: elements glide back.
+                                draggingId = null
+                            }
                         ) {
                             when (id) {
                                 HeaderOrderLogic.TITLE -> Row(
@@ -565,10 +451,9 @@ fun MainSectionHeader(
                                     // and never animated it, but the
                                     // header must be pixel-stable as
                                     // a whole. Same text, style and
-                                    // slot — only the fade is gone.
+                                    // box — only the fade is gone.
                                     Text(title,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold, color = accent,
+                                        style = titleStyle, color = accent,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis)
                                 }
@@ -609,7 +494,7 @@ fun MainSectionHeader(
                                 // swap that put a heart/favourites
                                 // button in this element; there is no
                                 // heart button in any header now. Same
-                                // slot and saved reorder position (a
+                                // element and saved reorder position (a
                                 // stored "favorites" id maps to
                                 // "theme" in place). Tap cycles
                                 // light → dark → system through
@@ -620,162 +505,97 @@ fun MainSectionHeader(
                                     discBacking = discBacking)
                             }
                         }
-                    }.first().measure(
-                        Constraints(
-                            maxWidth = reservedPx.roundToInt()
-                                .coerceAtLeast(0),
-                            maxHeight = heightPx
-                        )
-                    )
-                    Triple(id, slotIndex, placeable)
+                    }
                 }
 
-                layout(constraints.maxWidth, heightPx) {
-                    // Extra action first (below a dragged element,
-                    // above the resting ones). Its physical bounds
-                    // are published for the pill-level pickup
-                    // exclusion (round 82, item 7).
-                    geometry.extraPhysicalWidthPx = 0f
-                    layout.extraX?.let { extraLogicalX ->
-                        if (actionsPlaceable.width > 0) {
-                            val x = HeaderOrderLogic.physicalX(
-                                extraLogicalX,
-                                actionsPlaceable.width.toFloat(),
-                                widthPx, isRtl
-                            ).roundToInt()
-                            actionsPlaceable.place(
-                                x, (heightPx - actionsPlaceable.height) / 2,
-                                zIndex = 1f
-                            )
-                            geometry.extraPhysicalLeftPx = x.toFloat()
-                            geometry.extraPhysicalWidthPx =
-                                actionsPlaceable.width.toFloat()
+                // Fixed extra actions (TV refresh / Live TV
+                // help) at their original spot ending 8dp
+                // before the original button cluster (round
+                // 90): [actions] nearest the cluster, the
+                // overlay form stacked toward the centre
+                // when actions are present, so the two never
+                // share a spot. Anchored to the original
+                // cluster — mid-drag they stay put while
+                // elements glide. Measured widths only — the
+                // four elements never move for them. Alpha 0
+                // until first measured so a first appearance
+                // cannot flash one frame at the unmeasured x
+                // overlapping a neighbour.
+                run {
+                    val logicalX = HeaderOrderLogic.extraActionLogicalX(
+                        widthPx, buttonPx, clusterGapPx,
+                        actionsWidthPx.toFloat())
+                    Row(
+                        Modifier.align(AbsoluteAlignment.CenterLeft)
+                            .zIndex(1f)
+                            .graphicsLayer {
+                                alpha = if (actionsWidthPx > 0) 1f else 0f
+                            }
+                            .absoluteOffset {
+                                IntOffset(
+                                    HeaderOrderLogic.physicalX(
+                                        logicalX,
+                                        actionsWidthPx.toFloat(),
+                                        widthPx, isRtl
+                                    ).roundToInt(), 0)
+                            }
+                            .onSizeChanged {
+                                if (it.width > actionsWidthPx) {
+                                    actionsWidthPx = it.width
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) { actions() }
+                }
+                val overlayLogicalX = HeaderOrderLogic.extraActionLogicalX(
+                    widthPx, buttonPx, clusterGapPx,
+                    overlayWidthPx.toFloat(),
+                    offsetFromClusterPx = if (actionsWidthPx > 0)
+                        actionsWidthPx + clusterGapPx else 0f)
+                Box(
+                    Modifier.align(AbsoluteAlignment.CenterLeft)
+                        .zIndex(1f)
+                        .graphicsLayer {
+                            alpha = if (overlayWidthPx > 0) 1f else 0f
                         }
-                        if (overlayPlaceable.width > 0) {
-                            // With [actions] also present the overlay
-                            // keeps its old spot one gap before it;
-                            // alone it takes the extra slot itself.
-                            val overlayLogicalX = if (actionsPlaceable.width > 0)
-                                extraLogicalX - gapPx -
-                                    overlayPlaceable.width
-                            else extraLogicalX
-                            val x = HeaderOrderLogic.physicalX(
-                                overlayLogicalX,
-                                overlayPlaceable.width.toFloat(),
-                                widthPx, isRtl
-                            ).roundToInt()
-                            overlayPlaceable.place(
-                                x, (heightPx - overlayPlaceable.height) / 2,
-                                zIndex = 1f
-                            )
-                            if (geometry.extraPhysicalWidthPx > 0f) {
-                                // Both forms: exclude the union.
-                                val left = minOf(
-                                    geometry.extraPhysicalLeftPx,
-                                    x.toFloat()
-                                )
-                                val right = maxOf(
-                                    geometry.extraPhysicalLeftPx +
-                                        geometry.extraPhysicalWidthPx,
-                                    x + overlayPlaceable.width.toFloat()
-                                )
-                                geometry.extraPhysicalLeftPx = left
-                                geometry.extraPhysicalWidthPx = right - left
-                            } else {
-                                geometry.extraPhysicalLeftPx = x.toFloat()
-                                geometry.extraPhysicalWidthPx =
-                                    overlayPlaceable.width.toFloat()
+                        .absoluteOffset {
+                            IntOffset(
+                                HeaderOrderLogic.physicalX(
+                                    overlayLogicalX,
+                                    overlayWidthPx.toFloat(),
+                                    widthPx, isRtl
+                                ).roundToInt(), 0)
+                        }
+                        .onSizeChanged {
+                            if (it.width > overlayWidthPx) {
+                                overlayWidthPx = it.width
                             }
                         }
-                    }
-                    for ((id, slotIndex, placeable) in elementPlaceables) {
-                        val reservedPx = layout.widths.getValue(id)
-                        // The title text may be narrower than its
-                        // reserved span; align it inside the span by
-                        // slot (start slot hugs the start edge, end
-                        // slot the end edge, inner slots centre it).
-                        val alignOffset = when (slotIndex) {
-                            0 -> 0f
-                            3 -> reservedPx - placeable.width
-                            else -> (reservedPx - placeable.width) / 2f
-                        }
-                        val logicalX = layout.positions.getValue(id) +
-                            alignOffset
-                        val physicalX = HeaderOrderLogic.physicalX(
-                            logicalX, placeable.width.toFloat(),
-                            widthPx, isRtl
-                        ).roundToInt()
-                        // Publish the resting physical x + content
-                        // width so the element wrapper can animate
-                        // its offset delta (see HeaderElementState).
-                        elementStates.getValue(id).apply {
-                            basePhysicalXPx = physicalX
-                            contentWidthPx = placeable.width
-                            ready = true
-                        }
-                        placeable.place(
-                            physicalX,
-                            (heightPx - placeable.height) / 2,
-                            zIndex = if (draggingId == id) 10f else 0f
-                        )
-                    }
-                }
+                ) { endOverlayAction() }
             }
         }
     }
 }
 
-/** Latest pill geometry for drag math (see MainSectionHeader). */
-private class HeaderGeometry {
-    var widthPx = 0f
-    var titleReservedPx = 0f
-    var logoPx = 0f
-    var buttonPx = 0f
-    var extraWidthPx = 0f
-    var extraPreferredXPx = 0f
-    var gapPx = 0f
-    /** Physical bounds of the placed extra action (pickup
-     *  exclusion, round 82 item 7); width 0 = none shown. */
-    var extraPhysicalLeftPx = 0f
-    var extraPhysicalWidthPx = 0f
-}
-
 /**
- * Resting physical x / content width / drag offset of one header
- * element, written by the measure policy and read by
- * [HeaderDraggableElement] to animate its offset delta. Snapshot
- * state, but only written when a value actually changes (the
- * setters below), so a steady layout never recomposes.
- */
-private class HeaderElementState {
-    private val baseState = mutableStateOf(0)
-    private val widthState = mutableStateOf(0)
-    private val readyState = mutableStateOf(false)
-    /** True once the measure policy has written a real resting x. */
-    var ready: Boolean
-        get() = readyState.value
-        set(value) { if (readyState.value != value) readyState.value = value }
-    var basePhysicalXPx: Int
-        get() = baseState.value
-        set(value) { if (baseState.value != value) baseState.value = value }
-    var contentWidthPx: Int
-        get() = widthState.value
-        set(value) { if (widthState.value != value) widthState.value = value }
-}
-
-/**
- * One reorderable header element (round 72): the glide wrapper
- * around the element's own clickable/IconButton, so tap
- * actions and press feedback are exactly as before; pickup is
- * owned by the pill-level detector in MainSectionHeader
- * (round 82, item 7). Neighbours glide to their new
- * slot on the shared placement spring; the dragged element follows
- * the finger directly (snap) and glides home on release. The
- * animated value is the element's absolute physical x, restarted
- * (key) on a layout-direction flip or a content-width change so
- * neither mirrors nor slides the header (rounds 65–68); a fresh
- * composition (section switch) starts at the resting x, so
- * nothing travels.
+ * One reorderable header element in its fixed original
+ * slot (round 90): absolutely positioned at the slot
+ * anchor, gliding there on the placement spring
+ * (ζ 0.95 / k 1400, NamaMotion.placementSpring's values)
+ * when a swap or TV move retargets it while
+ * [animateSlots] is on, snapping otherwise so section
+ * switches stay pixel-stable. While dragging it snaps to
+ * the finger x every event (1:1 tracking, zIndex 10,
+ * the bottom bar's 1.04 pickup scale, opaque backing in
+ * the pill's own shade hugging the content so a neighbour
+ * gliding out from under it is never sliced by
+ * transparent title/logo pixels — the round-50 pill
+ * lesson; invisible against the opaque pill, round 79).
+ * No shadow: round 77 showed a shadow patch dimming the
+ * pill around the dragged element. Pickup is the shared
+ * detectDragGesturesAfterLongPress on the whole content
+ * box; a plain tap never starts it, so the element's own
+ * clickable (logo Home, language, theme) fires as before.
  *
  * On TV there is no touch drag: MENU / long-OK opens the
  * «انتقال به قبل/بعد» move menu (the filter-pill pattern). The
@@ -784,109 +604,66 @@ private class HeaderElementState {
  * as before.
  */
 @Composable
-private fun HeaderDraggableElement(
+private fun BoxScope.HeaderDraggableElement(
     id: String,
     isTv: Boolean,
-    isRtl: Boolean,
     isDragging: Boolean,
-    state: HeaderElementState,
+    targetPhysicalX: Float,
+    dragPhysicalX: Float,
+    animateSlots: Boolean,
+    boxWidthPx: Float,
+    discBacking: androidx.compose.ui.graphics.Color,
     canMoveEarlier: Boolean,
     canMoveLater: Boolean,
-    dragOffsetState: MutableFloatState,
     onMove: (Int) -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
     content: @Composable () -> Unit
 ) {
     var showMoveMenu by remember { mutableStateOf(false) }
     var hasFocus by remember { mutableStateOf(false) }
     var consumedLongPress by remember { mutableStateOf(false) }
-    val basePhysicalXPx = state.basePhysicalXPx
-    // Round 82, item 7 (smoothness): the drag offset is read
-    // here, only by the dragged element, so a move event
-    // recomposes this element alone. Before, the measure
-    // policy read it to publish a visual offset, so every move
-    // recomposed and remeasured the whole pill.
-    val targetXPx = basePhysicalXPx + if (isDragging) {
-        HeaderOrderLogic.visualOffsetPhysicalPx(
-            dragOffsetState.floatValue, isRtl
-        ).roundToInt()
-    } else 0
-    val reducedMotion = rememberReducedMotion()
-    // Glide animation on the element's absolute physical x. The
-    // resting x is only known after the first measure (the extra
-    // action is measured in the same pass), so the animation is
-    // snapped to the first real target instead of travelling to
-    // it — a fresh header (section switch) never slides, and a
-    // layout-direction flip or content-width change (title text
-    // change in RTL) snaps rather than gliding across the pill.
-    // Until settled, the offset delta is forced to 0 and the
-    // element sits exactly where the measure policy placed it.
-    var settled by remember { mutableStateOf(false) }
-    LaunchedEffect(state.ready) {
-        if (state.ready) settled = true
-    }
-    val directionKey = isRtl to state.contentWidthPx
-    // key() restarts the animation AT the current target when the
-    // first real resting x arrives, on a layout-direction flip,
-    // or on a content-width change — snap, never a glide across
-    // the pill. Between restarts the spring keeps its velocity
-    // when a neighbour's target changes mid-glide.
-    val animatedX by key(settled, directionKey) {
-        animateIntOffsetAsState(
-            targetValue = IntOffset(targetXPx, 0),
-            animationSpec = if (isDragging || reducedMotion) snap()
-                else NamaMotion.placementSpring(),
-            label = "header-element-$id"
-        )
-    }
+    val density = LocalDensity.current
     val titleInteraction = remember { MutableInteractionSource() }
+    // Rendered physical x: starts exactly at the slot
+    // anchor (no entrance glide), snaps to the finger
+    // while dragging, glides to the slot on release/swap.
+    val animatedX = remember(id) { Animatable(targetPhysicalX) }
+    LaunchedEffect(targetPhysicalX, isDragging, dragPhysicalX,
+        animateSlots) {
+        when {
+            isDragging -> animatedX.snapTo(dragPhysicalX)
+            animateSlots -> animatedX.animateTo(
+                targetPhysicalX,
+                spring(dampingRatio = 0.95f, stiffness = 1400f,
+                    visibilityThreshold = 0.5f)
+            )
+            else -> animatedX.snapTo(targetPhysicalX)
+        }
+    }
     Box(
         modifier = Modifier
-            // Round 73 — absoluteOffset, NOT offset: animatedX and
-            // basePhysicalXPx are already PHYSICAL x (mirrored by
-            // HeaderOrderLogic.physicalX / visualOffsetPhysicalPx),
-            // but Modifier.offset flips its x again in RTL, so in
-            // Persian the dragged element and gliding neighbours
-            // moved opposite the finger (double mirror) while the
-            // logical swap math was correct. absoluteOffset applies
-            // the physical delta as-is in both directions; LTR is
-            // unchanged (offset and absoluteOffset agree there).
+            .align(AbsoluteAlignment.CenterLeft)
+            // Round 91: animatedX is already PHYSICAL x
+            // (HeaderOrderLogic.physicalX mirrored it for
+            // RTL). Modifier.offset is layout-direction
+            // aware and mirrored it a second time in RTL,
+            // pushing title/logo/theme off the pill and
+            // leaving only the element at physical x=0
+            // (Jason's screenshot). absoluteOffset applies
+            // the physical x verbatim in both languages.
             .absoluteOffset {
-                IntOffset(
-                    if (settled) animatedX.x - basePhysicalXPx else 0,
-                    0
-                )
+                IntOffset(animatedX.value.roundToInt(), 0)
             }
-            .graphicsLayer {
-                // Round 77, item 3: scale only — NO shadowElevation
-                // toggle. The old 0 -> 12dp shadow at pickup cast a
-                // soft dim patch over the translucent glass pill
-                // beyond the element's bounds (toward the
-                // neighbouring disc), appearing and vanishing with
-                // the drag: part of the left-segment dim/bright
-                // Jason reported. The bottom bar's dragged tab has
-                // no shadow either; scale + zIndex + the opaque
-                // backing below are the pickup cue, and opacity
-                // now stays stable for the whole drag.
-                // Round 87: no pickup scale — 1.05 pushed the
-                // element past the pill edge (clipping) and over
-                // neighbours; the drag math now clamps the whole
-                // element inside, and scale would break that.
-            }
+            .width(with(density) { boxWidthPx.toDp() })
+            .fillMaxHeight()
+            // Well above every neighbour (including one
+            // mid-glide to its slot), so the dragged
+            // element always travels ON TOP of the row.
+            .zIndex(if (isDragging) 10f else 0f)
             .onFocusChanged { hasFocus = it.hasFocus }
-            .then(
-                // TV title: focusable, OK opens the move menu (it
-                // has no tap action to preserve). The focus border
-                // is the title's own; logo/language/theme already
-                // draw theirs inside.
-                if (isTv && id == HeaderOrderLogic.TITLE) {
-                    Modifier
-                        .settingsFocusBorder(hasFocus, PillShape)
-                        .clickable(
-                            interactionSource = titleInteraction,
-                            indication = null
-                        ) { showMoveMenu = true }
-                } else Modifier
-            )
             .onPreviewKeyEvent { event ->
                 if (!isTv) return@onPreviewKeyEvent false
                 val code = event.nativeKeyEvent.keyCode
@@ -916,45 +693,91 @@ private fun HeaderDraggableElement(
                     else -> false
                 }
             }
+            .pointerInput(id, isTv) {
+                // TV reorders from the MENU / long-OK menu above.
+                if (isTv) return@pointerInput
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { onDragStart() },
+                    onDragCancel = onDragCancel,
+                    onDragEnd = onDragEnd,
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount.x)
+                    }
+                )
+            }
     ) {
-        // Round 87: NO opaque backing while dragging. The pill
-        // body is opaque (round 79), so the backing only sliced a
-        // covered neighbour into a ghost crescent in Jason's
-        // recording; zIndex alone keeps the dragged element on top.
-        content()
-        if (isTv) {
-            DropdownMenu(
-                expanded = showMoveMenu,
-                onDismissRequest = { showMoveMenu = false }
-            ) {
-                if (canMoveEarlier) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(stringResource(R.string.playlist_move_earlier))
-                        },
-                        leadingIcon = { MenuActionIcon(MoveEarlierIcon) },
-                        modifier = Modifier.tvDialogInitialFocus()
-                            .tvFocusBorder(),
-                        onClick = {
-                            showMoveMenu = false
-                            onMove(-1)
-                        }
-                    )
+        Box(
+            // Absolute, like the outer box: the content box
+            // is the element width, and its content must
+            // start at the physical left of that box in
+            // both languages (CenterStart would flip to
+            // the physical right in RTL).
+            modifier = Modifier.align(AbsoluteAlignment.CenterLeft)
+                .graphicsLayer {
+                    // The bottom bar's 1.04 pickup scale, no
+                    // shadow (round 77); translation is the
+                    // slot/finger offset on the outer box.
+                    val scale = if (isDragging) 1.04f else 1f
+                    scaleX = scale
+                    scaleY = scale
                 }
-                if (canMoveLater) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(stringResource(R.string.playlist_move_later))
-                        },
-                        leadingIcon = { MenuActionIcon(MoveLaterIcon) },
-                        modifier = (if (canMoveEarlier) Modifier
-                            else Modifier.tvDialogInitialFocus())
-                            .tvFocusBorder(),
-                        onClick = {
-                            showMoveMenu = false
-                            onMove(1)
-                        }
-                    )
+                .then(
+                    // TV title: focusable, OK opens the move menu (it
+                    // has no tap action to preserve). The focus border
+                    // is the title's own; logo/language/theme already
+                    // draw theirs inside.
+                    if (isTv && id == HeaderOrderLogic.TITLE) {
+                        Modifier
+                            .settingsFocusBorder(hasFocus, PillShape)
+                            .clickable(
+                                interactionSource = titleInteraction,
+                                indication = null
+                            ) { showMoveMenu = true }
+                    } else Modifier
+                )
+        ) {
+            if (isDragging) {
+                Box(
+                    Modifier.matchParentSize()
+                        .background(discBacking, PillShape)
+                )
+            }
+            content()
+            if (isTv) {
+                DropdownMenu(
+                    expanded = showMoveMenu,
+                    onDismissRequest = { showMoveMenu = false }
+                ) {
+                    if (canMoveEarlier) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(R.string.playlist_move_earlier))
+                            },
+                            leadingIcon = { MenuActionIcon(MoveEarlierIcon) },
+                            modifier = Modifier.tvDialogInitialFocus()
+                                .tvFocusBorder(),
+                            onClick = {
+                                showMoveMenu = false
+                                onMove(-1)
+                            }
+                        )
+                    }
+                    if (canMoveLater) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(R.string.playlist_move_later))
+                            },
+                            leadingIcon = { MenuActionIcon(MoveLaterIcon) },
+                            modifier = (if (canMoveEarlier) Modifier
+                                else Modifier.tvDialogInitialFocus())
+                                .tvFocusBorder(),
+                            onClick = {
+                                showMoveMenu = false
+                                onMove(1)
+                            }
+                        )
+                    }
                 }
             }
         }

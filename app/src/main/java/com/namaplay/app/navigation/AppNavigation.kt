@@ -171,7 +171,13 @@ private fun TvDestination(
                     currentRoute = currentRoute,
                     composedEntryIds = composedEntryIds
                 )
-                alpha = if (visible) 1f else 0f
+                alpha = when {
+                    !visible -> 0f
+                    entry.id == currentEntryId ->
+                        NamaMotion.sectionEnterAlpha(
+                            sectionEnterGate.progressFor(entry.id))
+                    else -> 1f
+                }
                 translationY = riseOffsetPx()
             }
         ) { content() }

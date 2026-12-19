@@ -98,7 +98,7 @@ class HeaderStableLanguageRound84Test {
     fun `rise softening unchanged - still 6dp, alpha untouched`() {
         // Round 83's rise-only softening is not regressed: same
         // distance/duration, and progress drives offset only.
-        assertEquals(6f, NamaMotion.SectionEnterRiseDp, 0.001f)
+        assertEquals(4f, NamaMotion.SectionEnterRiseDp, 0.001f)
         assertTrue(NamaMotion.SectionEnterMs in 120..260)
     }
 

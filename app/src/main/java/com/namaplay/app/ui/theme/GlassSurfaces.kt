@@ -1,6 +1,21 @@
 package com.namaplay.app.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.ColumnScope
@@ -28,6 +43,73 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.interaction.MutableInteractionSource
+
+
+/** Round 92, item 2 — soft uniform press highlight replacing the
+ *  Material ripple app-wide (provided as LocalIndication in Theme).
+ *  Jason's screenshot: the ripple drew as a grey SQUARE behind the
+ *  rounded poster card (combinedClickable sits on the card modifier,
+ *  outside the Card surface clip). This indication instead brightens
+ *  the whole surface evenly, adds a subtle inner border and scales
+ *  the content down a hair, easing in/out; callers clip to their
+ *  shape so the highlight always matches the corners. Focus/hover
+ *  get a fainter wash (TV focus borders remain the main signal). */
+class SoftPressIndication(private val color: Color) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        SoftPressNode(interactionSource, color)
+    override fun equals(other: Any?) =
+        other is SoftPressIndication && other.color == color
+    override fun hashCode() = color.hashCode()
+
+    private class SoftPressNode(
+        private val interactionSource: InteractionSource,
+        private val color: Color
+    ) : Modifier.Node(), DrawModifierNode {
+        private val press = Animatable(0f)
+        private var job: Job? = null
+        private var pressed = false
+        private var focused = false
+        private var hovered = false
+
+        override fun onAttach() {
+            coroutineScope.launch {
+                interactionSource.interactions.collect { interaction ->
+                    when (interaction) {
+                        is PressInteraction.Press -> pressed = true
+                        is PressInteraction.Release,
+                        is PressInteraction.Cancel -> pressed = false
+                        is FocusInteraction.Focus -> focused = true
+                        is FocusInteraction.Unfocus -> focused = false
+                        is HoverInteraction.Enter -> hovered = true
+                        is HoverInteraction.Exit -> hovered = false
+                    }
+                    val target = when {
+                        pressed -> 1f
+                        focused || hovered -> 0.45f
+                        else -> 0f
+                    }
+                    job?.cancel()
+                    job = coroutineScope.launch {
+                        press.animateTo(target,
+                            tween(if (pressed) 90 else 180)) { invalidateDraw() }
+                    }
+                }
+            }
+        }
+
+        override fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.draw() {
+            val p = press.value
+            if (p > 0f) {
+                val s = 1f - 0.015f * p
+                val content = this
+                scale(s, s, center) { with(content) { drawContent() } }
+                drawRect(color.copy(alpha = 0.10f * p))
+                drawRect(color.copy(alpha = 0.20f * p),
+                    style = Stroke(width = 1.dp.toPx()))
+            } else drawContent()
+        }
+    }
+}
 
 /** One styling layer shared by cards, menus, dialogs and navigation chrome.
  *

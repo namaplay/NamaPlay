@@ -55,10 +55,10 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
  * that changed the order, after the order state update, so no
  * measure can run in between and re-record the anchor.
  *
- * The header elements are the one reorderable NOT affected:
- * MainSectionHeader lays its four elements out with a custom
- * slot-anchor layout, not a lazy container, so nothing follows
- * a moved element there (its edge swaps are pinned by tests).
+ * Round 88–89 the header elements were in this list too;
+ * round 90 moved them to fixed slot anchors with absolute
+ * positioning (no lazy container), so the header no
+ * longer needs the pin.
  */
 @OptIn(ExperimentalFoundationApi::class)
 internal fun LazyListState.pinScrollPositionForReorder() {

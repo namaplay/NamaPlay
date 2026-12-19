@@ -718,7 +718,8 @@ fun DiscoverScreen(
         val tabStateHolder = rememberSaveableStateHolder()
         Box(
             Modifier.weight(1f).graphicsLayer {
-                alpha = 1f
+                alpha = NamaMotion.sectionEnterAlpha(
+                    tabEnterGate.progressFor(selectedTab.name))
                 translationY =
                     (1f - tabEnterGate.progressFor(selectedTab.name)) *
                         tabEnterRisePx

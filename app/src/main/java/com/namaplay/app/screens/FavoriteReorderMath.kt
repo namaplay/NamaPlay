@@ -152,7 +152,15 @@ internal object FavoriteReorderMath {
                 index < order.lastIndex &&
                     center > starts[index + 1] +
                     slotWidths[index + 1] * SWAP_FRACTION -> {
-                    val shift = starts[index + 1] - starts[index]
+                    // Round 88: the slot jump is the NEIGHBOUR's
+                    // width + spacing (the dragged slot start
+                    // moves by exactly that), not the dragged
+                    // width. Equal-width rows (filter pills,
+                    // bottom bar) never noticed; unequal rows
+                    // (header slot pitches, countries, tabs)
+                    // jumped by the width difference on every
+                    // later swap.
+                    val shift = slotWidths[index + 1] + spacing
                     order.add(index + 1, order.removeAt(index))
                     slotWidths.add(index + 1, slotWidths.removeAt(index))
                     index++
@@ -160,8 +168,20 @@ internal object FavoriteReorderMath {
                     starts = starts()
                 }
                 index > 1 &&
-                    center < starts[index - 1] +
-                    slotWidths[index - 1] * (1f - SWAP_FRACTION) -> {
+                    center < starts[index - 1] + minOf(
+                        slotWidths[index - 1] * (1f - SWAP_FRACTION),
+                        // Round 88: cap so a small item dragged
+                        // over a much wider neighbour can swap
+                        // at all without oscillating — uncapped,
+                        // the reverse threshold sat behind the
+                        // swap point and the pair swapped back
+                        // and forth, cancelling the finger
+                        // travel (header disc over the title
+                        // slot). Equal widths: the cap never
+                        // binds (width + 0.10w − 0.05w > 0.90w).
+                        width + slotWidths[index - 1] * SWAP_FRACTION -
+                            slotWidths[index - 1] * 0.05f
+                    ) -> {
                     val shift = starts[index] - starts[index - 1]
                     order.add(index - 1, order.removeAt(index))
                     slotWidths.add(index - 1, slotWidths.removeAt(index))
