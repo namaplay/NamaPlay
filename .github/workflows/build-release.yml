@@ -164,6 +164,25 @@ jobs:
       # every release/tag, so no custom archives are created/uploaded
       # here (they would only duplicate GitHub's). The release body
       # links below point at those automatic archives.
+      # Release notes: exact, short, bilingual bullets live in
+      # docs/release-notes.md (edit that file before each release).
+      # The plain "Version code: N" line is parsed by the in-app
+      # update check (AppUpdate.kt) — do not remove or reword it.
+      - name: Compose release body
+        run: |
+          {
+            echo "## NamaPlay ${TAG_NAME} · نما‌پلی"
+            echo
+            echo "Version code: ${APP_VERSION_CODE}"
+            echo
+            cat docs/release-notes.md
+            echo
+            echo "### Download · دانلود"
+            echo "- [NamaPlay-${TAG_NAME}-universal.apk](https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG_NAME}/NamaPlay-${TAG_NAME}-universal.apk)"
+            echo "- [Source code (zip)](https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG_NAME}.zip) · [Source code (tar.gz)](https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG_NAME}.tar.gz)"
+          } > release-body.md
+          cat release-body.md
+
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@v3
@@ -174,51 +193,4 @@ jobs:
           prerelease: false
           files: |
             release/NamaPlay-${{ env.TAG_NAME }}-universal.apk
-          # The plain "Version code: N" line in the body is parsed by
-          # the in-app update check (AppUpdate.kt) to compare version
-          # codes — public 1.x names sort below local 2.85.0, codes do
-          # not. Do not remove or reword that line.
-          body: |
-            ## NamaPlay Release ${{ env.TAG_NAME }}
-
-            **App version:** ${{ env.APP_VERSION_NAME }}
-
-            Version code: ${{ env.APP_VERSION_CODE }}
-
-            ### What's New
-            - Modernized UI with enhanced user experience
-            - Improved performance and stability
-            - New features and bug fixes
-
-            ### Download Options
-            - [Universal APK (all architectures)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-universal.apk) - Compatible with all devices
-            - [Source code (zip)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.zip)
-            - [Source code (tar.gz)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.tar.gz)
-
-            ### Installation
-            1. Download the appropriate APK file for your device
-            2. Enable "Install from unknown sources" in your device settings
-            3. Open and install the APK
-            4. Launch NamaPlay and enjoy your movies!
-
-            ---
-
-            ## انتشار نما‌پلی ${{ env.TAG_NAME }}
-
-            **نسخه برنامه:** ${{ env.APP_VERSION_NAME }}
-
-            ### تازه‌ها
-            - رابط کاربری مدرن‌تر و تجربه کاربری بهتر
-            - کارایی و پایداری بیشتر
-            - قابلیت‌های جدید و رفع اشکال‌ها
-
-            ### گزینه‌های دانلود
-            - [فایل نصب عمومی (همه معماری‌ها)](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/NamaPlay-${{ env.TAG_NAME }}-universal.apk) - سازگار با همه دستگاه‌ها
-            - [کد منبع (zip)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.zip)
-            - [کد منبع (tar.gz)](https://github.com/${{ github.repository }}/archive/refs/tags/${{ env.TAG_NAME }}.tar.gz)
-
-            ### نصب
-            ۱. فایل نصب مناسب دستگاهتان را دانلود کنید
-            ۲. گزینه «نصب از منابع ناشناخته» را در تنظیمات دستگاه فعال کنید
-            ۳. فایل نصب را باز و نصب کنید
-            ۴. نما‌پلی را اجرا کنید و از فیلم‌هایتان لذت ببرید!
+          body_path: release-body.md
