@@ -61,21 +61,23 @@
 
 ## 📸 تصاویر
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/home.jpg" alt="خانه" width="260"><br><sub>خانه</sub></td>
-    <td align="center"><img src="docs/screenshots/explore.jpg" alt="کاوش" width="260"><br><sub>کاوش</sub></td>
-    <td align="center"><img src="docs/screenshots/details.jpg" alt="جزئیات سریال" width="260"><br><sub>جزئیات</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/favourites.jpg" alt="علاقه‌مندی‌ها" width="260"><br><sub>علاقه‌مندی‌ها</sub></td>
-    <td align="center"><img src="docs/screenshots/settings.jpg" alt="تنظیمات" width="260"><br><sub>تنظیمات</sub></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/home.jpg" alt="خانه" width="32%">
+  <img src="docs/screenshots/explore.jpg" alt="کاوش" width="32%">
+  <img src="docs/screenshots/details.jpg" alt="جزئیات سریال" width="32%">
+</p>
+<p align="center"><sub>خانه · کاوش · جزئیات</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/player.jpg" alt="NamaPlay video player" width="100%">
+  <img src="docs/screenshots/favourites.jpg" alt="علاقه‌مندی‌ها" width="32%">
+  <img src="docs/screenshots/settings.jpg" alt="تنظیمات" width="32%">
 </p>
+<p align="center"><sub>علاقه‌مندی‌ها · تنظیمات</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/player.jpg" alt="پخش‌کنندهٔ نما‌پلی" width="100%">
+</p>
+<p align="center"><sub>پخش‌کننده</sub></p>
 
 <div dir="rtl">
 

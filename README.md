@@ -57,21 +57,23 @@ independent review, bug reports and corrections are genuinely welcome.
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/home.jpg" alt="Home" width="260"><br><sub>Home</sub></td>
-    <td align="center"><img src="docs/screenshots/explore.jpg" alt="Explore" width="260"><br><sub>Explore</sub></td>
-    <td align="center"><img src="docs/screenshots/details.jpg" alt="Series details" width="260"><br><sub>Details</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/favourites.jpg" alt="Favourites" width="260"><br><sub>Favourites</sub></td>
-    <td align="center"><img src="docs/screenshots/settings.jpg" alt="Settings" width="260"><br><sub>Settings</sub></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/home.jpg" alt="Home" width="32%">
+  <img src="docs/screenshots/explore.jpg" alt="Explore" width="32%">
+  <img src="docs/screenshots/details.jpg" alt="Series details" width="32%">
+</p>
+<p align="center"><sub>Home · Explore · Details</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/favourites.jpg" alt="Favourites" width="32%">
+  <img src="docs/screenshots/settings.jpg" alt="Settings" width="32%">
+</p>
+<p align="center"><sub>Favourites · Settings</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/player.jpg" alt="NamaPlay video player" width="100%">
 </p>
+<p align="center"><sub>Player</sub></p>
 
 ## Features
 
