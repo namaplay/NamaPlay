@@ -160,7 +160,7 @@ cd <repository-folder>
 The release APK is generated at
 `app/build/outputs/apk/release/app-universal-release.apk`. In CI, the
 version is injected from the release tag
-(`-PappVersionName=v1.0.0`), so the installed application reports the
+(`-PappVersionName=v1.0.2`), so the installed application reports the
 same version as the release it came from.
 
 <details>

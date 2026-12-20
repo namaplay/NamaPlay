@@ -163,7 +163,7 @@ cd <repository-folder>
 فایل APK نسخهٔ انتشار در مسیر
 `app/build/outputs/apk/release/app-universal-release.apk` ساخته
 می‌شود. در CI نسخه از تگ انتشار تزریق می‌شود
-(`-PappVersionName=v1.0.0`) تا برنامهٔ نصب‌شده همان نسخه‌ای را نشان
+(`-PappVersionName=v1.0.2`) تا برنامهٔ نصب‌شده همان نسخه‌ای را نشان
 دهد که انتشار از آن آمده است.
 
 <details>
