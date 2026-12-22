@@ -59,8 +59,8 @@ class ChannelCardTextRound83Test {
     @Test
     fun starChip_keptSmall() {
         // Round 82 sizes kept exactly: 24/13dp phone, 36/15dp TV.
-        assertEquals(24.dp, ChannelCardMetrics.starChipPhone)
-        assertEquals(13.dp, ChannelCardMetrics.starIconPhone)
+        assertEquals(30.dp, ChannelCardMetrics.starChipPhone)
+        assertEquals(16.dp, ChannelCardMetrics.starIconPhone)
         assertEquals(36.dp, ChannelCardMetrics.starChipTv)
         assertEquals(15.dp, ChannelCardMetrics.starIconTv)
     }

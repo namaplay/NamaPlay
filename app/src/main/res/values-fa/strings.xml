@@ -555,6 +555,8 @@
     <string name="hide_bottom_bar_on_scroll_title">پنهان شدن نوار پایین هنگام اسکرول</string>
     <string name="hide_bottom_bar_on_scroll_hint">هنگام اسکرول به پایین پنهان می‌شود و با اسکرول به بالا دوباره دیده می‌شود</string>
     <!-- Scroll-to-top button (round 77, item 2) -->
+    <string name="hide_header_on_scroll_title">پنهان شدن هدر هنگام اسکرول</string>
+    <string name="hide_header_on_scroll_hint">هنگام اسکرول به پایین پنهان می‌شود و با اسکرول به بالا دوباره دیده می‌شود</string>
     <string name="scroll_to_top">بازگشت به بالا</string>
     <string name="scroll_to_top_title">دکمهٔ بازگشت به بالا</string>
     <string name="scroll_to_top_hint">هنگام اسکرول به پایین، دکمه‌ای بالای نوار پایین دیده می‌شود؛ با لمس آن به بالای صفحه برمی‌گردید</string>
@@ -664,6 +666,9 @@
     <!-- App lock + Hide in recents (round 6) -->
     <string name="app_lock_title">قفل برنامه</string>
     <string name="app_lock_hint">هر بار برنامه را باز می‌کنید، اثر انگشت، چهره یا رمز گوشی خواسته می‌شود</string>
+    <string name="app_lock_hint_no_device_lock">قفل دستگاه تنظیم نشده است — اول در تنظیمات گوشی رمز، الگو یا اثر انگشت بگذارید</string>
+    <string name="followed_series_notifications_off">اعلان‌های نما‌پلی خاموش است و هشدار قسمت جدید نمی‌تواند نمایش داده شود. دنبال کردن همچنان کار می‌کند.</string>
+    <string name="followed_series_open_notification_settings">باز کردن تنظیمات اعلان</string>
     <string name="app_lock_prompt_title">باز کردن نما‌پلی</string>
     <string name="app_lock_prompt_subtitle">با اثر انگشت، چهره یا رمز ادامه دهید</string>
     <string name="app_lock_locked_title">نما‌پلی قفل است</string>

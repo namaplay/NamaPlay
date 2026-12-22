@@ -473,7 +473,7 @@ fun SearchScreen(
             }
         } else {
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp)
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(start=24.dp,end=24.dp,top=16.dp,bottom=bottomBarClearance()+16.dp)
             ) {
         // Search results
         when {
@@ -551,12 +551,14 @@ fun SearchScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = stringResource(R.string.search_title),
+                            textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = stringResource(R.string.search_hint_text),
+                            textAlign = TextAlign.Center,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

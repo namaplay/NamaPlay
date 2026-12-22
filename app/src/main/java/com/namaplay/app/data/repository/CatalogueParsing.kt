@@ -3,7 +3,12 @@ package com.namaplay.app.data.repository
 import com.namaplay.app.utils.cachedRegex
 
 import com.namaplay.app.data.model.Episode
+import com.namaplay.app.data.model.FavoriteItem
+import com.namaplay.app.data.model.Movie
+import com.namaplay.app.data.model.Poster
 import com.namaplay.app.data.model.Season
+import com.namaplay.app.data.model.Series
+import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.data.model.formatDuration
 import com.namaplay.app.data.model.formatDurationMinutes
 import org.json.JSONObject
@@ -51,15 +56,36 @@ internal fun parseVotes(obj: JSONObject): Int {
 private val DESCRIPTION_DURATION_LABELS = listOf(
     "مدت زمان نمایش فیلم", "میانگین مدت زمان هر قسمت", "متوسط زمان هر قسمت",
     "مدت زمان تقریبی هر قسمت", "مدت زمان هر قسمت", "مدت زمان نمایش",
-    "مدت زمان پخش", "مدت زمان سریال", "مدت زمان فیلم", "مدت زمان",
+    "مدت زمان پخش", "مدت زمان سریال", "مدت زمان فیلم",
+    // Round 96: approximate/qualified and synonym labels the
+    // fallback used to miss entirely.
+    "مدت زمان تقریبی", "مدت زمان حدودی", "مدت تقریبی",
+    "مدت زمان", "طول فیلم", "مدت نمایش", "زمان نمایش",
     "مدت فیلم", "مدت فیل", "مدت هر قسمت", "مدت انیمیشن", "مدت پخش",
     "زمان هر قسمت", "زمان انیمیشن", "زمان سریال", "زمان فیلم",
-    "زمان پخش", "زمان", "مدت"
+    "زمان پخش", "زمان", "مدت", "Runtime", "Duration"
 )
+/** Specific (multi-word / synonym) labels may also split colon-less
+ * ("مدت زمان 128 دقیقه", "مدت زمان »128 دقیقه"); the bare مدت/زمان
+ * labels still need a colon, or plot prose would match. */
+private val DESCRIPTION_DURATION_SPECIFIC_LABELS =
+    DESCRIPTION_DURATION_LABELS - setOf("زمان", "مدت")
 private val DESCRIPTION_DURATION_LABEL_PATTERN = cachedRegex(
     "(" + DESCRIPTION_DURATION_LABELS.joinToString("|") { Regex.escape(it) } +
-        """)\s*[:：﹕∶]"""
+        """)\s*[:：﹕∶]""",
+    RegexOption.IGNORE_CASE
 )
+private val DESCRIPTION_DURATION_COLONLESS_PATTERN = cachedRegex(
+    "(" + DESCRIPTION_DURATION_SPECIFIC_LABELS.joinToString("|") { Regex.escape(it) } +
+        """)(?:\s*[:：﹕∶»\-–—=]\s*|\s+|(?=[0-9۰-۹]))""",
+    RegexOption.IGNORE_CASE
+)
+
+/** A normalised runtime ("2h 8m" / "45m" / "2h"), never "0m" and
+ * never a passthrough fragment ("نامشخص", "1 فصل"). */
+private fun isRuntimeValue(value: String?): Boolean =
+    value != null && value != "0m" &&
+        cachedRegex("""^\d+h(?: \d+m)?$|^\d+m$""").matches(value)
 
 /**
  * Parses the `duration` field and normalises it into a consistent display
@@ -89,48 +115,132 @@ private val DESCRIPTION_DURATION_LABEL_PATTERN = cachedRegex(
  * instead of a fake runtime in place of a season count.
  */
 internal fun parseDuration(obj: JSONObject): String? {
+    val isMovie = obj.optString("type") == "movie"
     val raw = obj.opt("duration")
     if (raw != null && raw != JSONObject.NULL) {
-        if (raw is Number) return formatDurationMinutes(raw.toInt())
-        // Round 45: bare "100" is the unknown-placeholder (see above).
-        if (raw.toString().trim() != "100") {
-            formatDuration(raw.toString())?.let { return it }
+        if (raw is Number) {
+            val minutes = raw.toInt()
+            // Round 96: a numeric 100 is the same unknown-placeholder
+            // as the bare string "100", and 0 is unknown, not "0m".
+            if (minutes > 0 && minutes != 100) {
+                return formatDurationMinutes(minutes)
+            }
+        } else if (raw.toString().trim() != "100") {
+            // Round 45: bare "100" is the unknown-placeholder.
+            val formatted = formatDuration(raw.toString())
+            // Round 96: a movie value that is not a runtime at all
+            // (passthrough noise like "نامشخص") counts as missing
+            // and falls back to the description; a series season
+            // count ("1 فصل") passes through as before.
+            if (formatted != null && (!isMovie || isRuntimeValue(formatted))) {
+                return formatted
+            }
         }
     }
-    if (obj.optString("type") != "movie") return null
+    if (!isMovie) return null
     return parseDurationFromDescription(obj.optString("description", ""))
+}
+
+/** Duration at the START of a مدت value (after qualifiers like
+ * حدود/هر قسمت), normalised, or null — a duration buried later in
+ * prose after the label is not this field's value. */
+private fun durationFromValueText(after: String): String? {
+    val value = after.trim()
+        .trimStart('(', '[', '«', '»', '"', ' ')
+        .replace(
+            cachedRegex("""^(?:حدود|تقریباً|تقریبا|هر\s+قسمت|میانگین(?:\s+هر\s+قسمت)?)\s+"""),
+            ""
+        ).trim()
+    if (value.isEmpty()) return null
+    val startsWithDuration = value.first().isDigit() ||
+        value.first() in '۰'..'۹' || value.first() in '٠'..'٩' ||
+        cachedRegex("""^(?:یک|دو|سه|چهار|پنج|شش)\s+ساعت""").containsMatchIn(value) ||
+        cachedRegex("""^PT\d""", RegexOption.IGNORE_CASE).containsMatchIn(value)
+    if (!startsWithDuration) return null
+    return formatDuration(value).takeIf { isRuntimeValue(it) }
 }
 
 /**
  * First usable مدت value in [description], normalised via
- * [formatDuration], or null. The label must start the line (a "مدت" /
- * "زمان" inside plot prose is not a label); the value may sit on the
- * next line when the label line is empty. Unparseable values ("N/A",
- * a bare "دقیقه" with no number) do not stop the search — a later
- * مدت line may carry a real value.
+ * [formatDuration], or null when the description carries none —
+ * the meta row then honestly omits duration instead of inventing
+ * one (round 96: many movies' structured duration is the bare
+ * "100" placeholder or missing, so this fallback is the only
+ * source; every shape it missed showed as a missing duration).
+ *
+ * Shapes recognised, in line order:
+ * - "مدت زمان: 128 دقیقه" anywhere in the line, not only at its
+ *   start — bulleted ("✔ مدت زمان: …", "- مدت زمان: …") and
+ *   mid-line after another field ("نام پارسی: شکار مدت زمان: 115
+ *   دقیقه") included; the label may not start mid-word, and the
+ *   value must start with the duration itself, so plot prose
+ *   mentioning مدت/زمان never matches;
+ * - colon-less specific labels ("مدت زمان 128 دقیقه", "مدت زمان
+ *   »128 دقیقه", "مدت زمان128 دقیقه", "طول فیلم: 115 دقیقه");
+ * - value before label ("115 دقیقه مدت زمان", "115 دقیقه : مدت
+ *   زمان");
+ * - the value on the next line when the label line is empty.
+ * Unparseable values ("N/A", a bare "دقیقه" with no number,
+ * "نامشخص") do not stop the search — a later مدت line may carry a
+ * real value.
  */
 internal fun parseDurationFromDescription(description: String?): String? {
     if (description.isNullOrBlank()) return null
     val lines = description.lines()
     for ((index, rawLine) in lines.withIndex()) {
-        val line = rawLine.replace('\u200C', ' ').replace(cachedRegex("\\s+"), " ").trim()
-        val match = DESCRIPTION_DURATION_LABEL_PATTERN.find(line) ?: continue
-        if (match.range.first != 0) continue
-        var after = line.substring(match.range.last + 1).trim()
-        if (after.isEmpty()) {
-            for (next in lines.subList(index + 1, lines.size)) {
-                val trimmed = next.trim()
-                if (trimmed.isEmpty()) continue
-                // Another label line (letters then a colon before any
-                // digit — "سال انتشار : 2018") is a field, not the
-                // value; a clock ("01:39:13") starts with a digit.
-                if (cachedRegex("""^[^:：﹕∶\d]{1,30}[:：﹕∶]""").containsMatchIn(trimmed)) break
-                after = trimmed
-                break
-            }
+        val line = rawLine.replace('\u200C', ' ').replace('\u0640', ' ')
+            .replace(cachedRegex("\\s+"), " ").trim()
+            .replace(cachedRegex("""^[✔✓•·\-–—*]+\s*"""), "")
+        if (line.isEmpty()) continue
+        // A bare whole-line duration ("115 دقیقه", "01:55:00").
+        if (cachedRegex(
+                """^(?:[0-9۰-۹٠-٩]+\s*(?:دقیقه|ساعت(?:\s*(?:و\s*)?[0-9۰-۹٠-٩]+\s*دقیقه)?)""" +
+                    """|[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)$"""
+            ).matches(line)
+        ) {
+            durationFromValueText(line)?.let { return it }
         }
-        if (after.isEmpty()) continue
-        formatDuration(after)?.let { return it }
+        // Value before label, whole line ("115 دقیقه مدت زمان:").
+        cachedRegex(
+            """^(.{1,30}?)\s*[:：﹕∶]?\s*(?:""" +
+                DESCRIPTION_DURATION_SPECIFIC_LABELS.joinToString("|") { Regex.escape(it) } +
+                """)\s*[:：﹕∶]?\s*$""",
+            RegexOption.IGNORE_CASE
+        ).find(line)?.let { trailing ->
+            durationFromValueText(trailing.groupValues[1])?.let { return it }
+        }
+        val matches = (
+            DESCRIPTION_DURATION_LABEL_PATTERN.findAll(line) +
+                DESCRIPTION_DURATION_COLONLESS_PATTERN.findAll(line)
+            ).sortedBy { it.range.first }
+        for (match in matches) {
+            // A label glued inside a Persian word ("آخرالزمان:") is
+            // not a label.
+            if (match.range.first > 0 &&
+                line[match.range.first - 1] in '\u0600'..'\u06FF'
+            ) {
+                continue
+            }
+            var after = line.substring(match.range.last + 1).trim()
+            if (after.isEmpty()) {
+                for (next in lines.subList(index + 1, lines.size)) {
+                    val trimmed = next.trim()
+                    if (trimmed.isEmpty()) continue
+                    // Another label line (letters then a colon before any
+                    // digit — "سال انتشار : 2018") is a field, not the
+                    // value; a clock ("01:39:13") starts with a digit.
+                    if (cachedRegex("""^[^:：﹕∶\d]{1,30}[:：﹕∶]""")
+                        .containsMatchIn(trimmed)
+                    ) {
+                        break
+                    }
+                    after = trimmed
+                    break
+                }
+            }
+            if (after.isEmpty()) continue
+            durationFromValueText(after)?.let { return it }
+        }
     }
     return null
 }
@@ -219,12 +329,202 @@ internal fun parseFaTitle(description: String?): String? {
         lines, rawLines, FA_TITLE_BARE_MARKER, bareMarker = true,
         stripLeadingDescriptor = true
     )?.let { return it }
+    // Round 96 (The Hunt shape): the Persian name is in the
+    // description but under no colon label the markers above know
+    // — colon-less ("نام پارسی شکار 2012"), value-before-label
+    // ("شکار 2012 نام پارسی"), under نام دیگر, or as a bare
+    // year-suffixed head line ("شکار ۲۰۱۲"). The header showed
+    // English although the name was right there; these last-resort
+    // shapes catch it, in that order, before giving up.
+    parseFaTitleColonless(lines, rawLines)?.let { return it }
+    parseFaTitleTrailingLabel(lines, rawLines)?.let { return it }
+    parseFaTitleFromMarkers(lines, rawLines, FA_TITLE_OTHER_MARKER)?.let { return it }
+    return parseFaTitleBareYearLine(rawLines)
+}
+
+/** "نام دیگر" / "سایر عناوین" — alternative titles; last resort
+ * only (a Persian alternative still beats an English header). */
+private val FA_TITLE_OTHER_MARKER =
+    cachedRegex("""(?:نام\s+دیگر(?:\s+(?:فیلم|سریال|انیمیشن|انیمه))?|سایر\s+عناوین)\s*[:：﹕∶]""")
+
+/** Colon-less name label at a line start ("نام پارسی شکار 2012",
+ * "✔ نام فیلم شکار 2012"): the whole rest of the short line is
+ * the candidate. */
+private fun parseFaTitleColonless(
+    lines: List<String>,
+    rawLines: List<String>
+): String? {
+    val pattern = cachedRegex(
+        """^\s*[✔✓•·\-–—*]?\s*(?:نام|عنوان)\s+(?:پارسی|فارسی|فیلم|سریال|انیمیشن|انیمه|اثر)""" +
+            """(?:\s+(?:فیلم|سریال|انیمیشن|انیمه|برنامه))?\s+(.+)$"""
+    )
+    for ((index, line) in lines.withIndex()) {
+        if (':' in line || '：' in line) continue
+        val match = pattern.find(line) ?: continue
+        val rawLine = rawLines.getOrElse(index) { line }
+        val candidate = rawLine.substring(
+            match.groups[1]?.range?.first?.coerceAtMost(rawLine.length)
+                ?: continue
+        ).trim()
+        if (candidate.length > 60 || NAME_SENTENCE_MARKERS.containsMatchIn(candidate) ||
+            candidate.split(cachedRegex("""\s+""")).size > 8
+        ) {
+            continue
+        }
+        cleanFaTitleCandidate(candidate, stripLeadingDescriptor = true)
+            ?.let { return it }
+    }
     return null
 }
 
-/** "نام پارسی" / "نام فارسی", optional فیلم/سریال/انیمیشن, any colon form. */
+/** Value before label ("شکار 2012 نام پارسی", "شکار : نام فیلم"). */
+private fun parseFaTitleTrailingLabel(
+    lines: List<String>,
+    rawLines: List<String>
+): String? {
+    val pattern = cachedRegex(
+        """^(.{1,60}?)\s*[:：﹕∶]?\s*(?:نام|عنوان)\s+""" +
+            """(?:پارسی|فارسی|فیلم|سریال|انیمیشن|انیمه)(?:\s+(?:فیلم|سریال|برنامه))?""" +
+            """\s*[:：﹕∶]?\s*$"""
+    )
+    for ((index, line) in lines.withIndex()) {
+        val match = pattern.find(line.trim()) ?: continue
+        val candidate = match.groupValues[1].trim()
+        if (candidate.isEmpty() || isNameLabelPhrase(candidate) ||
+            NAME_SENTENCE_MARKERS.containsMatchIn(candidate)
+        ) {
+            continue
+        }
+        cleanFaTitleCandidate(candidate, stripLeadingDescriptor = true)
+            ?.let { return it }
+    }
+    return null
+}
+
+/**
+ * Bare year-suffixed Persian head line ("شکار ۲۰۱۲", "شکار (2012)",
+ * "The Hunt شکار 2012") among the first content lines, before the
+ * plot: a short Persian line ending in a year is the title with
+ * its release-year disambiguator, not prose. Label lines, dub/sub
+ * statements, genre lists and sentences never match.
+ */
+private fun parseFaTitleBareYearLine(rawLines: List<String>): String? {
+    var seen = 0
+    for (rawLine in rawLines) {
+        val line = rawLine.trim()
+            .replace(cachedRegex("""^[✔✓•·\-–—*]+\s*"""), "")
+        if (line.isEmpty()) continue
+        seen++
+        if (seen > 8) break
+        val firstWord = line.substringBefore(' ').substringBefore(':')
+            .trim(':', '：', '﹕', '∶')
+        // The plot has started; a year-suffixed line after it is
+        // prose, not the title.
+        if (firstWord in setOf("خلاصه", "داستان", "درباره", "توضیحات")) break
+        if (line.length > 60 || !hasPersianScript(line) || '،' in line) continue
+        if (firstWord in NEXT_LINE_LABEL_WORDS ||
+            firstWord in setOf("دوبله", "زیرنویس", "عنوان")
+        ) {
+            continue
+        }
+        if (isNameLabelPhrase(line) || NAME_SENTENCE_MARKERS.containsMatchIn(line)) {
+            continue
+        }
+        val yearSuffixed = cachedRegex(
+            """(?:^|\s)[(\[]?(?:19|20)[0-9۰-۹٠-٩]{2}[)\]]?\s*$"""
+        ).containsMatchIn(line) || cachedRegex(
+            """(?:^|\s)[(\[]?[0-9۰-۹٠-٩]{4}[)\]]?\s*$"""
+        ).containsMatchIn(line)
+        if (!yearSuffixed) continue
+        cleanFaTitleCandidate(line, stripLeadingDescriptor = true)
+            ?.let { return it }
+    }
+    return null
+}
+
+/**
+ * Round 94 (item 2) — the Persian title an item should display,
+ * healed at every storage ingress. Fresh catalogue items already
+ * carry [parseFaTitle]'s result, but stored copies can lose it:
+ * favourites/history/followed records saved before the field
+ * existed, a favourite converted to a details Movie without it, a
+ * merge that overwrote it with null, or an old parser's Latin
+ * duplicate. Every display surface resolves through
+ * [TitleLanguage.displayTitle] correctly — the leak was always a
+ * missing faTitle, never a surface ignoring it — so the fix is to
+ * re-derive the name from the description the item already carries
+ * whenever it is loaded or saved, instead of trusting the stored
+ * field. The description parse wins (it is the provider's current
+ * نام پارسی line under today's cleaning rules); a stored value with
+ * Persian script is kept only when the description yields nothing
+ * (e.g. a truncated stored description). A Latin-only stored value
+ * is not a Persian title and resolves to null.
+ */
+internal fun resolvedFaTitle(faTitle: String?, description: String?): String? =
+    parseFaTitle(description)
+        ?: faTitle.takeIf { TitleLanguage.isPersianTitle(it) }
+
+/**
+ * Round 96 — the movie duration an item should display, healed at
+ * the same storage ingress as [resolvedFaTitle]: a stored copy can
+ * carry no duration (saved before the description fallback, or
+ * converted from a poster/favourite that lost it) although its
+ * description's مدت زمان line has the runtime, so the details
+ * meta row omitted duration. A real stored runtime wins; the bare
+ * "100" placeholder and a stored "1h 40m" that the description
+ * contradicts (the placeholder normalised by an old parser —
+ * round 45's census: only 14 of 792 such movies really run 100
+ * minutes) resolve to the description value. No stored runtime
+ * and no description مدت resolves to null: honestly absent, the
+ * meta row omits it rather than inventing one. Movies only — a
+ * series duration is its season count.
+ */
+internal fun resolvedMovieDuration(duration: String?, description: String?): String? {
+    val fromDescription = parseDurationFromDescription(description)
+    if (duration?.trim() == "100") return fromDescription
+    val stored = formatDuration(duration).takeIf { isRuntimeValue(it) }
+    return when {
+        stored == "1h 40m" && fromDescription != null -> fromDescription
+        stored != null -> stored
+        else -> fromDescription
+    }
+}
+
+internal fun Movie.withResolvedFaTitle(): Movie {
+    val resolvedTitle = resolvedFaTitle(faTitle, description)
+    val resolvedDuration =
+        if (type == "movie") resolvedMovieDuration(duration, description) else duration
+    return if (resolvedTitle == faTitle && resolvedDuration == duration) this
+    else copy(faTitle = resolvedTitle, duration = resolvedDuration)
+}
+
+internal fun Series.withResolvedFaTitle(): Series =
+    resolvedFaTitle(faTitle, description)
+        .let { if (it == faTitle) this else copy(faTitle = it) }
+
+internal fun Poster.withResolvedFaTitle(): Poster {
+    val resolvedTitle = resolvedFaTitle(faTitle, description)
+    val resolvedDuration =
+        if (type == "movie") resolvedMovieDuration(duration, description) else duration
+    return if (resolvedTitle == faTitle && resolvedDuration == duration) this
+    else copy(faTitle = resolvedTitle, duration = resolvedDuration)
+}
+
+internal fun FavoriteItem.withResolvedFaTitle(): FavoriteItem {
+    val resolvedTitle = resolvedFaTitle(faTitle, description)
+    val resolvedDuration =
+        if (type == "movie") resolvedMovieDuration(duration, description) else duration
+    return if (resolvedTitle == faTitle && resolvedDuration == duration) this
+    else copy(faTitle = resolvedTitle, duration = resolvedDuration)
+}
+
+/** "نام پارسی" / "نام فارسی" (also عنوان پارسی/فارسی), optional
+ * فیلم/سریال/انیمیشن/برنامه/…, any colon form. */
 private val FA_TITLE_PREFERRED_MARKER =
-    cachedRegex("""نام\s+(?:پارسی|فارسی)(?:\s+(?:فیلم|سریال|انیمیشن))?\s*[:：﹕∶]""")
+    cachedRegex(
+        """(?:نام|عنوان)\s+(?:پارسی|فارسی)""" +
+            """(?:\s+(?:فیلم|سریال|انیمیشن|انیمه|برنامه|کارتون|مستند|مسابقه))?\s*[:：﹕∶]"""
+    )
 
 /** Older catalogue format: "نام فیلم" / "نام سریال" / "نام انیمیشن" / "نام اثر". */
 private val FA_TITLE_FALLBACK_MARKER =
@@ -277,10 +577,16 @@ private fun parseFaTitleFromMarkers(
             (match.range.last + 1).coerceAtMost(rawLine.length)
         )
         cleanFaTitleCandidate(after, stripLeadingDescriptor)?.let { return it }
-        if (after.isBlank()) {
+        // Round 96: a blank value OR a label phrase sitting where
+        // the title should be ("نام پارسی: عنوان اصلی برنامه") is
+        // not the title — the real one follows on a later line (or
+        // under a repeated label, which the outer loop reaches).
+        // Label-phrase lines are skipped, not treated as the value.
+        if (after.isBlank() || isNameLabelPhrase(after)) {
             for (next in rawLines.subList(index + 1, rawLines.size)) {
                 val trimmed = next.trim()
                 if (trimmed.isEmpty()) continue
+                if (isNameLabelPhrase(trimmed)) continue
                 val firstWord = trimmed.substringBefore(' ').substringBefore(':')
                     .trim(':', '：', '﹕', '∶')
                 if (firstWord in NEXT_LINE_LABEL_WORDS) break
@@ -315,6 +621,200 @@ internal fun isPersianTitleFragment(text: String): Boolean {
 }
 
 /**
+ * Round 96 — a description LABEL phrase ("عنوان اصلی برنامه",
+ * "نام پارسی سریال", "نام دیگر", "سایر عناوین") is never a title,
+ * wherever it turns up as a name value: the provider sometimes
+ * writes the next field's label where this field's value belongs
+ * ("نام پارسی: عنوان اصلی برنامه", with the real title following
+ * on the next line or under a repeated label). A real title that
+ * merely starts with نام ("نام من خان است") is not this — a
+ * modifier (اصلی/پارسی/…) or a kind word (فیلم/سریال/برنامه/…)
+ * must follow نام/عنوان, and nothing else may follow those.
+ */
+private val NAME_LABEL_PHRASE =
+    """(?:نام|عنوان)\s+(?:اصلی|پارسی|فارسی|دیگر|انگلیسی|لاتین|ژاپنی|کره‌ای|کره\s+ای|چینی|ترکی|عربی|بومی)""" +
+        """(?:\s+(?:فیلم|سریال|برنامه|انیمیشن|انیمه|مستند|کارتون|مسابقه|اثر|مجموعه))?""" +
+        """|(?:نام|عنوان)\s+(?:فیلم|سریال|برنامه|انیمیشن|انیمه|مستند|کارتون|مسابقه|اثر|مجموعه)""" +
+        """|سایر\s+عناوین|نام\s+های\s+(?:دیگر|فارسی|انگلیسی)|عنوان\s+های\s+دیگر(?:\s+سریال)?"""
+
+private val NAME_LABEL_PHRASE_REGEX = cachedRegex("""^(?:$NAME_LABEL_PHRASE)$""")
+
+internal fun isNameLabelPhrase(value: String): Boolean {
+    val normalised = value.trim()
+        .trim('«', '»', '"', '”', '“', '(', ')', ':', '：', '،', ',', '؛', ';', ' ')
+        .replace('\u064A', '\u06CC').replace('\u0643', '\u06A9')
+        .replace('\u200C', ' ')
+        .replace(cachedRegex("""\s+"""), " ").trim()
+    return normalised.isNotEmpty() && NAME_LABEL_PHRASE_REGEX.matches(normalised)
+}
+
+/**
+ * Round 96 — strip a label phrase glued in front of the real title:
+ * "عنوان اصلی برنامه: برزرک", "عنوان اصلی برنامه برزرک" (the label
+ * line and the title line glued by a continuation merge), or the
+ * comma-joined duplicate "عنوان اصلی برنامه، برزرک". Returns ""
+ * when the whole value is only the label phrase, so callers reject
+ * it and look for the real title elsewhere. The glued (colon-less)
+ * form needs the full three-word label, so a title like "نام اصلی
+ * من" is untouched.
+ */
+internal fun stripLeadingNameLabelPhrase(value: String): String {
+    var name = value.trim()
+    if (isNameLabelPhrase(name)) return ""
+    while (true) {
+        val stripped = name
+            .replace(
+                cachedRegex(
+                    """^(?:$NAME_LABEL_PHRASE)\s*(?:[:：»]|[،,؛;])\s*""",
+                    RegexOption.DOT_MATCHES_ALL
+                ), ""
+            )
+            .replace(
+                cachedRegex(
+                    """^(?:نام|عنوان)\s+(?:اصلی|پارسی|فارسی|دیگر|انگلیسی)""" +
+                        """\s+(?:فیلم|سریال|برنامه|انیمیشن|انیمه|مستند|کارتون|مسابقه)\s+"""
+                ), ""
+            )
+            .trim()
+        if (stripped == name || stripped.isEmpty()) return stripped
+        name = stripped
+        if (isNameLabelPhrase(name)) return ""
+    }
+}
+
+/**
+ * Round 96 — a Persian name value polluted with a non-Persian-script
+ * tail ("برزرک ベルセルク", "برزرک (ベルセルク)"): the Japanese/
+ * Korean/Cyrillic/… run is the native-script title glued on, not
+ * part of the Persian name. Truncate at the first letter whose
+ * script is neither Arabic (Persian) nor Latin; a leading such run
+ * before the Persian title strips instead. A value with no
+ * Persian/Latin letter at all is a native-script name in its own
+ * right and stays whole.
+ */
+internal fun truncateNameAtOtherScript(value: String): String {
+    fun isOtherScript(ch: Char): Boolean {
+        if (!ch.isLetter()) return false
+        val script = runCatching { Character.UnicodeScript.of(ch.code) }.getOrNull()
+            ?: return false
+        return script != Character.UnicodeScript.ARABIC &&
+            script != Character.UnicodeScript.LATIN &&
+            script != Character.UnicodeScript.COMMON &&
+            script != Character.UnicodeScript.INHERITED
+    }
+    val at = value.indexOfFirst { isOtherScript(it) }
+    if (at < 0) return value
+    val head = value.substring(0, at)
+        .trim(' ', '(', '[', '«', '»', '"', ':', '：', '،', ',', '؛', ';', '-', '–', '—')
+        .trim()
+    if (head.any { it.isLetter() }) return head
+    val rest = value.dropWhile { isOtherScript(it) || !it.isLetter() }.trim()
+    return if (rest.any { it.isLetter() && !isOtherScript(it) }) {
+        truncateNameAtOtherScript(rest)
+    } else {
+        value
+    }
+}
+
+/** Sentence markers: a verb ending or terminator that says "prose". */
+private val NAME_SENTENCE_MARKERS = cachedRegex(
+    """\.\s| است که | می‌شود| می‌شد| می‌کند| می‌کنند| می‌کرد| است\.| می‌گردد| میگردد| می‌رود| میرود| می‌آید| میاید| شده است| شده‌اند| کرده بود| کرده است| کرده‌اند| می‌خواهد| میخواهد| می‌تواند| میتواند| می‌باشد| میباشد| روایت می| دنبال می"""
+)
+
+/**
+ * Round 96 — split a description sentence/label tail out of a
+ * Persian name value ("برزرک داستان گاتس، جنگجوی تنها که …",
+ * "برزرک. این انیمه …", "برزرک خلاصه داستان: …"): returns the
+ * title head and the prose tail (null when there is none, or when
+ * the tail is not prose worth keeping). Only clear boundaries cut:
+ * an embedded label with a colon, a prose-start word (داستان/
+ * روایت/ماجرای/…) after a short head with a long tail, a sentence
+ * terminator, or a colon/dash/comma whose tail reads as a sentence.
+ * A title that STARTS with داستان/ماجرای ("داستان اسباب‌بازی",
+ * "ماجرای نیمروز") and short subtitles after a colon stay whole.
+ */
+internal fun splitNameSentenceTail(value: String): Pair<String, String?> {
+    val name = value.trim()
+    fun tokens(text: String): Int =
+        text.split(cachedRegex("""\s+""")).count { it.isNotEmpty() }
+    fun cleanHead(text: String): String = text.trim()
+        .trim('«', '»', '"', '”', '“', '(', ')', ':', '：', '،', ',', '؛', ';', '-', '–', '—', ' ')
+        .trim()
+    fun result(head: String, tail: String): Pair<String, String?>? {
+        val clean = cleanHead(head)
+        if (clean.isEmpty() || isNameLabelPhrase(clean)) return null
+        val prose = tail.trim().takeIf {
+            it.length >= 10 && hasPersianScript(it) && !isNameLabelPhrase(it)
+        }
+        return clean to prose
+    }
+    // Embedded label ("… خلاصه داستان: …", "… نام ژاپنی: …").
+    cachedRegex(
+        """\s+((?:نام|عنوان)\s+(?:اصلی|پارسی|فارسی|دیگر|ژاپنی|انگلیسی|کره‌ای|چینی|ترکی)""" +
+            """(?:\s+(?:فیلم|سریال|برنامه|انیمیشن|انیمه|مستند))?""" +
+            """|(?:خلاصه|داستان|درباره|توضیحات)(?:\s+(?:داستان|فیلم|سریال|برنامه|انیمه|انیمیشن))?)""" +
+            """\s*[:：]\s*"""
+    ).find(name)?.let { match ->
+        val head = name.substring(0, match.range.first)
+        val tail = name.substring(match.range.last + 1)
+        val label = match.groupValues[1]
+        val strongLabel = label.startsWith("خلاصه") || label.startsWith("درباره") ||
+            label.startsWith("توضیحات") || label.startsWith("نام") ||
+            label.startsWith("عنوان")
+        if (tokens(head) in 1..8 &&
+            (strongLabel || tail.length >= 25 || NAME_SENTENCE_MARKERS.containsMatchIn(tail))
+        ) {
+            result(head, tail)?.let { return it }
+        }
+    }
+    // Sentence terminator ("برزرک. این انیمه …").
+    cachedRegex("""[.!؟。]""").find(name)?.let { match ->
+        val head = name.substring(0, match.range.first)
+        val tail = name.substring(match.range.last + 1)
+        if (tokens(head) in 1..8 && tail.trim().length >= 10) {
+            result(head, tail)?.let { return it }
+        }
+    }
+    // Prose-start word after a short head ("برزرک داستان گاتس …").
+    for (match in cachedRegex("""\s+(داستان|روایت|ماجرای|ماجرا|درباره|خلاصه|شرح)\s+""")
+        .findAll(name)) {
+        val head = name.substring(0, match.range.first)
+        val tail = name.substring(match.range.first).trim()
+        if (tokens(head) in 1..4 &&
+            (tokens(tail) >= 6 || tail.length >= 35 ||
+                NAME_SENTENCE_MARKERS.containsMatchIn(tail))
+        ) {
+            result(head, tail)?.let { return it }
+        }
+    }
+    // Colon/dash with a sentence tail ("برزرک: داستان …" — the
+    // prose-start rule above usually catches this first; a long
+    // subtitle that is plainly prose cuts here, a short one stays).
+    cachedRegex("""[:：]|\s[–—-]\s""").find(name)?.let { match ->
+        val head = name.substring(0, match.range.first)
+        val tail = name.substring(match.range.last + 1)
+        if (tokens(head) in 1..5 &&
+            (tail.trim().length >= 40 ||
+                (tail.trim().length >= 25 &&
+                    NAME_SENTENCE_MARKERS.containsMatchIn(tail)))
+        ) {
+            result(head, tail)?.let { return it }
+        }
+    }
+    // Comma with a sentence tail ("برزرک، گاتس جنگجوی تنها که … است").
+    cachedRegex("""[،,]""").find(name)?.let { match ->
+        val head = name.substring(0, match.range.first)
+        val tail = name.substring(match.range.last + 1)
+        if (tokens(head) in 1..4 && tail.trim().length >= 30 &&
+            NAME_SENTENCE_MARKERS.containsMatchIn(tail)
+        ) {
+            result(head, tail)?.let { return it }
+        }
+    }
+    return name to null
+}
+
+/**
  * Cleans one raw name candidate; null when it holds no Persian script
  * or only a partial translation (see [isPersianTitleFragment]).
  *
@@ -339,6 +839,15 @@ internal fun isPersianTitleFragment(text: String): Boolean {
 private fun cleanFaTitleCandidate(raw: String, stripLeadingDescriptor: Boolean): String? {
     var name = raw.trim()
     if (name.isEmpty()) return null
+    // Round 96: a label phrase where the title belongs
+    // ("عنوان اصلی برنامه") is rejected so the caller keeps
+    // looking for the real title; a label glued in front of it
+    // strips. A description sentence / native-script tail glued
+    // after the title ("برزرک داستان گاتس … ベルセルク") truncates
+    // at the sentence/label/script boundary.
+    name = stripLeadingNameLabelPhrase(name)
+    if (name.isEmpty() || isNameLabelPhrase(name)) return null
+    name = splitNameSentenceTail(truncateNameAtOtherScript(name)).first
     if (stripLeadingDescriptor) {
         // "نام اثر: سریال فرار از زندان" — the descriptor is not the title.
         name = name.replace(cachedRegex("""^(?:فیلم|سریال|انیمیشن)\s+"""), "")
@@ -424,11 +933,16 @@ private fun cleanFaTitleCandidate(raw: String, stripLeadingDescriptor: Boolean):
             match.value
         }
     }
+    // Round 96: the Latin-tail strips above can expose a
+    // native-script tail or sentence tail that sat behind the
+    // Latin run — clean once more before accepting the candidate.
+    name = splitNameSentenceTail(truncateNameAtOtherScript(name)).first
+    name = stripLeadingNameLabelPhrase(name)
     name = name.replace(cachedRegex("""\s+"""), " ")
         .trim(' ', '\t', '.', ',', '،', '!', '؟', '?', ';', ':')
         .trim('\u200B', '\u200C', '\u200D', '\uFEFF')
         .trim()
-    if (name.isEmpty() || !hasPersianScript(name)) return null
+    if (name.isEmpty() || !hasPersianScript(name) || isNameLabelPhrase(name)) return null
     // Round 69: collapse a provider-duplicated name («اديسه ادیسه»)
     // while the raw spelling variants are still visible, then
     // normalise Arabic letter forms in the surviving name.

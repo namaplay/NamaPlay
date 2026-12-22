@@ -99,6 +99,9 @@ import com.namaplay.app.ui.theme.ThemeModeControl
 import com.namaplay.app.ui.theme.ThemeSettings
 import com.namaplay.app.ui.theme.next
 import com.namaplay.app.utils.BottomBarAutoHide
+import com.namaplay.app.utils.HeaderAutoHide
+import com.namaplay.app.utils.LocalHeaderVisible
+import com.namaplay.app.utils.rememberHeaderAutoHideController
 import com.namaplay.app.utils.CustomBackgroundSettings
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.SystemBars
@@ -641,6 +644,10 @@ fun MainScreen(
             // Switching tabs (or any route change) always brings the
             // pill back — it can never be left hidden on a fresh screen.
             LaunchedEffect(currentRoute) { bottomBarAutoHide.show() }
+            remember(context) { HeaderAutoHide.ensureLoaded(context) }
+            val hideHeaderOnScroll by HeaderAutoHide.enabled
+            val headerAutoHide = rememberHeaderAutoHideController(hideHeaderOnScroll)
+            LaunchedEffect(currentRoute) { headerAutoHide.show() }
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.fillMaxSize().padding(innerPadding)
                     .then(if (hazeOn) Modifier.haze(hazeState) else Modifier)
@@ -648,9 +655,14 @@ fun MainScreen(
                         if (hideBottomBarOnScroll && showBottomBar)
                             Modifier.nestedScroll(bottomBarAutoHide.connection)
                         else Modifier
+                    )
+                    .then(
+                        if (hideHeaderOnScroll && showBottomBar)
+                            Modifier.nestedScroll(headerAutoHide.connection)
+                        else Modifier
                     )) {
                     // Pass theme settings and font settings callback to navigation
-                    CompositionLocalProvider(LocalBottomBarVisible provides showBottomBar) {
+                    CompositionLocalProvider(LocalBottomBarVisible provides showBottomBar, LocalHeaderVisible provides (!hideHeaderOnScroll || headerAutoHide.visible)) {
                         AppNavigation(navController, onThemeSettingsChanged, onFontSettingsChanged)
                     }
                 }

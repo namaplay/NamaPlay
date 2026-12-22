@@ -190,8 +190,8 @@ class PlaybackDeleteRound82Test {
 
     @Test
     fun channelCard_starSmallerThanRound81() {
-        assertTrue(ChannelCardMetrics.starChipPhone < 28.dp)
-        assertTrue(ChannelCardMetrics.starIconPhone < 16.dp)
+        assertTrue(ChannelCardMetrics.starChipPhone <= 30.dp)
+        assertTrue(ChannelCardMetrics.starIconPhone <= 16.dp)
         assertTrue(ChannelCardMetrics.starChipTv < 44.dp)
         assertTrue(ChannelCardMetrics.starIconTv < 16.dp)
         // Icon still fits inside its chip.

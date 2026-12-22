@@ -85,6 +85,7 @@ data class ConsolidatedPlayback(
      * entry (shown + replayed), or null when none is finished. */
     val finishedEntry: PlaybackRecord?
         get() = episodes.filter { it.isFinished }.maxWithOrNull(playbackActivityOrder)
+            ?.withGroupFaTitle(episodes)
 }
 
 /** Most-recent-activity order with a deterministic tie-break. */
@@ -110,9 +111,14 @@ fun consolidatePlaybackHistory(records: List<PlaybackRecord>): List<Consolidated
                 .filterNot { it.isFinished }
                 .ifEmpty { group }
                 .maxWithOrNull(playbackActivityOrder)!!
+            // Round 94 (item 2): the card shows the representative,
+            // whose own record may predate faTitle while another
+            // episode of the same series carries it — the Persian
+            // title belongs to the series, not the episode record.
+            val shown = representative.withGroupFaTitle(group)
             ConsolidatedPlayback(
-                representative = representative,
-                episodes = listOf(representative) + group.filterNot { it.key == representative.key }
+                representative = shown,
+                episodes = listOf(shown) + group.filterNot { it.key == representative.key }
             )
         }
         .sortedByDescending { it.representative.updatedAt }
@@ -174,3 +180,10 @@ fun preselectedDeleteKeys(
     .filter { it.isFinished == (origin == PlaybackDeleteOrigin.FINISHED) }
     .map { it.key }
     .toSet()
+
+/** Round 94 (item 2): fill a record's missing Persian title from
+ * any sibling record of the same title; never overwrite its own. */
+internal fun PlaybackRecord.withGroupFaTitle(group: List<PlaybackRecord>): PlaybackRecord =
+    if (faTitle != null) this
+    else group.firstNotNullOfOrNull { it.faTitle }
+        ?.let { copy(faTitle = it) } ?: this

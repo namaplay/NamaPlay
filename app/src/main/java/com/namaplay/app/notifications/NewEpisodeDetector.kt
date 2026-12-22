@@ -80,13 +80,52 @@ object NewEpisodeDetector {
         return EpisodeSnapshot(total, latestSeason, latestEpisode)
     }
 
-    fun evaluate(previousTotal: Int?, current: EpisodeSnapshot): Result = when {
-        previousTotal == null -> Result.Baseline(current)
-        current.totalEpisodes == 0 && previousTotal > 0 -> Result.Unavailable
+    fun evaluate(previousTotal: Int?, current: EpisodeSnapshot): Result =
+        evaluate(previousTotal, null, null, current)
+
+    /**
+     * Round 93 audit — two holes closed:
+     *  - A zero/empty first snapshot is NOT a baseline. Following
+     *    from the bell while seasons had not really loaded (or a
+     *    transient empty catalogue answer) stored total 0, and
+     *    the next check then reported every existing episode as
+     *    new. Null/zero previous + zero current stays
+     *    [Result.Unavailable] (baseline still owed); a zero
+     *    previous meeting real episodes baselines silently.
+     *  - Same total but a LATER latest episode (provider swapped
+     *    an old episode for a new one, total unchanged) is a new
+     *    episode, not NoChange.
+     */
+    fun evaluate(
+        previousTotal: Int?,
+        previousSeason: Int?,
+        previousEpisode: Int?,
+        current: EpisodeSnapshot
+    ): Result = when {
+        current.totalEpisodes == 0 -> Result.Unavailable
+        previousTotal == null || previousTotal == 0 ->
+            Result.Baseline(current)
         current.totalEpisodes > previousTotal ->
             Result.NewEpisodes(current.totalEpisodes - previousTotal, current)
         current.totalEpisodes < previousTotal -> Result.Decreased(current)
+        isLaterLatest(previousSeason, previousEpisode, current) ->
+            Result.NewEpisodes(1, current)
         else -> Result.NoChange(current)
+    }
+
+    /** True when [current]'s latest (season, episode) is strictly
+     * after the previous pair; unknown pairs never claim later. */
+    internal fun isLaterLatest(
+        previousSeason: Int?,
+        previousEpisode: Int?,
+        current: EpisodeSnapshot
+    ): Boolean {
+        val season = current.latestSeason ?: return false
+        val episode = current.latestEpisode ?: return false
+        val prevSeason = previousSeason ?: return false
+        val prevEpisode = previousEpisode ?: return false
+        return season > prevSeason ||
+            (season == prevSeason && episode > prevEpisode)
     }
 
     /** Episode number from a title ("قسمت 12", "S01E12"); null when unnumbered. */

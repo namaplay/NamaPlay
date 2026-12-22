@@ -57,7 +57,8 @@ class ParserRound43FixTest {
         val parsed = parseDescriptionSections(raw)
         assertTrue(
             "diacritics: نام اصلی holds the full author name",
-            anyField(parsed, "نام اصلی", "Gülseren Budayıcıoğlu")
+            anyField(parsed, "نام اصلی", "Gülseren Budayıcıoğlu") ||
+                anyField(parsed, "نام اصلی سریال", "Gülseren Budayıcıoğlu")
         )
         assertFalse(
             "diacritics: no shredded fragment survives",

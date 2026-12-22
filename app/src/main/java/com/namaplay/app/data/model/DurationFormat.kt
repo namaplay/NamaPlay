@@ -44,7 +44,10 @@ fun formatDurationMinutes(minutes: Int): String {
     }
 }
 
-private val minutesPattern = cachedRegex("""^(\d+)\s*mins?$""", RegexOption.IGNORE_CASE)
+private val minutesPattern =
+    cachedRegex("""^(\d+)\s*(?:mins?|minutes?)$""", RegexOption.IGNORE_CASE)
+private val iso8601Pattern =
+    cachedRegex("""^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$""", RegexOption.IGNORE_CASE)
 private val bareMinutesPattern = cachedRegex("""^(\d+)$""")
 private val alreadyFormattedPattern = cachedRegex("""^\d+\s*h(\s*\d+\s*m)?$""", RegexOption.IGNORE_CASE)
 private val shortMinutesPattern = cachedRegex("""^\d+\s*m$""", RegexOption.IGNORE_CASE)
@@ -77,7 +80,10 @@ private val durationFragmentPattern = cachedRegex(
         """|(یک|دو|سه|چهار|پنج|شش)\s*ساعت\s*(?:و\s*)?(\d+)\s*دقیقه""" +
         """|(\d+)\s*دقیقه|(\d+)\s*ساعت""" +
         """|(یک|دو|سه|چهار|پنج|شش)\s*ساعت(?:\s*و\s*نیم)?""" +
-        """|(\d+)\s*h\s*(\d+)\s*mins?|(\d+)\s*mins?\b|(\d+)\s*(?:ثانیه|seconds?)""",
+        """|(\d+)\s*h\s*(\d+)\s*(?:mins?|minutes?)|(\d+)\s*(?:mins?|minutes?)\b|(\d+)\s*(?:ثانیه|seconds?)""" +
+        // Round 96: English word forms ("2 hours 15 minutes",
+        // "1 hour") — groups 15-16.
+        """|(\d+)\s*(?:hours?|hrs?)(?:\s+(?:and\s+)?(\d+)\s*(?:mins?|minutes?))?""",
     RegexOption.IGNORE_CASE
 )
 
@@ -137,6 +143,14 @@ fun formatDuration(raw: String?): String? {
     ) return null
     val text = normaliseDurationText(value)
     if (decimalPattern.matches(text)) return null
+    // Round 96: ISO-8601 duration ("PT1H45M", "PT105M").
+    iso8601Pattern.matchEntire(text)?.let {
+        val hours = it.groupValues[1].toIntOrNull() ?: 0
+        val minutes = it.groupValues[2].toIntOrNull() ?: 0
+        val seconds = it.groupValues[3].toIntOrNull() ?: 0
+        if (hours == 0 && minutes == 0 && seconds == 0) return null
+        return formatDurationMinutes(hours * 60 + minutes + if (seconds >= 30) 1 else 0)
+    }
     minutesPattern.matchEntire(text)?.let {
         // toIntOrNull: an absurd digit run from the catalogue must not
         // throw NumberFormatException (overflow) out of formatting.
@@ -200,9 +214,12 @@ fun formatDuration(raw: String?): String? {
             groups[11].isNotEmpty() -> hoursMinutesToMinutes(groups[11], groups[12])
             groups[13].isNotEmpty() -> groups[13].toIntOrNull()
             groups[14].isNotEmpty() -> secondsToMinutes(groups[14])
+            groups[15].isNotEmpty() ->
+                hoursMinutesToMinutes(groups[15], groups[16].ifEmpty { "0" })
             else -> null
         }
-        minutes?.let { return formatDurationMinutes(it) }
+        // Round 96: a zero fragment ("0 دقیقه") is unknown, not "0m".
+        minutes?.takeIf { it > 0 }?.let { return formatDurationMinutes(it) }
     }
     // A duration word with no parseable number ("دقیقه" alone,
     // "31S min") is provider noise, not a duration — hide it rather

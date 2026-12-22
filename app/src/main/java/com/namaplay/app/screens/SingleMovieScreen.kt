@@ -36,6 +36,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
@@ -98,6 +100,12 @@ import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.VideoPlayerActivity
 import com.namaplay.app.components.CompactPosterCard
+import com.namaplay.app.components.DetailsMetaBar
+import com.namaplay.app.components.DetailsMetaKind
+import com.namaplay.app.components.DetailsMetaSegmentData
+import com.namaplay.app.components.DetailsPosterShape
+import com.namaplay.app.components.detailsGlassDisc
+import com.namaplay.app.components.detailsPosterFrame
 import com.namaplay.app.components.DetailsCountryFlags
 import com.namaplay.app.components.PosterRowCardWidthPhone
 import com.namaplay.app.components.PosterRowCardWidthTv
@@ -430,8 +438,8 @@ fun MovieDetailsContent(
                         .height(200.dp)
                         .aspectRatio(2f / 3f)
                         .tvFocusItem("movie-poster")
-                        .tvFocusBorder(RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp))
+                        .tvFocusBorder(DetailsPosterShape)
+                        .detailsPosterFrame()
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .combinedClickable(
                             onClick = { showFullscreenImage = true }
@@ -476,6 +484,8 @@ fun MovieDetailsContent(
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier
                             .tvFocusItem("movie-title")
                             .tvFocusBorder(RoundedCornerShape(8.dp))
@@ -503,127 +513,80 @@ fun MovieDetailsContent(
                             }
                     )
                     
-                    // Country and year. The API sends year 0 when it
-                    // has none (Logan) — "امریکا (0)" is a rendering
-                    // bug, not a year: omit the year when it is not
-                    // positive, and hide the line entirely when there
-                    // is neither a country nor a year.
-                    val yearText = if (movie.year > 0) {
-                        formatYear(movie.year, LanguageUtils.getSavedLanguage(context))
-                    } else null
-                    val countryText = buildString {
+                    // Round 95: meta with NO box/container at
+                    // all — flag + country and year on one
+                    // aligned row, duration and rating on the
+                    // next, text/icons directly over the
+                    // backdrop gradient (round 94's flowing
+                    // glass bar stranded its dots at wrapped
+                    // line starts). Same data
+                    // and rules as before: year 0 omitted, flag
+                    // toggle honoured, IMDb stated, votes only
+                    // when present, a zero rating hidden instead
+                    // of "0.0".
+                    val language = LanguageUtils.getSavedLanguage(context)
+                    remember(context) { CardDisplaySettings.ensureLoaded(context) }
+                    val votesText = if (movie.votes > 0) {
+                        " · " + stringResource(
+                            R.string.movie_votes,
+                            java.text.NumberFormat.getInstance()
+                                .format(movie.votes)
+                        ).localizeDigits(language)
+                    } else ""
+                    val showFlag = movie.country.isNotEmpty() &&
+                        CardDisplaySettings.showDetailsFlag.value
+                    val metaSegments = buildList {
                         if (movie.country.isNotEmpty()) {
-                            // Round 20: API country titles are Persian
-                            // only — localise for EN locale like the
-                            // filter dropdowns and the Search flag row.
-                            append(movie.country.joinToString(", ") {
-                                CountryNames.displayCountry(
-                                    it.title,
-                                    LanguageUtils.getSavedLanguage(context)
-                                )
-                            })
+                            add(DetailsMetaSegmentData(
+                                kind = DetailsMetaKind.Country,
+                                text = movie.country.joinToString(", ") {
+                                    CountryNames.displayCountry(it.title, language)
+                                },
+                                // The flag itself marks the country;
+                                // the globe only stands in when the
+                                // flag toggle hides it.
+                                icon = if (showFlag) null
+                                    else Icons.Default.Public
+                            ))
                         }
-                        if (yearText != null) {
-                            if (isNotEmpty()) append(" ")
-                            append("($yearText)")
+                        if (movie.year > 0) {
+                            add(DetailsMetaSegmentData(
+                                kind = DetailsMetaKind.Year,
+                                text = formatYear(movie.year, language),
+                                icon = Icons.Default.CalendarMonth
+                            ))
+                        }
+                        formatDuration(movie.duration)?.let { formatted ->
+                            add(DetailsMetaSegmentData(
+                                kind = DetailsMetaKind.SeasonsOrDuration,
+                                text = formatDurationText(formatted, language),
+                                icon = Icons.Default.AccessTime
+                            ))
+                        }
+                        if (movie.imdb > 0) {
+                            add(DetailsMetaSegmentData(
+                                kind = DetailsMetaKind.Rating,
+                                text = formatRating(movie.imdb, language) +
+                                    " IMDb" + votesText,
+                                icon = Icons.Default.Star,
+                                iconTint = Color.Yellow,
+                                emphasized = true
+                            ))
                         }
                     }
-
-                    if (countryText.isNotBlank()) {
-                        // Round 69, item 4 — flag(s) beside the country/year
-                        // line («مجارستان (۲۰۲۵)»): up to three flags + «+N»,
-                        // names stay in the text. Iran = Lion and Sun image.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Round 70, item 2: Advanced toggle can
-                            // hide the header flag(s); the country
-                            // names + year text always stay.
-                            remember(context) { CardDisplaySettings.ensureLoaded(context) }
-                            if (movie.country.isNotEmpty() &&
-                                CardDisplaySettings.showDetailsFlag.value
-                            ) {
+                    val flagContent: @Composable (() -> Unit)? =
+                        if (showFlag) {
+                            {
                                 DetailsCountryFlags(
                                     countries = movie.country,
-                                    language = LanguageUtils.getSavedLanguage(context)
+                                    language = language
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                             }
-                            Text(
-                                text = countryText,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    // Duration (e.g. "2h 5m"), when the API sends one.
-                    formatDuration(movie.duration)?.let { formattedDuration ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AccessTime,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = formatDurationText(
-                                    formattedDuration, LanguageUtils.getSavedLanguage(context)
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    
-                    // Rating
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = stringResource(R.string.content_rating),
-                            tint = Color.Yellow,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        
-                        Spacer(modifier = Modifier.width(8.dp))
-                        
-                        Text(
-                            text = formatRating(movie.imdb, LanguageUtils.getSavedLanguage(context)),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        // The rating's source, stated (round 19): the
-                        // header number is the API's `imdb` field.
-                        if (movie.imdb > 0) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "IMDb",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        // The API sends no vote count, so this only shows when one arrives.
-                        if (movie.votes > 0) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(
-                                    R.string.movie_votes,
-                                    java.text.NumberFormat.getInstance().format(movie.votes)
-                                ).localizeDigits(LanguageUtils.getSavedLanguage(context)),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                        } else null
+                    DetailsMetaBar(
+                        segments = metaSegments, flagContent = flagContent)
                 }
             }
-
             // Back button
             IconButton(
                 onClick = onBackClick,
@@ -631,7 +594,7 @@ fun MovieDetailsContent(
                     .tvFocusItem("movie-back", initial = true)
                     .padding(16.dp)
                     .align(Alignment.TopStart)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), CircleShape)
+                    .detailsGlassDisc()
                     .tvFocusBorder(CircleShape)
             ) {
                 Icon(
@@ -754,6 +717,7 @@ fun MovieDetailsContent(
                 modifier = Modifier.tvFocusItem("movie-favorite")
                     .padding(16.dp)
                     .align(Alignment.TopEnd)
+                    .detailsGlassDisc()
                     .tvFocusBorder(CircleShape)
             ) {
                 Icon(
@@ -775,7 +739,7 @@ fun MovieDetailsContent(
                 onWatchClick = { linksSheetMode = LinksSheetMode.Watch },
                 onDownloadClick = { linksSheetMode = LinksSheetMode.Download },
                 watchLabel = stringResource(R.string.player_play),
-                downloadLabel = stringResource(R.string.movie_download_options),
+                downloadLabel = stringResource(R.string.download), // Round 96: short label, long one truncated
                 watchEnabled = hasLinks,
                 downloadEnabled = hasLinks
             )
@@ -823,7 +787,7 @@ fun MovieDetailsContent(
                         ),
                         shape = PillShape,
                         modifier = Modifier
-                            .height(32.dp) // Fixed height for consistency
+                            .height(36.dp) // Round 96: uniform genre chip height movie+series
                             .tvFocusItem("movie-genre-${genre.id}")
                             .tvFocusBorder(PillShape)
                     ) {
@@ -839,7 +803,7 @@ fun MovieDetailsContent(
                             // FlowRow fillMaxSize did.
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = 14.dp)
                         ) {
                             // Round 69 (item 1): the chip carries the
                             // same genre/collection icon as the

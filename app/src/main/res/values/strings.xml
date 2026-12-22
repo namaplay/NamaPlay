@@ -559,6 +559,8 @@
     <string name="hide_bottom_bar_on_scroll_title">Hide bottom bar while scrolling</string>
     <string name="hide_bottom_bar_on_scroll_hint">Hides while you scroll down and returns when you scroll up</string>
     <!-- Scroll-to-top button (round 77, item 2) -->
+    <string name="hide_header_on_scroll_title">Hide header while scrolling</string>
+    <string name="hide_header_on_scroll_hint">Hides while you scroll down and returns when you scroll up</string>
     <string name="scroll_to_top">Scroll to top</string>
     <string name="scroll_to_top_title">Scroll-to-top button</string>
     <string name="scroll_to_top_hint">Shows a button above the bottom bar when you scroll down; tap it to return to the top</string>
@@ -673,6 +675,9 @@
     <!-- App lock + Hide in recents (round 6) -->
     <string name="app_lock_title">App lock</string>
     <string name="app_lock_hint">Asks for fingerprint, face or phone PIN every time you open the app</string>
+    <string name="app_lock_hint_no_device_lock">No device lock is set — set a PIN, pattern or fingerprint in phone Settings first</string>
+    <string name="followed_series_notifications_off">Notifications are off for NamaPlay, so new-episode alerts cannot appear. Following still works.</string>
+    <string name="followed_series_open_notification_settings">Open notification settings</string>
     <string name="app_lock_prompt_title">Unlock NamaPlay</string>
     <string name="app_lock_prompt_subtitle">Fingerprint, face or PIN to continue</string>
     <string name="app_lock_locked_title">NamaPlay is locked</string>

@@ -65,6 +65,15 @@ import kotlin.math.min
  * Persian plot prose is formulaic and would mostly match the
  * provider's boilerplate).
  *
+ * Round 93 strengthens every signal and adds a relevance gate:
+ * source-genre coverage, proportional country overlap, distinct
+ * shared people, Persian-title kinship, same-decade, a real type
+ * signal (movie ≠ series) and a weak-rating penalty — then
+ * [isRelevant] drops weak filler outright, so the row is honest
+ * short/empty instead of padded with collection-only or
+ * rating-only titles from the widened pool. Same title+year+type
+ * catalogue duplicates collapse to one entry.
+ *
  * Ordering is deterministic: score descending, then IMDb
  * descending, then id ascending. The current item is excluded and
  * duplicate ids are dropped (first occurrence wins) inside
@@ -92,6 +101,7 @@ object SimilarTitlesRanking {
         val genreIds: Set<Int>,
         val countryIds: Set<Int>,
         val title: String = "",
+        val faTitle: String? = null,
         val description: String = "",
         val sourceQualities: List<String> = emptyList(),
         val duration: String? = null
@@ -106,6 +116,7 @@ object SimilarTitlesRanking {
         genreIds = genres.map { it.id }.toSet(),
         countryIds = country.map { it.id }.toSet(),
         title = title,
+        faTitle = faTitle,
         description = description,
         sourceQualities = sources.map { it.quality },
         duration = duration
@@ -120,6 +131,7 @@ object SimilarTitlesRanking {
         genreIds = genres.map { it.id }.toSet(),
         countryIds = country.map { it.id }.toSet(),
         title = title,
+        faTitle = faTitle,
         description = description,
         duration = duration
     )
@@ -134,6 +146,7 @@ object SimilarTitlesRanking {
         val imdb: Double,
         val rating: Double,
         val title: String,
+        val faTitle: String? = null,
         val description: String,
         val sourceQualities: List<String>,
         val duration: String?
@@ -151,7 +164,10 @@ object SimilarTitlesRanking {
             parseDescriptionLanguages(description)
                 .map { normalizeActorText(it) }.toSet()
         }
-        val titleTokens: Set<String> by lazy { distinctiveTitleTokens(title) }
+        val titleTokens: Set<String> by lazy {
+            distinctiveTitleTokens(title) +
+                distinctiveTitleTokens(faTitle.orEmpty())
+        }
     }
 
     /** Number of real genres shared (collection ids excluded). */
@@ -222,6 +238,53 @@ object SimilarTitlesRanking {
         return tier
     }
 
+    /** Round 93 — the similarity evidence behind one score, for
+     * the relevance gate: a candidate must show a real signal,
+     * not merely a good rating in the widened pool. */
+    internal data class Evidence(
+        val sharedGenres: Int,
+        val sharedCollections: Int,
+        val titleScore: Double,
+        val sharedDirectors: Int,
+        val sharedCast: Int,
+        val sameNetwork: Boolean,
+        val sameCountry: Boolean
+    )
+
+    /** "movie" / "serie" / "series" / "tv" → one canonical type. */
+    internal fun normalizeType(type: String): String = when {
+        type.contains("mov", ignoreCase = true) -> "movie"
+        type.contains("ser", ignoreCase = true) ||
+            type.equals("tv", ignoreCase = true) -> "series"
+        else -> type.lowercase()
+    }
+
+    /**
+     * Round 93 relevance gate — honest short/empty over weak
+     * filler. A candidate needs at least one strong signal
+     * (a shared real genre, a shared director, two shared cast,
+     * franchise title kinship, or a shared collection backed by
+     * network/country/cast) AND a score that is not dwarfed by
+     * the best match. Collection-only, rating-only, year-only
+     * and country-only titles from the widened unfiltered pool
+     * no longer fill the row.
+     */
+    internal fun isRelevant(
+        evidence: Evidence,
+        score: Double,
+        bestScore: Double
+    ): Boolean {
+        val strong = evidence.sharedGenres >= 1 ||
+            evidence.sharedDirectors >= 1 ||
+            evidence.sharedCast >= 2 ||
+            evidence.titleScore >= 2.5 ||
+            (evidence.sharedCollections >= 1 &&
+                (evidence.sameNetwork || evidence.sameCountry ||
+                    evidence.sharedCast >= 1))
+        if (!strong) return false
+        return score >= max(5.0, bestScore * 0.25)
+    }
+
     /**
      * Pool-less score (round-43 signature): uniform genre weights,
      * no rarity/franchise pool statistics. [rankSimilar] uses the
@@ -234,7 +297,7 @@ object SimilarTitlesRanking {
         sourceYear: Int,
         sourceType: String,
         candidate: Candidate
-    ): Double = score(
+    ): Double = scoreWithEvidence(
         SourceProfile(
             id = -1, genreIds = sourceGenreIds, countryIds = sourceCountryIds,
             year = sourceYear, type = sourceType, imdb = 0.0, rating = 0.0,
@@ -242,14 +305,14 @@ object SimilarTitlesRanking {
             duration = null
         ),
         candidate, genreWeights = null, titleTokenRarity = null
-    )
+    ).first
 
-    internal fun score(
+    internal fun scoreWithEvidence(
         source: SourceProfile,
         candidate: Candidate,
         genreWeights: Map<Int, Double>?,
         titleTokenRarity: Map<String, Double>?
-    ): Double {
+    ): Pair<Double, Evidence> {
         val sourceGenres = source.genreIds - COLLECTION_GENRE_IDS
         val candidateGenres = candidate.genreIds - COLLECTION_GENRE_IDS
         val sharedGenres = sourceGenres.intersect(candidateGenres)
@@ -259,13 +322,22 @@ object SimilarTitlesRanking {
         // match than a focused one with the same shared genres.
         val extraGenres = (candidateGenres - sourceGenres).size
         genreScore /= (1.0 + 0.12 * extraGenres)
+        // Round 93: source-genre COVERAGE. Sharing both of the
+        // source's two genres is a much closer match than sharing
+        // one of its five; the extra-genre damping above only
+        // measured candidate precision.
+        if (sourceGenres.isNotEmpty() && sharedGenres.isNotEmpty()) {
+            val coverage = sharedGenres.size.toDouble() / sourceGenres.size
+            genreScore *= 0.75 + 0.45 * coverage
+        }
 
         val sharedCollections = (source.genreIds intersect candidate.genreIds)
             .intersect(COLLECTION_GENRE_IDS).size
-        val collectionScore = min(sharedCollections, 2) * 0.8
+        val collectionScore = min(sharedCollections, 2) * 1.4
 
         // Franchise / title kinship.
-        val candidateTokens = distinctiveTitleTokens(candidate.title)
+        val candidateTokens = distinctiveTitleTokens(candidate.title) +
+            distinctiveTitleTokens(candidate.faTitle.orEmpty())
         val sharedTokens = source.titleTokens.intersect(candidateTokens)
         val titleScore = if (sharedTokens.isEmpty()) 0.0 else {
             val raritySum = sharedTokens.sumOf {
@@ -276,25 +348,33 @@ object SimilarTitlesRanking {
             min(7.0, 3.2 * raritySum * (0.45 + 0.55 * coverage))
         }
 
-        // Shared people (parsed once per candidate description).
-        val directorScore = if (source.directors.isEmpty()) 0.0 else {
-            val shared = parseDirectorNames(candidate.description)
-                .count { normalizeActorText(it) in source.directors }
-            min(shared, 2) * 3.5
+        // Shared people. Round 93: distinct normalised names —
+        // a description listing the same person twice (dub +
+        // original lines) must not count them twice.
+        val sharedDirectors = if (source.directors.isEmpty()) 0 else {
+            parseDirectorNames(candidate.description)
+                .map { normalizeActorText(it) }.toSet()
+                .count { it in source.directors }
         }
-        val castScore = if (source.cast.isEmpty()) 0.0 else {
-            val shared = parseCastNames(candidate.description)
-                .count { normalizeActorText(it) in source.cast }
-            min(shared, 3) * 2.2
+        val directorScore = min(sharedDirectors, 2) * 5.5
+        val sharedCast = if (source.cast.isEmpty()) 0 else {
+            parseCastNames(candidate.description)
+                .map { normalizeActorText(it) }.toSet()
+                .count { it in source.cast }
         }
+        val castScore = min(sharedCast, 3) * 3.4
 
-        val networkScore =
-            if (source.networks.isNotEmpty() &&
-                StreamingPlatforms.platformsIn(candidate.description)
-                    .intersect(source.networks).isNotEmpty()
-            ) 1.2 else 0.0
-        val countryScore =
-            if (hasCountryOverlap(source.countryIds, candidate)) 0.9 else 0.0
+        val sameNetwork = source.networks.isNotEmpty() &&
+            StreamingPlatforms.platformsIn(candidate.description)
+                .intersect(source.networks).isNotEmpty()
+        val networkScore = if (sameNetwork) 1.2 else 0.0
+        // Round 93: country overlap proportional to the source's
+        // countries shared, not a flat binary.
+        val sharedCountries = source.countryIds.intersect(candidate.countryIds)
+        val countryScore = if (sharedCountries.isEmpty()) 0.0 else {
+            0.7 + 0.5 * sharedCountries.size /
+                max(1, source.countryIds.size)
+        }
         val languageScore = if (source.languages.isNotEmpty() &&
             parseDescriptionLanguages(candidate.description)
                 .any { normalizeActorText(it) in source.languages }
@@ -321,15 +401,40 @@ object SimilarTitlesRanking {
             0.3 * (1.0 - min(abs(sourceRuntime - candidateRuntime), 90) / 90.0)
         } else 0.0
 
-        val sameType =
-            if (source.type.isNotEmpty() && source.type == candidate.type) 0.1 else 0.0
+        // Round 93: type is a real signal now — a series is not
+        // a similar title for a movie (and vice versa), however
+        // many genres they share. Unknown types stay neutral.
+        val sourceType = normalizeType(source.type)
+        val candidateType = normalizeType(candidate.type)
+        val typeScore = when {
+            sourceType.isEmpty() || candidateType.isEmpty() -> 0.0
+            sourceType == candidateType -> 0.4
+            else -> -8.0
+        }
+        // Round 93: a much weaker-rated candidate is a poorer
+        // recommendation for a highly rated source.
+        val ratingPenalty = if (sourceImdb >= 7.0 && candidateImdb in 0.1..5.0) {
+            -min(1.5, (7.0 - candidateImdb) * 0.4)
+        } else 0.0
+        val sameDecade = if (source.year > 0 && candidate.year > 0 &&
+            source.year / 10 == candidate.year / 10) 0.2 else 0.0
 
-        return genreScore + collectionScore + titleScore +
+        val total = genreScore + collectionScore + titleScore +
             directorScore + castScore + networkScore + countryScore +
             languageScore +
-            0.6 * qualityScore(candidate) + imdbCloseness +
-            0.5 * yearProximity(source.year, candidate.year) +
-            tierScore + runtimeScore + sameType
+            0.9 * qualityScore(candidate) + imdbCloseness +
+            0.7 * yearProximity(source.year, candidate.year) +
+            sameDecade + tierScore + runtimeScore + typeScore +
+            ratingPenalty
+        return total to Evidence(
+            sharedGenres = sharedGenres.size,
+            sharedCollections = sharedCollections,
+            titleScore = titleScore,
+            sharedDirectors = sharedDirectors,
+            sharedCast = sharedCast,
+            sameNetwork = sameNetwork,
+            sameCountry = sharedCountries.isNotEmpty()
+        )
     }
 
     /**
@@ -349,6 +454,7 @@ object SimilarTitlesRanking {
         candidates: List<Candidate>,
         limit: Int = 10,
         sourceTitle: String = "",
+        sourceFaTitle: String? = null,
         sourceDescription: String = "",
         sourceImdb: Double = 0.0,
         sourceRating: Double = 0.0,
@@ -363,7 +469,8 @@ object SimilarTitlesRanking {
             id = sourceId, genreIds = sourceGenreIds,
             countryIds = sourceCountryIds, year = sourceYear,
             type = sourceType, imdb = sourceImdb, rating = sourceRating,
-            title = sourceTitle, description = sourceDescription,
+            title = sourceTitle, faTitle = sourceFaTitle,
+            description = sourceDescription,
             sourceQualities = sourceQualities, duration = sourceDuration
         )
 
@@ -375,7 +482,8 @@ object SimilarTitlesRanking {
             for (g in candidate.genreIds - COLLECTION_GENRE_IDS) {
                 genreDf[g] = (genreDf[g] ?: 0) + 1
             }
-            val tokens = distinctiveTitleTokens(candidate.title)
+            val tokens = distinctiveTitleTokens(candidate.title) +
+                distinctiveTitleTokens(candidate.faTitle.orEmpty())
             candidateTokens[candidate.id] = tokens
             for (t in tokens) tokenDf[t] = (tokenDf[t] ?: 0) + 1
         }
@@ -384,13 +492,40 @@ object SimilarTitlesRanking {
         }
         val tokenRarity = tokenDf.mapValues { (_, df) -> rarity(df, deduped.size) }
 
-        val scored = deduped.map {
-            it to score(source, it, genreWeights, tokenRarity)
-        }.sortedWith(
-            compareByDescending<Pair<Candidate, Double>> { it.second }
-                .thenByDescending { it.first.imdb }
-                .thenBy { it.first.id }
-        )
+        val scoredAll = deduped.map { candidate ->
+            val (score, evidence) =
+                scoreWithEvidence(source, candidate, genreWeights, tokenRarity)
+            Triple(candidate, score, evidence)
+        }
+        // Round 93: known type mismatch never recommends, and
+        // the relevance gate drops weak filler (honest short /
+        // empty over irrelevant). Duplicate catalogue entries of
+        // the same title+year+type (quality variants under
+        // different ids) collapse to their best-scored entry.
+        val bestScore = scoredAll.maxOfOrNull { it.second } ?: 0.0
+        val sourceType = normalizeType(sourceType)
+        val seenTitleKeys = mutableSetOf<String>()
+        val scored = scoredAll
+            .filter { (candidate, score, evidence) ->
+                val candidateType = normalizeType(candidate.type)
+                val typeOk = sourceType.isEmpty() ||
+                    candidateType.isEmpty() || sourceType == candidateType
+                typeOk && isRelevant(evidence, score, bestScore)
+            }
+            .sortedWith(
+                compareByDescending<Triple<Candidate, Double, Evidence>> { it.second }
+                    .thenByDescending { it.first.imdb }
+                    .thenBy { it.first.id }
+            )
+            .filter { (candidate, _, _) ->
+                val key = normalizeActorText(candidate.title)
+                if (key.isEmpty()) true else {
+                    seenTitleKeys.add(
+                        "$key|${candidate.year}|${normalizeType(candidate.type)}"
+                    )
+                }
+            }
+            .map { it.first to it.second }
 
         // Diversity re-rank: greedy pick, penalising title-token
         // duplication with already-picked titles so one franchise
@@ -441,6 +576,7 @@ object SimilarTitlesRanking {
             candidates = unique.map { it.toCandidate() },
             limit = limit,
             sourceTitle = source.title,
+            sourceFaTitle = source.faTitle,
             sourceDescription = source.description,
             sourceImdb = source.imdb,
             sourceRating = source.rating,
@@ -461,6 +597,7 @@ object SimilarTitlesRanking {
             candidates = unique.map { it.toCandidate() },
             limit = limit,
             sourceTitle = source.title,
+            sourceFaTitle = source.faTitle,
             sourceDescription = source.description,
             sourceImdb = source.imdb,
             sourceRating = source.rating,
@@ -488,7 +625,13 @@ object SimilarTitlesRanking {
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        fallbackOrder(candidates, source.id, limit) { it.id to it.imdb }
+        // Round 93: even the failure fallback shows only titles
+        // sharing a real genre — never rating-only filler.
+        val sourceGenres = source.genres.map { it.id }.toSet()
+        fallbackOrder(
+            candidates.filter { sharedGenreCount(sourceGenres, it.toCandidate()) > 0 },
+            source.id, limit
+        ) { it.id to it.imdb }
     }
 
     /** Series twin of [rankSimilarMoviesSafely]. */
@@ -501,7 +644,11 @@ object SimilarTitlesRanking {
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        fallbackOrder(candidates, source.id, limit) { it.id to it.imdb }
+        val sourceGenres = source.genres.map { it.id }.toSet()
+        fallbackOrder(
+            candidates.filter { sharedGenreCount(sourceGenres, it.toCandidate()) > 0 },
+            source.id, limit
+        ) { it.id to it.imdb }
     }
 
     /** Plain fallback order: deduped, source excluded, IMDb

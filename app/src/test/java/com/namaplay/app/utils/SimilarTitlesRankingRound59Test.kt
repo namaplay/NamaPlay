@@ -59,8 +59,10 @@ class SimilarTitlesRankingRound59Test {
         // sharing one real genre, however good the rating.
         val collectionOnly = cand(1, genres = setOf(32), imdb = 9.5)
         val realGenre = cand(2, genres = setOf(1), imdb = 5.0)
+        // Round 93: collection-only is weak filler and is dropped
+        // entirely, not merely ranked last.
         assertEquals(
-            listOf(2, 1),
+            listOf(2),
             rank(listOf(collectionOnly, realGenre), sourceGenres = setOf(1, 32))
         )
         assertEquals(

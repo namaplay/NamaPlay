@@ -70,9 +70,11 @@ class NewEpisodeDetectorTest {
         val empty = NewEpisodeDetector.snapshotOf(emptyList())
         assertEquals(0, empty.totalEpisodes)
         assertTrue(NewEpisodeDetector.evaluate(8, empty) is Result.Unavailable)
-        // …but a series followed before any episode existed baselines at 0.
-        assertTrue(NewEpisodeDetector.evaluate(null, empty) is Result.Baseline)
-        assertTrue(NewEpisodeDetector.evaluate(0, empty) is Result.NoChange)
+        // Round 93: an empty snapshot is never a baseline — a
+        // series followed before seasons loaded must not store 0
+        // and then report every existing episode as new.
+        assertTrue(NewEpisodeDetector.evaluate(null, empty) is Result.Unavailable)
+        assertTrue(NewEpisodeDetector.evaluate(0, empty) is Result.Unavailable)
     }
 
     @Test

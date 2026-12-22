@@ -154,6 +154,7 @@ import com.namaplay.app.utils.BackupCrypto
 import com.namaplay.app.utils.BackupPasswordRules
 import com.namaplay.app.utils.BackupUtils
 import com.namaplay.app.utils.BottomBarAutoHide
+import com.namaplay.app.utils.HeaderAutoHide
 import com.namaplay.app.utils.BottomBarLabelMode
 import com.namaplay.app.utils.BottomBarLogic
 import com.namaplay.app.utils.BottomBarSettings
@@ -240,6 +241,9 @@ fun SettingsScreen(
     // pill over this very screen reacts immediately.
     var hideBottomBarOnScrollEnabled by remember {
         mutableStateOf(StorageUtils.isHideBottomBarOnScrollEnabled(context))
+    }
+    var hideHeaderOnScrollEnabled by remember {
+        mutableStateOf(StorageUtils.isHideHeaderOnScrollEnabled(context))
     }
 
     // App security: both default OFF (see StorageUtils). App lock only turns
@@ -464,8 +468,12 @@ fun SettingsScreen(
         searchHistoryEnabled = StorageUtils.isSearchHistoryEnabled(context)
         persianTitlesEnabled = StorageUtils.isPersianTitlesEnabled(context)
         hideBottomBarOnScrollEnabled = StorageUtils.isHideBottomBarOnScrollEnabled(context)
+        hideHeaderOnScrollEnabled = StorageUtils.isHideHeaderOnScrollEnabled(context)
         appLockEnabled = StorageUtils.isAppLockEnabled(context)
         hideInRecentsEnabled = StorageUtils.isHideInRecentsEnabled(context)
+        // Round 93 audit: an imported hide-in-recents choice must
+        // reach this window now, not only at the next cold start.
+        (context as? android.app.Activity)?.let { AppLock.applyHideInRecents(it) }
         panicButtonEnabled = PanicButton.isPanicButtonEnabled(context)
         autoCacheClearEnabled = AutoCacheClear.isEnabled(context)
         autoCacheClearChoice = AutoCacheClear.choice(context)
@@ -2055,6 +2063,23 @@ fun SettingsScreen(
                 }
             }
 
+            if (!DeviceUtils.isTv(context)) {
+                item(key = "settings-hide-header-on-scroll") {
+                SettingsToggleCard(
+                    icon = Icons.Default.KeyboardDoubleArrowUp,
+                    title = stringResource(R.string.hide_header_on_scroll_title),
+                    summary = stringResource(R.string.hide_header_on_scroll_hint),
+                    checked = hideHeaderOnScrollEnabled,
+                    focusKey = "settings-hide-header-on-scroll",
+                    onToggle = {
+                    hideHeaderOnScrollEnabled = !hideHeaderOnScrollEnabled
+                    HeaderAutoHide.update(context, hideHeaderOnScrollEnabled)
+                    }
+                )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
             // ---------- Scroll-to-top button (round 77, item 2) ----------
             // Phone only, like hide-bottom-bar above: the button
             // never shows on TV (D-pad up already returns to the
@@ -2435,10 +2460,24 @@ fun SettingsScreen(
 
             // ---------- App lock (phone's own fingerprint / face / PIN) ----------
             item(key = "settings-app-lock") {
+                // Round 93 audit: with no device lock the summary
+                // says so up front (the toggle still explains on
+                // tap and stays off — never a fake lock). Re-read
+                // on every Settings entry/refresh, so setting a
+                // PIN in phone Settings and coming back updates it.
+                val appLockAvailable = remember(refreshKey, appLockEnabled) {
+                    AppLock.canAuthenticate(context)
+                }
                 SettingsToggleCard(
                     icon = Icons.Default.Lock,
                     title = stringResource(R.string.app_lock_title),
-                    summary = stringResource(R.string.app_lock_hint),
+                    summary = stringResource(
+                        if (appLockAvailable || appLockEnabled) {
+                            R.string.app_lock_hint
+                        } else {
+                            R.string.app_lock_hint_no_device_lock
+                        }
+                    ),
                     checked = appLockEnabled,
                     focusKey = "settings-app-lock",
                     onToggle = {

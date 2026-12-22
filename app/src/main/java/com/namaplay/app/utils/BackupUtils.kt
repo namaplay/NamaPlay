@@ -158,6 +158,7 @@ object BackupUtils {
         val panicButtonEnabled: Boolean? = null,
         // Round 51: hide the bottom pill while scrolling down (default off).
         val hideBottomBarOnScrollEnabled: Boolean? = null,
+        val hideHeaderOnScrollEnabled: Boolean? = null,
         // Round 53 (Worker A): hide status + navigation bar (default off).
         val hideSystemBarsEnabled: Boolean? = null,
         // Round 55 (item 6): automatic cache clearing (default ON,
@@ -479,6 +480,8 @@ object BackupUtils {
                 panicButtonEnabled = PanicButton.isPanicButtonEnabled(context),
                 hideBottomBarOnScrollEnabled =
                     StorageUtils.isHideBottomBarOnScrollEnabled(context),
+                hideHeaderOnScrollEnabled =
+                    StorageUtils.isHideHeaderOnScrollEnabled(context),
                 // Round 53 (Worker A): hide status + navigation bar.
                 hideSystemBarsEnabled = SystemBars.isEnabled(context),
                 // Round 55 (item 6) + round 56 custom amount:
@@ -637,6 +640,15 @@ object BackupUtils {
         }?.takeIf { it != current }
 
     /**
+     * Round 93 audit — the App lock value an import may apply:
+     * enabling requires a usable device lock on THIS phone
+     * (see [AppLock.canAuthenticate]); disabling always applies.
+     * Pure, unit-tested.
+     */
+    internal fun appLockToApply(imported: Boolean, canAuthenticate: Boolean): Boolean =
+        imported && canAuthenticate
+
+    /**
      * Series link selections from [imported] that are not already
      * stored locally (pure JVM, unit-tested). Merge, like every other
      * collection here: a series that already has a local selection
@@ -679,7 +691,15 @@ object BackupUtils {
                     byKey[record.key] = record
                     if (record.key !in existingKeys) added++
                 }
-                record.updatedAt > current.updatedAt -> byKey[record.key] = record
+                record.updatedAt > current.updatedAt ->
+                    // Round 94 (item 2): the newer record wins the
+                    // progress, but a Persian title only the older
+                    // copy carries is never dropped.
+                    byKey[record.key] = if (record.faTitle == null &&
+                        current.faTitle != null
+                    ) record.copy(faTitle = current.faTitle) else record
+                current.faTitle == null && record.faTitle != null ->
+                    byKey[record.key] = current.copy(faTitle = record.faTitle)
             }
         }
         return byKey.values.sortedByDescending { it.updatedAt } to added
@@ -1142,7 +1162,19 @@ object BackupUtils {
                 prefs.persianTitlesEnabled?.let {
                     StorageUtils.setPersianTitlesEnabled(context, it)
                 }
-                prefs.appLockEnabled?.let { StorageUtils.setAppLockEnabled(context, it) }
+                prefs.appLockEnabled?.let { imported ->
+                    // Round 93 audit: a backup made on a phone
+                    // WITH a device lock, restored on one WITHOUT,
+                    // used to switch App lock on anyway — the
+                    // Settings toggle then showed a lock that
+                    // could never prompt (fail-open only cleaned
+                    // it up at the next cold start). Never enable
+                    // a lock this device cannot pass.
+                    StorageUtils.setAppLockEnabled(
+                        context,
+                        appLockToApply(imported, AppLock.canAuthenticate(context))
+                    )
+                }
                 prefs.hideInRecentsEnabled?.let {
                     StorageUtils.setHideInRecentsEnabled(context, it)
                 }
@@ -1153,6 +1185,9 @@ object BackupUtils {
                 // the live pill behaviour updates without a restart.
                 prefs.hideBottomBarOnScrollEnabled?.let {
                     BottomBarAutoHide.update(context, it)
+                }
+                prefs.hideHeaderOnScrollEnabled?.let {
+                    HeaderAutoHide.update(context, it)
                 }
                 // Round 53 (Worker A): through SystemBars so the live bar
                 // visibility (and the Settings switch) update at once.

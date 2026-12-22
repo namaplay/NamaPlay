@@ -1,6 +1,8 @@
 package com.namaplay.app.notifications
 
 import android.content.Context
+import com.namaplay.app.data.model.FavoriteItem
+import com.namaplay.app.utils.StorageUtils
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -33,7 +35,35 @@ object FollowedSeriesStore {
     private val lock = Any()
 
     fun loadAll(context: Context): List<FollowedSeries> = synchronized(lock) {
-        loadAllLocked(context)
+        // Round 94 (item 2): a series followed before faTitle
+        // existed (or from a favourite that had lost it) heals its
+        // Persian title from the same series' favourite, so the
+        // followed list and new-episode notifications show Persian
+        // with the Persian-titles option ON. Read-side only; the
+        // next follow/worker write persists it.
+        val followed = loadAllLocked(context)
+        if (followed.none { it.faTitle == null }) followed
+        else backfillFollowedFaTitles(
+            followed,
+            StorageUtils.loadAllFavorites(context)
+        )
+    }
+
+    /** Round 94 (item 2): fill a missing faTitle from the same
+     * series' favourite; a stored faTitle always wins. Pure. */
+    internal fun backfillFollowedFaTitles(
+        followed: List<FollowedSeries>,
+        favorites: List<FavoriteItem>
+    ): List<FollowedSeries> {
+        if (followed.none { it.faTitle == null }) return followed
+        val known = favorites
+            .filter { it.type != "movie" && it.faTitle != null }
+            .associate { it.id to it.faTitle!! }
+        if (known.isEmpty()) return followed
+        return followed.map { series ->
+            if (series.faTitle != null) series
+            else known[series.seriesId]?.let { series.copy(faTitle = it) } ?: series
+        }
     }
 
     fun isFollowed(context: Context, seriesId: Int): Boolean =
@@ -47,6 +77,9 @@ object FollowedSeriesStore {
             val merged = if (existing != null) {
                 // Re-following must not reset an established baseline.
                 followed.copy(
+                    // Round 94 (item 2): re-following from a surface
+                    // without the Persian title must not erase it.
+                    faTitle = followed.faTitle ?: existing.faTitle,
                     followedAt = existing.followedAt,
                     lastSeenTotalEpisodes = followed.lastSeenTotalEpisodes
                         ?: existing.lastSeenTotalEpisodes,
@@ -79,10 +112,15 @@ object FollowedSeriesStore {
     fun updateIfFollowed(context: Context, updated: FollowedSeries) {
         synchronized(lock) {
             val current = loadAllLocked(context)
-            if (current.none { it.seriesId == updated.seriesId }) return
+            val existing = current.firstOrNull { it.seriesId == updated.seriesId }
+                ?: return
+            // Round 94 (item 2): a worker write-back built from a
+            // stale copy must not erase a known Persian title.
+            val merged = if (updated.faTitle == null && existing.faTitle != null)
+                updated.copy(faTitle = existing.faTitle) else updated
             saveAllLocked(
                 context,
-                current.map { if (it.seriesId == updated.seriesId) updated else it }
+                current.map { if (it.seriesId == merged.seriesId) merged else it }
             )
         }
     }

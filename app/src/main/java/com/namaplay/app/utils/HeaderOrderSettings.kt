@@ -74,6 +74,80 @@ object HeaderOrderLogic {
     val DEFAULT_ORDER: List<String> = listOf(TITLE, LOGO, LANGUAGE, THEME)
 
     /**
+     * Round 93 — the pill's side (left/right) margin on
+     * phones is HALVED, 16dp → 8dp, not removed: the pill
+     * sits closer to the screen edges while the original
+     * arrangement inside it (title at its spot, logo
+     * centred, language/theme cluster, 8dp inner padding)
+     * is untouched. TV keeps 16dp (overscan-safe, TV
+     * behaviour preserved).
+     */
+    fun sideMarginDp(isTv: Boolean): Float = 16f
+
+    /**
+     * Round 94, item 5 — the header pill's height is PINNED:
+     * 58dp of pill with an 8dp margin above and below it
+     * (74dp occupied in total), on phone and TV alike, in
+     * every section and every element order. These are the
+     * single source for MainSectionHeader's geometry (the
+     * round-93 8dp phone side margin above is untouched,
+     * as is the long-press drag), so the header can never
+     * grow/shrink between sections and push the content
+     * below it up or down. Regression-pinned by
+     * HeaderExploreGapRound94Test.
+     */
+    const val PILL_HEIGHT_DP = 58f
+    const val VERTICAL_MARGIN_DP = 8f
+
+    /** The pill's inner horizontal padding (round 90). */
+    const val INNER_HORIZONTAL_PADDING_DP = 8f
+
+    /** Total height the header occupies: pill + both margins. */
+    fun totalHeightDp(): Float =
+        PILL_HEIGHT_DP + 2f * VERTICAL_MARGIN_DP
+
+    /**
+     * Round 94, item 4 — Explore phone tab row top padding:
+     * 8dp → 0. On phones the hoisted header already leaves
+     * its 8dp bottom margin above the row and each tab chip
+     * draws its 32dp pill centred in a 48dp touch box (8dp
+     * of inset above the drawn pill), so the visible gap
+     * between header pill and tab pills was 8+8+8 = 24dp;
+     * with no row top padding it is 16dp. TV has no hoisted
+     * header above the row and is unchanged (8dp).
+     */
+    fun exploreTabRowTopPaddingDp(isTv: Boolean): Float =
+        if (isTv) 8f else 0f
+
+    /** Inset of the drawn tab pill inside its 48dp touch box. */
+    const val EXPLORE_TAB_CHIP_TOP_INSET_DP = 8f
+
+    /**
+     * Visible phone gap between the header pill's bottom
+     * edge and the drawn Explore tab pills: header bottom
+     * margin + tab-row top padding + chip inset = 16dp.
+     */
+    fun exploreHeaderToTabChipGapDp(): Float =
+        VERTICAL_MARGIN_DP +
+            exploreTabRowTopPaddingDp(isTv = false) +
+            EXPLORE_TAB_CHIP_TOP_INSET_DP
+
+    /**
+     * Pill interior width for a screen [screenWidthPx] wide:
+     * side margins plus the pill's own 8dp inner padding on
+     * each side removed. Halving the phone margin widens
+     * the interior by exactly 16dp; slot anchors are
+     * computed from this width, so every order keeps the
+     * original arrangement at the new width.
+     */
+    fun interiorWidthPx(
+        screenWidthPx: Float,
+        sideMarginPx: Float,
+        innerPaddingPx: Float
+    ): Float = (screenWidthPx - 2f * sideMarginPx - 2f * innerPaddingPx)
+        .coerceAtLeast(0f)
+
+    /**
      * The elements to show for a [stored] order: known ids in
      * stored order, missing ones appended in default order,
      * unknown or duplicated ids ignored — a stored order can never

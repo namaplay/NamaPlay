@@ -95,13 +95,20 @@ fun WatchDownloadActionsRow(
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Round 93: refined pair — 52dp, 18dp radius, the
+        // primary action carries a soft shadow, labels semibold.
         Button(
             onClick = onWatchClick,
             enabled = watchEnabled,
             modifier = Modifier
                 .weight(1f)
-                .height(48.dp),
-            shape = RoundedCornerShape(16.dp)
+                .height(52.dp),
+            shape = RoundedCornerShape(18.dp),
+            elevation = ButtonDefaults.buttonElevation(
+                defaultElevation = 6.dp,
+                pressedElevation = 2.dp,
+                disabledElevation = 0.dp
+            )
         ) {
             Icon(
                 imageVector = Icons.Default.PlayArrow,
@@ -109,7 +116,11 @@ fun WatchDownloadActionsRow(
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text(watchLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                watchLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
         }
         // Round 28: the old tonal Button used primaryContainer as its
         // fill — in glass styles Theme.kt forces primaryContainer to
@@ -129,13 +140,13 @@ fun WatchDownloadActionsRow(
         // blend into it. Same 48dp height and 16dp shape as Play;
         // labels and the Play button are untouched. Disabled state
         // keeps the floored glass fill with onSurfaceVariant text.
-        val downloadShape = RoundedCornerShape(16.dp)
+        val downloadShape = RoundedCornerShape(18.dp)
         OutlinedButton(
             onClick = onDownloadClick,
             enabled = downloadEnabled,
             modifier = Modifier
                 .weight(1f)
-                .height(48.dp)
+                .height(52.dp)
                 .glassBorder(downloadShape),
             shape = downloadShape,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
@@ -152,7 +163,11 @@ fun WatchDownloadActionsRow(
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text(downloadLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                downloadLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

@@ -207,9 +207,11 @@ class SimilarTitlesPoolRound61Test {
     }
 
     @Test
-    fun `realistic series fixture with no genres still ranks non-empty`() = runBlocking {
-        // The followed-series fallback shape: no genres, no
-        // description — widening must still produce a section.
+    fun `series with no signals gets honest empty not filler`() = runBlocking {
+        // Round 93 supersedes the round-61 expectation: with no
+        // genres, no description, no country/year/rating on the
+        // source, candidates share nothing but type — that is
+        // weak filler, and honest empty beats irrelevant.
         val source = Series(
             id = 36470, type = "series", title = "Woman At War", description = "",
             year = 0, imdb = 0.0, rating = 0.0, duration = null,
@@ -234,7 +236,7 @@ class SimilarTitlesPoolRound61Test {
             else emptyList()
         }
         val ranked = SimilarTitlesRanking.rankSimilarSeriesSafely(source, pool)
-        assertEquals(10, ranked.size)
+        assertEquals(0, ranked.size)
         assertFalse(ranked.any { it.id == source.id })
     }
 

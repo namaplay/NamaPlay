@@ -157,8 +157,16 @@ object AutoBackup {
         enqueuePeriodic(context, clean, ExistingPeriodicWorkPolicy.REPLACE)
         // Enabling with no automatic file yet (first enable, or the
         // setting arrived via import): make the first file soon
-        // instead of silently waiting a whole interval.
-        if (lastSuccessAt(context) == 0L) enqueueNow(context)
+        // instead of silently waiting a whole interval. Round 93
+        // audit: the same applies when a backup is already DUE
+        // (re-enabled after a long off period, or the interval was
+        // shortened past the last success) — the periodic job's
+        // initial delay to the preferred time must not postpone
+        // an overdue backup by up to a day.
+        if (isDue(lastSuccessAt(context), clean.intervalHours,
+                System.currentTimeMillis())) {
+            enqueueNow(context)
+        }
     }
 
     /**
@@ -170,6 +178,7 @@ object AutoBackup {
         val workManager = WorkManager.getInstance(context.applicationContext)
         if (!current.enabled) {
             workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
+            workManager.cancelUniqueWork(UNIQUE_NOW_WORK_NAME)
             return
         }
         enqueuePeriodic(context, current, ExistingPeriodicWorkPolicy.KEEP)

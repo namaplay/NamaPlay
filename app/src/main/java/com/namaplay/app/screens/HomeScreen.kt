@@ -115,6 +115,7 @@ import com.namaplay.app.ui.theme.glassFilterChipColors
 import com.namaplay.app.ui.theme.pressScale
 import com.namaplay.app.ui.tv.LiveTvViewModel
 import com.namaplay.app.utils.DeviceUtils
+import com.namaplay.app.utils.HeaderOrderLogic
 import com.namaplay.app.utils.StorageUtils
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.LocalMovies
@@ -537,33 +538,7 @@ fun DiscoverScreen(
                 // (including leaving Explore for Home/Favourites),
                 // part of the header tremble. In the overlay gap
                 // it fades in place and nothing else moves.
-                endOverlayAction = {
-                    // Round 79, item 2: instant appearance, no
-                    // fade — animated alpha on the header path
-                    // (the help disc brightening/dimming in the
-                    // pill on every Live TV tab entry/exit) is
-                    // part of the header flash class. Same
-                    // button, same overlay slot, nothing moves.
-                    if (selectedTab == DiscoverTab.LIVE_TV) {
-                        val helpInteractionSource = remember { MutableInteractionSource() }
-                        val isHelpFocused by helpInteractionSource.collectIsFocusedAsState()
-                        IconButton(
-                            onClick = { showLiveTvHelp = true },
-                            interactionSource = helpInteractionSource,
-                            modifier = Modifier.tvFocusItem("tv-help")
-                                .size(40.dp)
-                                .settingsFocusBorder(isHelpFocused, CircleShape)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.HelpOutline,
-                                contentDescription = stringResource(R.string.tv_vpn_help_title),
-                                tint = if (isHelpFocused) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-                }
+
             )
         }
         // Round 56, item 6: the tab chips render in the user's
@@ -578,7 +553,20 @@ fun DiscoverScreen(
         LazyRow(
             state = tabRowState,
             modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                // Round 94, item 4: phone top padding 8dp → 0
+                // (the hoisted header's 8dp bottom margin plus
+                // the chip's own 8dp top inset already separate
+                // the tab pills from the header: visible gap
+                // 24dp → 16dp). Bottom padding and the 16dp
+                // side padding are unchanged; TV keeps its
+                // 8dp top padding (no hoisted header there).
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = HeaderOrderLogic
+                        .exploreTabRowTopPaddingDp(isTv).dp,
+                    bottom = 8.dp
+                ),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             userScrollEnabled = false
         ) {

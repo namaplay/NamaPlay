@@ -1,5 +1,9 @@
 package com.namaplay.app.screens.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +30,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -89,6 +94,54 @@ fun FollowedSeriesScreen(navController: NavController?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                // Round 93 audit: permission denied/revoked used to
+                // fail silently — following worked, baselines
+                // advanced, no alert could ever appear. Say so,
+                // with the way to fix it. Re-read on every entry.
+                if (followed.isNotEmpty() &&
+                    !NewEpisodeNotifications.canPostNotifications(context)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(glassFill(
+                                MaterialTheme.colorScheme.errorContainer))
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.followed_series_notifications_off),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        TextButton(onClick = {
+                            val intent = if (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            ) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(
+                                        Settings.EXTRA_APP_PACKAGE,
+                                        context.packageName
+                                    )
+                            } else {
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:" + context.packageName)
+                                )
+                            }
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                // No settings surface (rare ROM):
+                                // the warning text still stands.
+                            }
+                        }) {
+                            Text(stringResource(
+                                R.string.followed_series_open_notification_settings))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
             }
             if (followed.isEmpty()) {
                 item(key = "followed-empty") {

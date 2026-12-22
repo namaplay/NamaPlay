@@ -93,6 +93,7 @@ object SettingsSearchIndex {
             if (!isTv) keys += "settings-hide-bottom-bar-on-scroll"
             // Round 77, item 2: scroll-to-top toggle, phone-only
             // like hide-bottom-bar (the button never shows on TV).
+            if (!isTv) keys += "settings-hide-header-on-scroll"
             if (!isTv) keys += "settings-scroll-to-top"
             keys += "settings-bottom-bar-custom"
             keys += "settings-section-visibility"
@@ -294,6 +295,12 @@ object SettingsSearchIndex {
             R.string.hide_bottom_bar_on_scroll_hint,
             SettingsDestination.ADVANCED, "settings-hide-bottom-bar-on-scroll",
             "نوار پایین مخفی اسکرول bottom bar hide scroll"
+        ),
+        SettingsSearchEntry(
+            "hide-header", R.string.hide_header_on_scroll_title,
+            R.string.hide_header_on_scroll_hint,
+            SettingsDestination.ADVANCED, "settings-hide-header-on-scroll",
+            "هدر مخفی اسکرول header hide scroll"
         ),
         SettingsSearchEntry(
             "scroll-to-top", R.string.scroll_to_top_title,

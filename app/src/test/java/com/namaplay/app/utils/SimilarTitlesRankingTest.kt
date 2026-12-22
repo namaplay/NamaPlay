@@ -145,9 +145,13 @@ class SimilarTitlesRankingTest {
     }
 
     @Test
-    fun `limit is respected and zero-genre candidates still rank`() {
+    fun `limit is respected and zero-genre filler is dropped`() {
+        // Round 93: honest empty over weak filler — titles sharing
+        // no real genre (99 is not a source genre) never pad the row.
         val many = (1..15).map { cand(it, genres = setOf(99), imdb = 5.0 + it * 0.1) }
-        val ranked = rank(*many.toTypedArray())
+        assertEquals(emptyList<Int>(), rank(*many.toTypedArray()))
+        val relevant = (1..15).map { cand(it, genres = setOf(1), imdb = 5.0 + it * 0.1) }
+        val ranked = rank(*relevant.toTypedArray())
         assertEquals(10, ranked.size)
         assertEquals(15, ranked.first())
     }

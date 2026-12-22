@@ -1,5 +1,10 @@
 package com.namaplay.app.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -78,6 +83,7 @@ import com.namaplay.app.ui.theme.PillShape
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.HeaderOrderLogic
 import com.namaplay.app.utils.HeaderOrderSettings
+import com.namaplay.app.utils.LocalHeaderVisible
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -254,6 +260,7 @@ fun MainSectionHeader(
         )
     }
 
+    AnimatedVisibility(visible = LocalHeaderVisible.current, enter = slideInVertically { -it } + expandVertically(), exit = slideOutVertically { -it } + shrinkVertically()) {
     Surface(
         modifier = modifier.fillMaxWidth()
             // Round 84, item 1: counter-translate the section
@@ -264,8 +271,24 @@ fun MainSectionHeader(
             // shaking the header up/down on every tap/scrub.
             .sectionRiseCounter()
             // Detached from the screen edges and from the status bar /
-            // content, exactly like the bottom pill (16dp sides there).
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            // content. Round 93: the phone side margin is halved
+            // (16dp → 8dp, not removed; TV keeps 16dp) — only the
+            // pill's outer margin changes, the original arrangement
+            // inside (title spot, centred logo, language/theme
+            // cluster, 8dp inner padding) is exactly as before, in
+            // every order, RTL and LTR.
+            .padding(
+                horizontal = HeaderOrderLogic.sideMarginDp(isTv).dp,
+                vertical = HeaderOrderLogic.VERTICAL_MARGIN_DP.dp
+            )
+            // Round 94, item 5: the pill height itself is
+            // pinned on the Surface (58dp, HeaderOrderLogic),
+            // not just implied by the content box below, so
+            // no section/order/title can change the header's
+            // occupied height (58 + 8 + 8 = 74dp). Side
+            // margins (8dp phone / 16dp TV) and drag are
+            // exactly as before.
+            .height(HeaderOrderLogic.PILL_HEIGHT_DP.dp)
             .neonGlow(pillShape)
             .glassChrome(pillShape),
         shape = pillShape,
@@ -300,8 +323,12 @@ fun MainSectionHeader(
         shadowElevation = if (style == VisualStyle.DEFAULT) 6.dp else 0.dp
     ) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().height(58.dp)
-                .padding(horizontal = 8.dp)
+            Modifier.fillMaxWidth()
+                .height(HeaderOrderLogic.PILL_HEIGHT_DP.dp)
+                .padding(
+                    horizontal =
+                        HeaderOrderLogic.INNER_HORIZONTAL_PADDING_DP.dp
+                )
         ) {
             val widthPx = with(density) { maxWidth.toPx() }
             val logoPx = with(density) { 48.dp.toPx() }
@@ -574,6 +601,7 @@ fun MainSectionHeader(
                 ) { endOverlayAction() }
             }
         }
+    }
     }
 }
 

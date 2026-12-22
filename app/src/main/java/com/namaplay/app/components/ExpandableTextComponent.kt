@@ -39,8 +39,12 @@ import com.namaplay.app.data.model.PopularActors
 import com.namaplay.app.data.model.StreamingPlatforms
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.dedupeRepeatedFaTitle
+import com.namaplay.app.data.repository.isNameLabelPhrase
 import com.namaplay.app.data.repository.isNearDuplicateFaTitle
 import com.namaplay.app.data.repository.isPersianTitleFragment
+import com.namaplay.app.data.repository.splitNameSentenceTail
+import com.namaplay.app.data.repository.stripLeadingNameLabelPhrase
+import com.namaplay.app.data.repository.truncateNameAtOtherScript
 import com.namaplay.app.data.repository.QualitySize
 import com.namaplay.app.data.repository.QualitySizePair
 import com.namaplay.app.data.repository.embeddedQualitySizePairs
@@ -154,7 +158,9 @@ private fun ShowMoreLessButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                // Round 94: same card padding as every
+                // description card (12dp sides, 10dp top/bottom).
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Text(
                 text = stringResource(
@@ -496,6 +502,12 @@ private fun canonicalDescriptionLabel(raw: String): String = when (raw) {
     "افتخارات", "اسامی برندگان" -> "جوایز"
     "نام انگلیسی" -> "نام اصلی"
     "نام های انگلیسی" -> "نام اصلی"
+    // Round 96: "عنوان اصلی برنامه" & friends are labels too —
+    // as a label they split like any other name label, and as a
+    // VALUE they are rejected (see isNameLabelPhrase).
+    "عنوان اصلی برنامه", "عنوان اصلی", "نام اصلی برنامه" -> "نام اصلی"
+    "عنوان پارسی برنامه", "عنوان فارسی برنامه" -> "نام پارسی"
+    "عنوان برنامه" -> "نام"
     "نام های فارسی", "نام پارسی برنامه" -> "نام پارسی"
     "نام انگلیسی سریال" -> "نام اصلی"
     "نام مجموعه", "نام چینی", "نام تایلندی", "نام ژاپنی", "نام اسپانیایی",
@@ -554,6 +566,8 @@ private val DESCRIPTION_LABEL_DEFS: List<DescriptionLabelDef> = listOf(
     "نام های انگلیسی", "نام های فارسی", "نام پارسی برنامه",
     "عنوان انگلیسی", "عنوان فارسی", "عنوان پارسی", "عنوان کره ای",
     "عنوان بومی", "عنوان سریال",
+    "عنوان اصلی برنامه", "عنوان اصلی", "نام اصلی برنامه",
+    "عنوان پارسی برنامه", "عنوان فارسی برنامه", "عنوان برنامه",
     // ratings
     "امتیاز فیلم", "امتیاز سریال", "امتیاز انیمیشن", "امتیاز در IMDB",
     "امتیاز IMDB از ۱۰", "امتیاز IMDB از 10", "امتیاز IMDB", "امتیاز IMDb", "امتیاز imdb", "امتیاز منتقدین", "امتیاز انیمه", "امتیاز",
@@ -2567,7 +2581,7 @@ private fun splitDescriptionLine(rawLine: String): List<DescriptionSegment> {
             return listOf(DescriptionSegment("شبکه", networkValue))
         }
         val colonless = cachedRegex(
-            """^(نویسنده، تهیه کننده و کارگردانی|تعداد قسمت های دوبله فارسی|تعداد قسمت های دوبله پارسی|فیلمبرداری و تصویر برداری|میانگین مدت زمان هر قسمت|اسامی بازیگران به فارسی|تعداد قسمت های سریال|خلاصه داستان انیمیشن|عنوان های دیگر سریال|نام پارسی مینی سریال|تعداد قسمت های ترکی|مدت زمان نمایش فیلم|اطلاعات بیشتر سریال|نام اصلی مینی سریال|گویندگان دوبله دوم|شبکه های پخش کننده|شبکه پخش دوبله|شبکه پخش کننده|شبکه پخش|عوامل ساخت و تولید|متوسط زمان هر قسمت|بازیگران به فارسی|بازیگران به پارسی|موسیقی و آهنگسازی|نام پارسی انیمیشن|نام انگلیسی سریال|سایر عناوین سریال|تاریخ دقیق اکران|بازیگران انیمیشن|تعداد قسمت دوبله|نام پارسی برنامه|نام پارسی کارتون|نام دیگر انیمیشن|شرکت تولید کننده|محصولی از کمپانی|محصول مشترک کشور|سایر عناوین فیلم|سایر عماوین فیلم|اثری از کارگردان|اثری از سازندگان|کانال پخش کننده|نام دیگر مسابقه|نام دیگر برنامه|بودجه برای ساخت|نام پارسی سریال|نام فارسی سریال|مدت زمان سریال|سال های انتشار|بازیگران مهمان|سازندگان سریال|استودیو سازنده|نام فارسی فیلم|شرکت ناشر فیلم|محصولی از کشور|درباره مسابقات|دیگر نام سریال|دوبله شده توسط|دوبله شده در|دوبله شده توسز|دوبله اول توسط|دوبله دوم توسط|دوبله توسط|دوبله|مدت زمان نمایش|نام مینی سریال|نام اصلی سریال|مدت زمان فیلم|امتیاز مسابقه|بازیگران فیلم|بازیگران اصلی|سازندگان فیلم|نقش های کوتاه|سایر بازیگران|خالق اثر اصلی|تعداد قسمت ها|نام پاسی فیلم|رزولوشن تصویر|امتیاز مجموعه|زیرنویس پارسی|زیرنویس|درباره برنامه|درباره کارتون|جوایز کسب‌شده|نام اسپانیایی|نام ترکی سریال|عنوان انگلیسی|لیست بازیگران|قوانین مسابقه|دستیار دوبلاژ|پخش از شبکه ی|پخش از شبکه|تهیه و پخش از|اطلاعات بیشتر|اطلاعات سریال|نام اصلی فیلم|فرمت ویدئویی|فرمت انیمیشن|زمان هر قسمت|مدت زمان پخش|زمان انیمیشن|تاریخ انتشار|امتیاز مستند|امتیاز فیلم|امتیاز سریال|امتیاز انیمه|امتیاز IMDb|امتیاز imdb|امتیاز IMDB|عوامل دوبلاژ|عوامل دوبله|نقش های اصلی|سال شروع پخش|داستان سریال|ژانر انیمیشن|محصول کمپانی|خلاصه برنامه|خلاصه مسابقه|عنوان کره ای|به کارگردانی|فروش در گیشه|اطلاعات فیلم|زبان کارتون|مدت هر قسمت|مدت انیمیشن|تاریخ تولید|اولین اکران|وضعیت سریال|وضعیت مستند|نام ستارگان|توزیع کننده|مدیر دوبلاژ|داستان فیلم|کیفیت ویدئو|کیفیت ویدیو|کیفیت تصویر|شرکت سازنده|محصول مشترک|محصول سرویس|محصول کانال|خلاصه مستند|خلاصصه فیلم|نام تایلندی|عنوان فارسی|عنوان پارسی|عنوان سریال|حجم هر قسمت دوبله|حجم هر قسمت|حجم هر پارت|نام انیمیشن|محصول سال|محصول کشور|فرمت ویدئو|فرمت تصویر|زمان سریال|سال انتشار|امتیاز فیم|تهیه کننده|تعداد پارت|روزهای پخش|محصول شبکه|ژانر سریال|ژانر موضوع|زبان سریال|نام مجموعه|نام کارتون|نام پپارسی|کیفیت فیلم|کیفیت|خلاصه فیلن|سایرعناوین|عنوان بومی|فروش جهانی|بودجه ساخت|مشاور هنری|حجم کارتون|زبان فیلم|فرمت فیلم|فرمت فایل|سال تولید|سال اکران|تاریخ پخش|اولین پخش|صداپیشگان|نویسندگان|نقش کوتاه|شامل زبان|نام مستند|نام لاتین|نام ژاپنی|باکس آفیس|حجم ویدئو|نام های انگلیسی|نام های فارسی|نام پارسی|نام فارسی|نام سریال|نام انیمه|مدت زمان|مدت فیلم|زمان پخش|کارگردان|ستاره ها|بازیگران|گویندگان|هنرمندان|نقش اصلی|نقش مکمل|شروع پخش|نام عربی|نام جینی|نام پاسی|نام اصلي|نوع فیلم|نام چینی|صداگذاری|صداپرداز|حجم فیلم|حجم فایل|نلم فیلم|نام اصلی|نام فیلم|نام دیگر|مدت پخش|امتنیاز|رده سنی|ستارگان|نویسنده|تدوینگر|قسمت ها|روز پخش|نام فلم|روز پحش|از شبکه|نام اثر|امتیار|امتیاز|سازنده|هانگول|موسیقی|ژانرها|کیفیتت|عناوین|محصول|وضعیت|تدوین|مترجم|ترجمه|کانال|تولید|کشور|زبان|ژانر|فرمت|شبکه|کفیت|راوی|منبع|حجم)(?:\s*»\s*|\s+)(.{1,50})$"""
+            """^(نویسنده، تهیه کننده و کارگردانی|تعداد قسمت های دوبله فارسی|تعداد قسمت های دوبله پارسی|فیلمبرداری و تصویر برداری|میانگین مدت زمان هر قسمت|اسامی بازیگران به فارسی|تعداد قسمت های سریال|خلاصه داستان انیمیشن|عنوان های دیگر سریال|نام پارسی مینی سریال|تعداد قسمت های ترکی|مدت زمان نمایش فیلم|اطلاعات بیشتر سریال|نام اصلی مینی سریال|گویندگان دوبله دوم|شبکه های پخش کننده|شبکه پخش دوبله|شبکه پخش کننده|شبکه پخش|عوامل ساخت و تولید|متوسط زمان هر قسمت|بازیگران به فارسی|بازیگران به پارسی|موسیقی و آهنگسازی|نام پارسی انیمیشن|نام انگلیسی سریال|سایر عناوین سریال|تاریخ دقیق اکران|بازیگران انیمیشن|تعداد قسمت دوبله|عنوان اصلی برنامه|عنوان پارسی برنامه|عنوان فارسی برنامه|نام اصلی برنامه|عنوان اصلی|عنوان برنامه|نام پارسی برنامه|نام پارسی کارتون|نام دیگر انیمیشن|شرکت تولید کننده|محصولی از کمپانی|محصول مشترک کشور|سایر عناوین فیلم|سایر عماوین فیلم|اثری از کارگردان|اثری از سازندگان|کانال پخش کننده|نام دیگر مسابقه|نام دیگر برنامه|بودجه برای ساخت|نام پارسی سریال|نام فارسی سریال|مدت زمان سریال|سال های انتشار|بازیگران مهمان|سازندگان سریال|استودیو سازنده|نام فارسی فیلم|شرکت ناشر فیلم|محصولی از کشور|درباره مسابقات|دیگر نام سریال|دوبله شده توسط|دوبله شده در|دوبله شده توسز|دوبله اول توسط|دوبله دوم توسط|دوبله توسط|دوبله|مدت زمان نمایش|نام مینی سریال|نام اصلی سریال|مدت زمان فیلم|امتیاز مسابقه|بازیگران فیلم|بازیگران اصلی|سازندگان فیلم|نقش های کوتاه|سایر بازیگران|خالق اثر اصلی|تعداد قسمت ها|نام پاسی فیلم|رزولوشن تصویر|امتیاز مجموعه|زیرنویس پارسی|زیرنویس|درباره برنامه|درباره کارتون|جوایز کسب‌شده|نام اسپانیایی|نام ترکی سریال|عنوان انگلیسی|لیست بازیگران|قوانین مسابقه|دستیار دوبلاژ|پخش از شبکه ی|پخش از شبکه|تهیه و پخش از|اطلاعات بیشتر|اطلاعات سریال|نام اصلی فیلم|فرمت ویدئویی|فرمت انیمیشن|زمان هر قسمت|مدت زمان پخش|زمان انیمیشن|تاریخ انتشار|امتیاز مستند|امتیاز فیلم|امتیاز سریال|امتیاز انیمه|امتیاز IMDb|امتیاز imdb|امتیاز IMDB|عوامل دوبلاژ|عوامل دوبله|نقش های اصلی|سال شروع پخش|داستان سریال|ژانر انیمیشن|محصول کمپانی|خلاصه برنامه|خلاصه مسابقه|عنوان کره ای|به کارگردانی|فروش در گیشه|اطلاعات فیلم|زبان کارتون|مدت هر قسمت|مدت انیمیشن|تاریخ تولید|اولین اکران|وضعیت سریال|وضعیت مستند|نام ستارگان|توزیع کننده|مدیر دوبلاژ|داستان فیلم|کیفیت ویدئو|کیفیت ویدیو|کیفیت تصویر|شرکت سازنده|محصول مشترک|محصول سرویس|محصول کانال|خلاصه مستند|خلاصصه فیلم|نام تایلندی|عنوان فارسی|عنوان پارسی|عنوان سریال|حجم هر قسمت دوبله|حجم هر قسمت|حجم هر پارت|نام انیمیشن|محصول سال|محصول کشور|فرمت ویدئو|فرمت تصویر|زمان سریال|سال انتشار|امتیاز فیم|تهیه کننده|تعداد پارت|روزهای پخش|محصول شبکه|ژانر سریال|ژانر موضوع|زبان سریال|نام مجموعه|نام کارتون|نام پپارسی|کیفیت فیلم|کیفیت|خلاصه فیلن|سایرعناوین|عنوان بومی|فروش جهانی|بودجه ساخت|مشاور هنری|حجم کارتون|زبان فیلم|فرمت فیلم|فرمت فایل|سال تولید|سال اکران|تاریخ پخش|اولین پخش|صداپیشگان|نویسندگان|نقش کوتاه|شامل زبان|نام مستند|نام لاتین|نام ژاپنی|باکس آفیس|حجم ویدئو|نام های انگلیسی|نام های فارسی|نام پارسی|نام فارسی|نام سریال|نام انیمه|مدت زمان|مدت فیلم|زمان پخش|کارگردان|ستاره ها|بازیگران|گویندگان|هنرمندان|نقش اصلی|نقش مکمل|شروع پخش|نام عربی|نام جینی|نام پاسی|نام اصلي|نوع فیلم|نام چینی|صداگذاری|صداپرداز|حجم فیلم|حجم فایل|نلم فیلم|نام اصلی|نام فیلم|نام دیگر|مدت پخش|امتنیاز|رده سنی|ستارگان|نویسنده|تدوینگر|قسمت ها|روز پخش|نام فلم|روز پحش|از شبکه|نام اثر|امتیار|امتیاز|سازنده|هانگول|موسیقی|ژانرها|کیفیتت|عناوین|محصول|وضعیت|تدوین|مترجم|ترجمه|کانال|تولید|کشور|زبان|ژانر|فرمت|شبکه|کفیت|راوی|منبع|حجم)(?:\s*»\s*|\s+)(.{1,50})$"""
         ).find(line.trim())
         if (colonless != null) {
             return listOf(
@@ -2784,6 +2798,113 @@ private fun splitDescriptionLine(rawLine: String): List<DescriptionSegment> {
  * value is exactly what [parseDescriptionSections] returns;
  * rendering is unchanged.
  */
+/**
+ * Round 96 — normalised key for duplicate-name detection: digit
+ * script, Arabic/Persian letter forms, ZWNJ, case and punctuation
+ * are not content, and neither is a bare year token — "Berserk
+ * 1997" and "Berserk ۲۰۱۶" (نام اصلی vs نام دیگر) are the same
+ * name differing only in year digits. A value that is only a year
+ * keys to "" and never dedupes.
+ */
+private fun normalizedNameKey(value: String): String =
+    asciiDigits(value).lowercase()
+        .replace('\u064A', '\u06CC').replace('\u0643', '\u06A9')
+        .replace('\u0629', '\u0647')
+        .replace(cachedRegex("""[^\p{L}\p{N}]+"""), " ")
+        .split(' ')
+        .filter { it.isNotEmpty() && !cachedRegex("""(?:19|20)\d{2}""").matches(it) }
+        .joinToString(" ")
+
+/** Name-label families that must show as ONE card (round 96). */
+private val PERSIAN_NAME_LABELS = listOf(
+    "نام پارسی سریال", "نام پارسی", "نام فارسی", "نام پارسی فیلم"
+)
+private val ORIGINAL_NAME_LABELS = listOf(
+    "نام اصلی سریال", "نام اصلی", "نام اصلی فیلم"
+)
+
+/**
+ * Round 96 — duplicate name fields collapse to one card. The
+ * provider regularly writes both نام پارسی and نام پارسی سریال
+ * (same value, or two spellings/alternatives), and likewise the
+ * نام اصلی family: one card survives, under the most specific
+ * label present, holding each distinct value once (normalised
+ * duplicates — including year-only differences — keep the first;
+ * a value that only repeats another with a short subtitle keeps
+ * the longer, a polluted long form keeps the clean short one;
+ * genuinely different alternatives join with "، " so nothing is
+ * lost). A generic نام card (نام دیگر and friends) that repeats
+ * a family card's value — again ignoring year digits — drops.
+ */
+private fun collapseDuplicateNameFields(fields: MutableList<DescriptionField>) {
+    for (family in listOf(PERSIAN_NAME_LABELS, ORIGINAL_NAME_LABELS)) {
+        val members = fields.filter { it.label in family }
+        if (members.size < 2) continue
+        val label = members.first().label // keep provider's first label
+        val distinct = mutableListOf<String>()
+        for (member in members) {
+            for (part in member.value.split(cachedRegex("""[،,]"""))
+                .map { it.trim() }.filter { it.isNotEmpty() }) {
+                val key = normalizedNameKey(part)
+                val dupIdx = distinct.indexOfFirst { existing ->
+                    val existingKey = normalizedNameKey(existing)
+                    key.isNotEmpty() && existingKey.isNotEmpty() &&
+                        (key == existingKey ||
+                            key.startsWith("$existingKey ") ||
+                            existingKey.startsWith("$key "))
+                }
+                if (dupIdx < 0) {
+                    distinct += part
+                } else {
+                    // Same name, one form carrying more: keep the
+                    // longer unless it is far longer (pollution
+                    // that survived cleaning), then the clean one.
+                    val existing = distinct[dupIdx]
+                    val (shorter, longer) =
+                        if (existing.length <= part.length) existing to part
+                        else part to existing
+                    distinct[dupIdx] =
+                        if (longer.length > shorter.length * 2 + 10) shorter else longer
+                }
+            }
+        }
+        val firstIdx = fields.indexOfFirst { it.label in family }
+        fields.removeAll { it.label in family }
+        fields.add(
+            firstIdx.coerceAtMost(fields.size),
+            DescriptionField(label, distinct.joinToString("، "))
+        )
+    }
+    // Cross-label repeats: keep the family card over a generic
+    // نام card, otherwise the first card; drop the repeat.
+    fun rank(label: String): Int = when {
+        label in PERSIAN_NAME_LABELS || label in ORIGINAL_NAME_LABELS -> 2
+        label.startsWith("نام") -> 1
+        else -> 0
+    }
+    val seen = mutableMapOf<String, Int>()
+    val dropIdx = mutableListOf<Int>()
+    fields.forEachIndexed { i, field ->
+        if (rank(field.label) == 0) return@forEachIndexed
+        val keys = (listOf(field.value) +
+            field.value.split(cachedRegex("""[،,]""")))
+            .map { normalizedNameKey(it) }.filter { it.isNotEmpty() }.toSet()
+        // Only a whole-value repeat drops the card; a part key is
+        // a target for a later generic card that repeats just that
+        // alternative, never a reason to drop this card's rest.
+        val clash = seen[normalizedNameKey(field.value)]
+        if (clash == null) {
+            keys.forEach { seen[it] = i }
+        } else if (rank(field.label) > rank(fields[clash].label)) {
+            dropIdx += clash
+            keys.forEach { seen[it] = i }
+        } else {
+            dropIdx += i
+        }
+    }
+    dropIdx.distinct().sortedDescending().forEach { fields.removeAt(it) }
+}
+
 private val parsedDescriptionCache =
     object : LinkedHashMap<String, ParsedDescription>(32, 0.75f, true) {
         override fun removeEldestEntry(
@@ -4822,6 +4943,38 @@ internal fun parseDescriptionSections(description: String): ParsedDescription {
                     cachedRegex("""\s+[0-9۰-۹]+\s+نظر\s+[0-9۰-۹]+\s+بازدید\s*$"""), ""
                 )
                 .trim()
+            // Round 96: a label phrase where the title belongs
+            // ("نام پارسی: عنوان اصلی برنامه") is not a title —
+            // the card goes away and the real title (a repeated
+            // نام پارسی / نام پارسی سریال line, deduped below)
+            // stands alone. A label glued in front of the real
+            // title strips instead.
+            value = stripLeadingNameLabelPhrase(value)
+            if (isNameLabelPhrase(value)) value = ""
+            // Round 96: a Persian name polluted with a description
+            // sentence and/or a native-script tail ("نام پارسی:
+            // برزرک داستان گاتس … ベルセルク") truncates at the
+            // sentence/label/script boundary; the prose tail is
+            // plot text, not title text. Latin+Persian mixed
+            // values keep their shape for the split below (only
+            // the other-script tail strips there).
+            if (value.isNotBlank() && hasPersianScript(value)) {
+                val isPersianNameLabel = field.label == "نام پارسی" ||
+                    field.label == "نام فارسی" ||
+                    field.label == "نام پارسی فیلم" ||
+                    field.label == "نام پارسی سریال"
+                value = truncateNameAtOtherScript(value)
+                if ((isPersianNameLabel && !hasLatinScript(value)) || !hasLatinScript(value)) {
+                    val (head, tail) = splitNameSentenceTail(value)
+                    if (tail != null && tail !in plotHeadLines &&
+                        plotLines.none { tail in it }
+                    ) {
+                        plotHeadLines += tail
+                    }
+                    value = head
+                }
+                if (isNameLabelPhrase(value)) value = ""
+            }
             // Round 21 (E) + round 45: the English/original title
             // and the Persian title each sit in their own field —
             // نام اصلی / نام پارسی (سریال variants for series
@@ -4855,7 +5008,13 @@ internal fun parseDescriptionSections(description: String): ParsedDescription {
                     // Year امایلز") is a heading/fragment, not a
                     // Persian title — splitting it would mint a
                     // wrong نام پارسی card, so the value stays.
-                    val persianIsJunk = field.label.startsWith("نام اصلی") &&
+                    // Round 96: a bare year is not a Persian title
+                    // part ("نام دیگر: Berserk ۲۰۱۶" must not mint
+                    // "۲۰۱۶" into نام پارسی).
+                    val persianIsYearOnly = persianText.isNotBlank() &&
+                        persianText.none { it.isLetter() }
+                    val persianIsJunk = persianIsYearOnly ||
+                        field.label.startsWith("نام اصلی") &&
                         (persianText.split(cachedRegex("""\s+""")).size < 2 ||
                             persianText in setOf("نام های دیگر", "نام دیگر", "سایر عناوین"))
                     // Round 70: some mixed values are ONE title,
@@ -5166,8 +5325,12 @@ internal fun parseDescriptionSections(description: String): ParsedDescription {
     // — the same person can legitimately be both a star and a
     // director, and the same word can be both a country and a
     // language name in the raw data.
+    // Round 96: name duplicates dedupe normalised (digit script,
+    // punctuation, year-only differences) and the نام پارسی /
+    // نام اصلی families each collapse to one card — see
+    // collapseDuplicateNameFields.
+    collapseDuplicateNameFields(fields)
     run {
-        val nameSeen = mutableSetOf<String>()
         val statusSeen = mutableSetOf<String>()
         val statusLabels = setOf(
             "روز پخش", "روز های پخش", "وضعیت", "وضعیت سریال",
@@ -5175,10 +5338,7 @@ internal fun parseDescriptionSections(description: String): ParsedDescription {
         )
         val dupIdx = mutableListOf<Int>()
         fields.forEachIndexed { i, f ->
-            when {
-                f.label.startsWith("نام") -> if (!nameSeen.add(f.value)) dupIdx += i
-                f.label in statusLabels -> if (!statusSeen.add(f.value)) dupIdx += i
-            }
+            if (f.label in statusLabels && !statusSeen.add(f.value)) dupIdx += i
         }
         dupIdx.sortedDescending().forEach { fields.removeAt(it) }
     }
@@ -6449,7 +6609,10 @@ internal fun DescriptionDetailsSection(
         modifier = modifier.animateContentSize(
             animationSpec = tween(durationMillis = EXPAND_ANIMATION_MS)
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Round 94: one gap everywhere in the section — 10dp
+        // between rows, matching the 10dp grid gap below (was
+        // 12dp here against 8dp in the grid).
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Header with the copy button pinned at the top: it copies
         // the FULL description as clean ordered text exactly as
@@ -6544,7 +6707,7 @@ internal fun DescriptionDetailsSection(
             pendingGrid.clear()
             Row(
                 modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 rowFields.forEach { field ->
                     DescriptionFieldCard(
@@ -6659,7 +6822,7 @@ internal fun DescriptionDetailsSection(
                 shape = SmallCardShape,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     DescriptionFieldLabel(stringResource(
                         if (isSeries) R.string.plot_summary_series_label
                         else R.string.plot_summary_movie_label
@@ -6686,7 +6849,7 @@ internal fun DescriptionDetailsSection(
                 shape = SmallCardShape,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     DescriptionFieldLabel("درباره")
                     ExpandableText(
                         text = parsed.about,
@@ -6711,7 +6874,7 @@ private fun DescriptionFieldLabel(label: String) {
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 4.dp)
+            modifier = Modifier.padding(bottom = 2.dp)
         )
     }
 }
@@ -6726,7 +6889,19 @@ private fun DescriptionFieldCard(
         shape = SmallCardShape,
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        // Round 94: the column fills the (equal-height) grid
+        // row and spreads label/value to its two edges, so a
+        // one-line card beside a wrapped neighbour no longer
+        // leaves all the dead space under its value — labels
+        // align at the top, values at the bottom, both rows.
+        // Full-width cards size to content, so nothing moves.
+        // Round 96: compact — label and value together at top,
+        // no SpaceBetween dead space in equal-height rows.
+        Column(
+            modifier = Modifier.fillMaxHeight()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             DescriptionFieldLabel(field.label)
             // Round 20: country values come from the Persian
             // description text ("آمریکا، انگلستان"), so in EN locale
@@ -6774,7 +6949,10 @@ private fun DescriptionFieldCard(
             // either way; the number-first shape only reads
             // correctly RTL). Only a ranking value with no Persian
             // letters keeps the LTR block.
-            val isLtrValue = field.label.startsWith("امتیاز") ||
+            val latinLetters = displayValue.count { it in 'A'..'Z' || it in 'a'..'z' }
+            val persianLetters = displayValue.count { it in '\u0600'..'\u06FF' && !it.isDigit() }
+            val isLtrValue = latinLetters > persianLetters ||
+                field.label.startsWith("امتیاز") ||
                 (field.label == RANKING_LABEL &&
                     displayValue.none { it in '\u0600'..'\u06FF' }) ||
                 (field.label == "شبکه" &&
@@ -6855,9 +7033,12 @@ private fun DescriptionQualityCard(
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
+            // Round 94: no column spacing here — the label's own
+            // 4dp bottom padding is the label-to-content gap,
+            // exactly as on the field cards (the old 8dp column
+            // spacing stacked on it for a 12dp gap).
             DescriptionFieldLabel(qualityField?.label ?: "کیفیت")
             // Full-width pills, one per quality, in ascending order —
             // an explicit Column, not a FlowRow: the old FlowRow's
@@ -6903,6 +7084,7 @@ private fun DescriptionQualityCard(
             // and not to any one pill.
             if (sharedRange != null) {
                 Text(
+                    modifier = Modifier.padding(top = 8.dp),
                     text = CacheUtils.formatSizeRange(
                         sharedRange.bytes,
                         sharedRange.maxBytes ?: sharedRange.bytes,

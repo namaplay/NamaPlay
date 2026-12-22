@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.namaplay.app.R
 import com.namaplay.app.data.model.Season
 import com.namaplay.app.data.model.Series
+import com.namaplay.app.components.detailsGlassDisc
 import com.namaplay.app.utils.DeviceUtils
 
 /**
@@ -68,7 +69,8 @@ fun FollowSeriesButton(
             } else null
             isFollowed = toggleFollow(SeriesFollowTarget.fromSeries(series), baseline)
         },
-        modifier = modifier.padding(16.dp)
+        // Round 93: glass disc like back/heart.
+        modifier = modifier.padding(16.dp).detailsGlassDisc()
     ) {
         Icon(
             imageVector = if (isFollowed) Icons.Default.Notifications

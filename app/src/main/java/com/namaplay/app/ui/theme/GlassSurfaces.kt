@@ -494,15 +494,28 @@ fun glassFill(legacy: Color): Color =
  * the old gradient exactly, byte-for-byte. */
 @Composable
 fun detailCoverScrim(): Brush {
+    // Round 93: cleaner multi-stop gradient — a soft top scrim
+    // so the glass icon discs read over bright backdrops, a
+    // clear middle so the artwork shows, and a smooth fade to
+    // the opaque page background under the title/meta chips
+    // (no hard band where the header meets the page).
     val scheme = MaterialTheme.colorScheme
+    val base = scheme.background
     return if (LocalVisualStyle.current == VisualStyle.DEFAULT) {
-        Brush.verticalGradient(listOf(
-            scheme.surface.copy(alpha = 0.5f), scheme.surface))
+        Brush.verticalGradient(
+            0f to base.copy(alpha = 0.38f),
+            0.28f to base.copy(alpha = 0.08f),
+            0.62f to base.copy(alpha = 0.55f),
+            1f to base
+        )
     } else {
-        Brush.verticalGradient(listOf(
-            scheme.background.copy(alpha = 0f),
-            scheme.background.copy(alpha = 0.45f),
-            scheme.background.copy(alpha = 0.92f)))
+        Brush.verticalGradient(
+            0f to base.copy(alpha = 0.42f),
+            0.28f to base.copy(alpha = 0.05f),
+            0.62f to base.copy(alpha = 0.62f),
+            0.86f to base.copy(alpha = 0.94f),
+            1f to base
+        )
     }
 }
 

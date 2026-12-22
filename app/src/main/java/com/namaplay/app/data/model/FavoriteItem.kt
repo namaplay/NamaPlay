@@ -195,7 +195,13 @@ fun toggleFavoritePinned(
  * later pin stamp of the incoming and existing copies.
  */
 fun resavedFavorite(incoming: FavoriteItem, existing: FavoriteItem?): FavoriteItem =
-    incoming.copy(pinnedAt = maxOf(incoming.pinnedAt, existing?.pinnedAt ?: 0L))
+    incoming.copy(
+        pinnedAt = maxOf(incoming.pinnedAt, existing?.pinnedAt ?: 0L),
+        // Round 94 (item 2): a re-save built from an item whose
+        // faTitle was lost must not erase the stored Persian title
+        // (same rule as the pin above).
+        faTitle = incoming.faTitle ?: existing?.faTitle
+    )
 
 /**
  * Round 65 (item 5) — the list without one favourite. Unfavouriting
@@ -269,16 +275,28 @@ fun mergeFavoritesForBackup(
         importedByKey[key] = when {
             previous == null -> item
             item.pinnedAt > previous.pinnedAt ->
-                previous.copy(pinnedAt = item.pinnedAt)
+                previous.copy(
+                    pinnedAt = item.pinnedAt,
+                    // Round 94 (item 2): never drop a Persian title
+                    // one of the copies carries.
+                    faTitle = previous.faTitle ?: item.faTitle
+                )
+            previous.faTitle == null && item.faTitle != null ->
+                previous.copy(faTitle = item.faTitle)
             else -> previous
         }
     }
     val existingKeys = existing.map { favoriteItemKey(it) }.toSet()
     val mergedExisting = existing.map { item ->
         val incoming = importedByKey[favoriteItemKey(item)] ?: return@map item
-        if (incoming.pinnedAt > item.pinnedAt) {
-            item.copy(pinnedAt = incoming.pinnedAt)
-        } else item
+        // Round 94 (item 2): a local copy saved before faTitle
+        // existed gains the backup's Persian title (and vice versa
+        // the local one is never cleared by an older backup).
+        val withFaTitle = if (item.faTitle == null && incoming.faTitle != null)
+            item.copy(faTitle = incoming.faTitle) else item
+        if (incoming.pinnedAt > withFaTitle.pinnedAt) {
+            withFaTitle.copy(pinnedAt = incoming.pinnedAt)
+        } else withFaTitle
     }
     val fresh = importedByKey.values.filter { favoriteItemKey(it) !in existingKeys }
     return FavoriteBackupMerge(mergedExisting + fresh, fresh.size)

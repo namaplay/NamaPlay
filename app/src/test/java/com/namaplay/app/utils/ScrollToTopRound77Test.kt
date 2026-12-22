@@ -79,13 +79,18 @@ class ScrollToTopRound77Test {
         assertTrue("scroll-to-top" in fa)
         val en = SettingsSearchIndex.search("scroll top") { "" }.map { it.id }
         assertTrue("scroll-to-top" in en)
-        // Composed right after hide-bottom-bar on phones, absent
-        // on TV (phone-only card, like hide-bottom-bar itself).
+        // Composed after hide-bottom-bar and hide-header
+        // (round 95) on phones, absent on TV (phone-only card,
+        // like hide-bottom-bar itself).
         val phone = SettingsSearchIndex.itemOrder(
             isTv = false, advancedExpanded = true
         )
         assertEquals(
             phone.indexOf("settings-hide-bottom-bar-on-scroll") + 1,
+            phone.indexOf("settings-hide-header-on-scroll")
+        )
+        assertEquals(
+            phone.indexOf("settings-hide-header-on-scroll") + 1,
             phone.indexOf("settings-scroll-to-top")
         )
         val tv = SettingsSearchIndex.itemOrder(

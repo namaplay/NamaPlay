@@ -37,6 +37,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Delete
@@ -103,6 +105,12 @@ import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.VideoPlayerActivity
 import com.namaplay.app.components.CompactPosterCard
+import com.namaplay.app.components.DetailsMetaBar
+import com.namaplay.app.components.DetailsMetaKind
+import com.namaplay.app.components.DetailsMetaSegmentData
+import com.namaplay.app.components.DetailsPosterShape
+import com.namaplay.app.components.detailsGlassDisc
+import com.namaplay.app.components.detailsPosterFrame
 import com.namaplay.app.components.DetailsCountryFlags
 import com.namaplay.app.components.PosterRowCardWidthPhone
 import com.namaplay.app.components.PosterRowCardWidthTv
@@ -759,8 +767,8 @@ fun SeriesDetailsContent(
                             .height(200.dp)
                             .aspectRatio(2f / 3f)
                             .tvFocusItem("series-poster")
-                            .tvFocusBorder(RoundedCornerShape(16.dp))
-                            .clip(RoundedCornerShape(16.dp))
+                            .tvFocusBorder(DetailsPosterShape)
+                            .detailsPosterFrame()
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable { showFullscreenImage = true },
                         contentScale = ContentScale.Crop
@@ -804,6 +812,8 @@ fun SeriesDetailsContent(
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .tvFocusItem("series-title")
                                 .tvFocusBorder(RoundedCornerShape(8.dp))
@@ -831,155 +841,106 @@ fun SeriesDetailsContent(
                                 }
                         )
                         
-                        // Country and year. The API sends year 0 when it
-                        // has none (Logan) — "امریکا (0)" is a rendering
-                        // bug, not a year: omit the year when it is not
-                        // positive, and hide the line entirely when there
-                        // is neither a country nor a year.
-                        val yearText = if (series.year > 0) {
-                            formatYear(series.year, LanguageUtils.getSavedLanguage(context))
-                        } else null
-                        val countryText = buildString {
-                            if (series.country.isNotEmpty()) {
-                                // Round 20: API country titles are Persian
-                                // only — localise for EN locale like the
-                                // filter dropdowns and the Search flag row.
-                                append(series.country.joinToString(", ") {
-                                    CountryNames.displayCountry(
-                                        it.title,
-                                        LanguageUtils.getSavedLanguage(context)
-                                    )
-                                })
+                        // Round 95: meta with NO box/container
+                        // at all — flag + country and year on one
+                        // aligned row, seasons/episodes and
+                        // rating on the next, text/icons directly
+                        // over the backdrop gradient (round 94's
+                        // flowing glass bar stranded its dots at
+                        // wrapped line starts). Same data/rules:
+                        // year 0 omitted, flag toggle honoured,
+                        // logical season/episode counting, API
+                        // season string fallback while loading,
+                        // IMDb stated, votes only when present,
+                        // zero rating hidden instead of "0.0".
+                        val language = LanguageUtils.getSavedLanguage(context)
+                        remember(context) { CardDisplaySettings.ensureLoaded(context) }
+                        val seasonsLoaded =
+                            seasonsViewModel.loadedSeriesId == series.id &&
+                                !seasonsViewModel.isLoading &&
+                                seasonsViewModel.errorMessage == null
+                        val (seasonCount, totalEpisodes) =
+                            remember(seasonsViewModel.seasons) {
+                                countLogicalSeasonsAndEpisodes(
+                                    seasonsViewModel.seasons)
                             }
-                            if (yearText != null) {
-                                if (isNotEmpty()) append(" ")
-                                append("($yearText)")
+                        val votesText = if (series.votes > 0) {
+                            " · " + stringResource(
+                                R.string.movie_votes,
+                                java.text.NumberFormat.getInstance()
+                                    .format(series.votes)
+                            ).localizeDigits(language)
+                        } else ""
+                        val showFlag = series.country.isNotEmpty() &&
+                            CardDisplaySettings.showDetailsFlag.value
+                        val metaSegments = buildList {
+                            if (series.country.isNotEmpty()) {
+                                add(DetailsMetaSegmentData(
+                                    kind = DetailsMetaKind.Country,
+                                    text = series.country.joinToString(", ") {
+                                        CountryNames.displayCountry(
+                                            it.title, language)
+                                    },
+                                    // The flag itself marks the
+                                    // country; the globe only stands
+                                    // in when the flag toggle hides it.
+                                    icon = if (showFlag) null
+                                        else Icons.Default.Public
+                                ))
+                            }
+                            if (series.year > 0) {
+                                add(DetailsMetaSegmentData(
+                                    kind = DetailsMetaKind.Year,
+                                    text = formatYear(series.year, language),
+                                    icon = Icons.Default.CalendarMonth
+                                ))
+                            }
+                            if (seasonsLoaded && seasonCount > 0) {
+                                add(DetailsMetaSegmentData(
+                                    kind = DetailsMetaKind.SeasonsOrDuration,
+                                    text = (context.resources.getQuantityString(
+                                        R.plurals.series_season_count,
+                                        seasonCount, seasonCount
+                                    ) + " · " +
+                                        context.resources.getQuantityString(
+                                            R.plurals.series_episode_count,
+                                            totalEpisodes, totalEpisodes
+                                        )).localizeDigits(language),
+                                    icon = Icons.Default.VideoLibrary
+                                ))
+                            } else {
+                                formatDuration(series.duration)?.let { formatted ->
+                                    add(DetailsMetaSegmentData(
+                                        kind = DetailsMetaKind.SeasonsOrDuration,
+                                        text = formatDurationText(
+                                            formatted, language),
+                                        icon = Icons.Default.AccessTime
+                                    ))
+                                }
+                            }
+                            if (series.imdb > 0) {
+                                add(DetailsMetaSegmentData(
+                                    kind = DetailsMetaKind.Rating,
+                                    text = formatRating(series.imdb, language) +
+                                        " IMDb" + votesText,
+                                    icon = Icons.Default.Star,
+                                    iconTint = Color.Yellow,
+                                    emphasized = true
+                                ))
                             }
                         }
-
-                        if (countryText.isNotBlank()) {
-                            // Round 69, item 4 — flag(s) beside the country/year
-                            // line («مجارستان (۲۰۲۵)»): up to three flags + «+N»,
-                            // names stay in the text. Iran = Lion and Sun image.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                // Round 70, item 2: Advanced toggle can
-                                // hide the header flag(s); the country
-                                // names + year text always stay.
-                                remember(context) { CardDisplaySettings.ensureLoaded(context) }
-                                if (series.country.isNotEmpty() &&
-                                    CardDisplaySettings.showDetailsFlag.value
-                                ) {
+                        val flagContent: @Composable (() -> Unit)? =
+                            if (showFlag) {
+                                {
                                     DetailsCountryFlags(
                                         countries = series.country,
-                                        language = LanguageUtils.getSavedLanguage(context)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
-                                Text(
-                                    text = countryText,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // Seasons + TOTAL episodes, counted from the loaded
-                        // seasons data. The API has no total-episode field:
-                        // the series "duration" is only the season count
-                        // ("1 فصل"), so the count below is the real number.
-                        // Episodes carry no runtime at all (always null in
-                        // the API data — see DurationFormat), so there is no
-                        // episode duration to show; episode rows already
-                        // append one whenever a value ever arrives.
-                        // Counted logically (see countLogicalSeasonsAndEpisodes):
-                        // the API returns one season object per quality variant
-                        // (720/1080) of the same season, and teasers are not
-                        // episodes — the raw list size would double-count.
-                        val seasonsLoaded = seasonsViewModel.loadedSeriesId == series.id &&
-                            !seasonsViewModel.isLoading &&
-                            seasonsViewModel.errorMessage == null
-                        val (seasonCount, totalEpisodes) = remember(seasonsViewModel.seasons) {
-                            countLogicalSeasonsAndEpisodes(seasonsViewModel.seasons)
-                        }
-                        if (seasonsLoaded && seasonCount > 0) {
-                            Text(
-                                text = (context.resources.getQuantityString(
-                                    R.plurals.series_season_count, seasonCount, seasonCount
-                                ) + " · " + context.resources.getQuantityString(
-                                    R.plurals.series_episode_count, totalEpisodes, totalEpisodes
-                                )).localizeDigits(LanguageUtils.getSavedLanguage(context)),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        } else {
-                            // Seasons still loading (or failed): fall back to
-                            // the API's own season-count string, e.g. "1 فصل".
-                            formatDuration(series.duration)?.let { formattedDuration ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AccessTime,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = formatDurationText(
-                                            formattedDuration, LanguageUtils.getSavedLanguage(context)
-                                        ),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        language = language
                                     )
                                 }
-                            }
-                        }
-                        
-                        // Rating
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = stringResource(R.string.content_rating),
-                                tint = Color.Yellow,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            
-                            Spacer(modifier = Modifier.width(8.dp))
-                            
-                            Text(
-                                text = formatRating(series.imdb, LanguageUtils.getSavedLanguage(context)),
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            // The rating's source, stated (round 19).
-                            if (series.imdb > 0) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "IMDb",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            // The API sends no vote count, so this only shows when one arrives.
-                            if (series.votes > 0) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(
-                                        R.string.movie_votes,
-                                        java.text.NumberFormat.getInstance().format(series.votes)
-                                    ).localizeDigits(LanguageUtils.getSavedLanguage(context)),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                            } else null
+                        DetailsMetaBar(
+                            segments = metaSegments,
+                            flagContent = flagContent)
                     }
                 }
                 
@@ -990,7 +951,7 @@ fun SeriesDetailsContent(
                         .tvFocusItem("series-back", initial = true)
                         .padding(16.dp)
                         .align(Alignment.TopStart)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), CircleShape)
+                        .detailsGlassDisc()
                         .tvFocusBorder(CircleShape)
                 ) {
                     Icon(
@@ -1108,6 +1069,7 @@ fun SeriesDetailsContent(
                     modifier = Modifier.tvFocusItem("series-favorite")
                         .padding(16.dp)
                         .align(Alignment.TopEnd)
+                        .detailsGlassDisc()
                         .tvFocusBorder(CircleShape)
                 ) {
                     Icon(
@@ -1175,7 +1137,7 @@ fun SeriesDetailsContent(
                 // sized by content, end contentPadding so the last
                 // chip is never clipped mid-text.
                 LazyRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1189,7 +1151,7 @@ fun SeriesDetailsContent(
                             ),
                             shape = PillShape,
                             modifier = Modifier
-                                .height(32.dp) // Fixed height for consistency
+                                .height(36.dp) // Round 96: uniform genre chip height movie+series
                                 .tvFocusItem("series-genre-${genre.id}")
                                 .tvFocusBorder(PillShape)
                         ) {
@@ -1203,7 +1165,7 @@ fun SeriesDetailsContent(
                                 // high, not vertically centred.
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .padding(horizontal = 12.dp)
+                                    .padding(horizontal = 14.dp)
                             ) {
                                 // Round 69 (item 1): same genre/
                                 // collection icon as the round-68

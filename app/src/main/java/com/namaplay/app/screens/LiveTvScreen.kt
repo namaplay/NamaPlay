@@ -263,7 +263,22 @@ fun LiveTvScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         // ---------- Search ----------
-        LiveTvSearchField(viewModel)
+        Row(verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 16.dp)) {
+            Box(Modifier.weight(1f)) { LiveTvSearchField(viewModel, fillPadding = false) }
+            Spacer(Modifier.width(8.dp))
+            val helpSrc = remember { MutableInteractionSource() }
+            val helpFocused by helpSrc.collectIsFocusedAsState()
+            IconButton(onClick = { showVpnHelpDialog = true }, interactionSource = helpSrc,
+                modifier = Modifier.size(40.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .settingsFocusBorder(helpFocused, CircleShape)) {
+                Icon(Icons.AutoMirrored.Filled.HelpOutline,
+                    contentDescription = stringResource(R.string.tv_vpn_help_title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp))
+            }
+        }
 
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -578,8 +593,8 @@ internal object ChannelCardMetrics {
     /** Original category/country text size (pre-round-81). */
     val categoryFontSize = 10.sp
     val categoryVerticalPadding = 3.dp
-    val starChipPhone = 24.dp
-    val starIconPhone = 13.dp
+    val starChipPhone = 30.dp
+    val starIconPhone = 16.dp
     val starChipTv = 36.dp
     val starIconTv = 15.dp
 
@@ -679,19 +694,25 @@ internal fun ChannelCard(
 
                 // ---- Favorite (star) toggle: small circular chip
                 // inset from the stage corner, above the logo ----
-                IconButton(
-                    onClick = onToggleFavorite,
-                    interactionSource = starInteractionSource,
+                // Round 96: plain Box, not IconButton — IconButton's
+                // 48dp minimum made the black circle huge.
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .tvFocusItem("tv-star-${channel.favoriteKey}")
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(if (isTv) ChannelCardMetrics.starChipTv else ChannelCardMetrics.starChipPhone)
-                        .settingsFocusBorder(isStarFocused, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.38f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .size(42.dp)
+                        .clickable(interactionSource = starInteractionSource, indication = null, onClick = onToggleFavorite)
                 ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(if (isTv) ChannelCardMetrics.starChipTv else ChannelCardMetrics.starChipPhone)
+                            .settingsFocusBorder(isStarFocused, CircleShape)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.38f))
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    ) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
                         contentDescription = stringResource(
@@ -706,6 +727,7 @@ internal fun ChannelCard(
                             else ChannelCardMetrics.starIconPhone
                         )
                     )
+                    }
                 }
             }
 
@@ -1458,11 +1480,11 @@ private fun LiveTvReorderableRow(
  * filtering as before; the clear button stays.
  */
 @Composable
-private fun LiveTvSearchField(viewModel: LiveTvViewModel) {
+private fun LiveTvSearchField(viewModel: LiveTvViewModel, fillPadding: Boolean = true) {
     TextField(
         value = viewModel.searchQuery,
         onValueChange = { viewModel.updateSearchQuery(it) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = if (fillPadding) 16.dp else 0.dp)
             .tvFocusBorder(RoundedCornerShape(24.dp)),
         colors = liveTvSearchFieldColors(),
         placeholder = {

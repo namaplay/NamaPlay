@@ -6,7 +6,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -15,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -51,6 +54,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.PushPin
@@ -89,9 +94,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -134,8 +144,6 @@ import com.namaplay.app.R
 import com.namaplay.app.components.MainSectionHeader
 import com.namaplay.app.components.ScrollToTopButton
 import com.namaplay.app.components.CompactPosterCard
-import com.namaplay.app.components.GridColumnsToggle
-import com.namaplay.app.components.ViewModeToggle
 import com.namaplay.app.components.DragEdgeAutoScroll
 import com.namaplay.app.components.pinScrollPositionForReorder
 import com.namaplay.app.components.VerticalInsetRoundedShape
@@ -147,6 +155,7 @@ import com.namaplay.app.ui.theme.chromePillColor
 import com.namaplay.app.ui.theme.glassBorder
 import com.namaplay.app.ui.theme.glassChrome
 import com.namaplay.app.ui.theme.glassControlColor
+import com.namaplay.app.ui.theme.rememberReducedMotion
 import com.namaplay.app.components.PosterListRow
 import com.namaplay.app.notifications.FollowSeriesMenuItem
 import com.namaplay.app.notifications.SeriesFollowTarget
@@ -364,6 +373,19 @@ fun FavoritesScreen(navController: NavController) {
         selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
         if (selectedKeys.isEmpty()) selectionMode = false
     }
+    /**
+     * Round 93 (item 3): long-press a poster enters selection
+     * with that title selected; long-pressing while already
+     * selecting toggles the title (the tap behaviour).
+     */
+    fun longPressSelect(item: FavoriteItem) {
+        if (!selectionMode) {
+            selectionMode = true
+            selectedKeys = setOf(favoriteKey(item))
+        } else {
+            toggleSelect(item)
+        }
+    }
     /** Bulk remove (safe in any view: reloads the full file first). */
     fun removeSelected() {
         val full = StorageUtils.loadAllFavorites(context)
@@ -402,6 +424,43 @@ fun FavoritesScreen(navController: NavController) {
     // position across a grid/list switch).
     val phoneFavGridState = rememberLazyGridState()
     val phoneFavListState = rememberLazyListState()
+
+    // Round 93 (item 5): the segmented tabs collapse while
+    // scrolling down and restore on scroll up / at the top;
+    // the chips row (with search / sort / overflow) stays
+    // pinned under the header pill, which never moves.
+    // Hysteresis lives in FavoritesHeaderLogic.onScroll so
+    // small wobbles cannot flap the tabs. Phone only in
+    // effect (TV has its own content); the history tab and
+    // the empty states always show the tabs.
+    var tabsCollapse by remember {
+        mutableStateOf(FavoritesHeaderLogic.CollapseState())
+    }
+    val tabsCollapseThresholdPx = with(LocalDensity.current) {
+        FavoritesHeaderLogic.COLLAPSE_THRESHOLD_DP.dp.toPx()
+    }
+    LaunchedEffect(viewMode, showHistory) {
+        if (showHistory) {
+            tabsCollapse = FavoritesHeaderLogic.CollapseState()
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            if (viewMode == ViewMode.LIST) {
+                phoneFavListState.firstVisibleItemIndex to
+                    phoneFavListState.firstVisibleItemScrollOffset
+            } else {
+                phoneFavGridState.firstVisibleItemIndex to
+                    phoneFavGridState.firstVisibleItemScrollOffset
+            }
+        }.collect { (index, offset) ->
+            tabsCollapse = FavoritesHeaderLogic.onScroll(
+                state = tabsCollapse,
+                positionPx = FavoritesHeaderLogic.scrollPositionPx(index, offset),
+                atTop = index == 0 && offset == 0,
+                thresholdPx = tabsCollapseThresholdPx
+            )
+        }
+    }
 
     // Round 60 (item 4): initial data is loaded synchronously above;
     // keep the TV remembered-playlist id in step with the restored
@@ -970,18 +1029,33 @@ fun FavoritesScreen(navController: NavController) {
                         navController = navController
                     )
                 }
-                // Segmented pill switcher (round 59, item 4), slimmed
-                // in round 61: 40dp tabs in a 3dp-padded pill, no
-                // vertical outer padding (the header pill already
-                // leaves an 8dp gap above).
+                // Segmented pill switcher (round 59, item 4).
+                // Round 93 (items 1+5): low tabs (34dp in a
+                // 2dp-padded pill, active tab filled as before)
+                // that collapse on scroll down and restore on
+                // scroll up / at the top — the chips row below
+                // stays pinned, the header pill never moves.
+                // Side padding matches the header pill's halved
+                // 8dp margin so the rows align. History and the
+                // empty states always show the tabs.
+                val tabsCollapsed = tabsCollapse.collapsed && !showHistory &&
+                    favorites.isNotEmpty() && displayedFavorites.isNotEmpty()
+                val tabsReducedMotion = rememberReducedMotion()
+                AnimatedVisibility(
+                    visible = !tabsCollapsed,
+                    enter = if (tabsReducedMotion) EnterTransition.None
+                        else expandVertically(tween(220)) + fadeIn(tween(220)),
+                    exit = if (tabsReducedMotion) ExitTransition.None
+                        else shrinkVertically(tween(220)) + fadeOut(tween(180))
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 6.dp)
+                        .padding(horizontal = 8.dp)
+                        .padding(bottom = 4.dp)
                         .clip(PillShape)
                         .background(chromePillColor())
                         .glassChrome(PillShape)
-                        .padding(3.dp),
+                        .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     CompactLibraryTab(
@@ -1002,6 +1076,7 @@ fun FavoritesScreen(navController: NavController) {
                         },
                         modifier = Modifier.tvFocusItem("favorite-tab-history").weight(1f)
                     )
+                }
                 }
             }
         }
@@ -1030,8 +1105,8 @@ fun FavoritesScreen(navController: NavController) {
             val playlistChipWidths = remember { mutableStateMapOf<String, Int>() }
             val latestGroups = rememberUpdatedState(groups)
             val isRtlLayout = LocalLayoutDirection.current == LayoutDirection.Rtl
-            // Must match the LazyRow's 8dp chip spacing (round 59).
-            val playlistChipSpacingPx = with(LocalDensity.current) { 8.dp.toPx() }
+            // Must match the LazyRow's 6dp chip spacing (round 93).
+            val playlistChipSpacingPx = with(LocalDensity.current) { 6.dp.toPx() }
             val playlistHaptic = LocalHapticFeedback.current
             // Round 49, item 2 — edge auto-scroll for the playlist
             // chips, same mechanism as the filter pills
@@ -1137,239 +1212,205 @@ fun FavoritesScreen(navController: NavController) {
             }
             Column {
                 commonHeader()
-                // Round 61 (item 1): ONE compact toolbar row (40dp)
-                // instead of the two-row labelled card. Icon actions
-                // with content descriptions (new playlist / select /
-                // sort / delete-all) and the same view controls as
-                // Explore (ViewModeToggle + GridColumnsToggle, the
-                // latter only in grid view where columns apply — a
-                // flexible spacer absorbs the width, so the end
-                // controls never jump). Selected states keep the
-                // round-60 fills: selection mode and a non-manual
-                // sort fill their disc.
-                // Round 62 (item 2): the title-count text that sat
-                // next to the sort disc («۴ عنوان…», truncated in
-                // the row) is removed at Jason's ask; the spacer
-                // keeps every remaining control exactly where it
-                // was. A non-manual sort still fills its disc and
-                // names itself in the disc's content description.
-                // Round 76 (item 7): the search toggle disc, right
-                // next to the sort disc in the toolbar below (was
-                // at the end of the playlist strip, round 75).
-                // Same disc, same selected fill while
-                // open/searching, same focus id; hidden only when
-                // there is nothing to search and no query to clear.
-                // The narrower one-button grid toggle (item 10)
-                // frees the width it needs in the row. Defined
-                // once because the empty branch (delete-all while
-                // a query is typed) still needs it to close.
+                // Round 93 (items 2+3): the icon toolbar row is
+                // GONE (Jason: three header rows were too tall).
+                // Search and sort stay visible as discs beside
+                // the chips row below; every other toolbar
+                // action — grid/list, 2/3 columns, select, new
+                // playlist, delete-all — lives in the overflow
+                // (⋮) menu, mapped by
+                // FavoritesHeaderLogic.overflowItems so no
+                // function is dropped. Delete of selected
+                // titles exists only in the bottom selection
+                // bar (selection mode); delete-all keeps its
+                // confirmation dialog. Discs keep their round-60
+                // fills (search open / non-manual sort /
+                // selection mode fill their disc) and focus ids.
                 val favoritesSearchDisc: @Composable () -> Unit = {
-                    if (favorites.isNotEmpty() ||
-                        favoritesSearchQuery.isNotEmpty()
+                    FavoritesIconAction(
+                        icon = Icons.Default.Search,
+                        contentDescription = stringResource(
+                            R.string.favorites_search),
+                        selected = favoritesSearchOpen ||
+                            favoritesSearchQuery.isNotBlank(),
+                        focusId = "favorite-search"
                     ) {
-                        FavoritesIconAction(
-                            icon = Icons.Default.Search,
-                            contentDescription = stringResource(
-                                R.string.favorites_search),
-                            selected = favoritesSearchOpen ||
-                                favoritesSearchQuery.isNotBlank(),
-                            focusId = "favorite-search"
-                        ) {
-                            if (favoritesSearchOpen) closeFavoritesSearch()
-                            else favoritesSearchOpen = true
-                        }
+                        if (favoritesSearchOpen) closeFavoritesSearch()
+                        else favoritesSearchOpen = true
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (favorites.isEmpty()) {
-                        // Nothing to select/sort/delete yet: the one
-                        // action keeps its label as a clear CTA.
-                        FavoritesToolbarButton(
-                            icon = Icons.Default.Add,
-                            label = stringResource(R.string.playlist_new),
-                            emphasized = true,
-                            focusId = "favorite-create"
-                        ) { showCreateGroupDialog = true }
-                        favoritesSearchDisc()
-                    } else {
+                val favoritesSortDisc: @Composable () -> Unit = {
+                    var showSortMenu by remember { mutableStateOf(false) }
+                    Box {
                         FavoritesIconAction(
-                            icon = Icons.Default.Add,
-                            contentDescription = stringResource(R.string.playlist_new),
-                            emphasized = true,
-                            focusId = "favorite-create"
-                        ) { showCreateGroupDialog = true }
-                        FavoritesIconAction(
-                            icon = Icons.Default.CheckCircle,
-                            contentDescription = stringResource(R.string.favorites_select),
-                            selected = selectionMode,
-                            focusId = "favorite-select"
-                        ) {
-                            selectionMode = !selectionMode
-                            if (!selectionMode) selectedKeys = emptySet()
-                        }
-                        var showSortMenu by remember { mutableStateOf(false) }
-                        Box {
-                            FavoritesIconAction(
-                                icon = Icons.Default.Sort,
-                                contentDescription = if (favoritesSort != FavoritesSort.CUSTOM)
-                                    favoritesSortLabel(favoritesSort)
-                                else stringResource(R.string.favorites_sort),
-                                selected = favoritesSort != FavoritesSort.CUSTOM,
-                                focusId = "favorite-sort"
-                            ) { showSortMenu = true }
-                            DropdownMenu(expanded = showSortMenu,
-                                onDismissRequest = { showSortMenu = false }) {
-                                listOf(
-                                    FavoritesSort.CUSTOM to R.string.favorites_sort_custom,
-                                    FavoritesSort.NEWEST to R.string.favorites_sort_newest_added,
-                                    FavoritesSort.OLDEST to R.string.favorites_sort_oldest_added,
-                                    FavoritesSort.RATING_LOW to R.string.favorites_sort_rating_low,
-                                    FavoritesSort.RATING_HIGH to R.string.favorites_sort_rating_high
-                                ).forEach { (sort, labelRes) ->
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(labelRes)) },
-                                        // Round 69 (item 9): sort icon
-                                        // per row; the selected check
-                                        // moves to the trailing slot.
-                                        leadingIcon = {
-                                            MenuActionIcon(
-                                                favoritesSortIcon(sort),
-                                                selected = favoritesSort == sort
-                                            )
-                                        },
-                                        trailingIcon = if (favoritesSort == sort) {
-                                            {
-                                                Icon(Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp))
-                                            }
-                                        } else null,
-                                        modifier = Modifier.tvFocusBorder(),
-                                        onClick = {
-                                            favoritesSort = sort
-                                            StorageUtils.setFavoritesSort(context, sort)
-                                            showSortMenu = false
-                                        })
-                                }
+                            icon = Icons.Default.Sort,
+                            contentDescription = if (favoritesSort != FavoritesSort.CUSTOM)
+                                favoritesSortLabel(favoritesSort)
+                            else stringResource(R.string.favorites_sort),
+                            selected = favoritesSort != FavoritesSort.CUSTOM,
+                            focusId = "favorite-sort"
+                        ) { showSortMenu = true }
+                        DropdownMenu(expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }) {
+                            listOf(
+                                FavoritesSort.CUSTOM to R.string.favorites_sort_custom,
+                                FavoritesSort.NEWEST to R.string.favorites_sort_newest_added,
+                                FavoritesSort.OLDEST to R.string.favorites_sort_oldest_added,
+                                FavoritesSort.RATING_LOW to R.string.favorites_sort_rating_low,
+                                FavoritesSort.RATING_HIGH to R.string.favorites_sort_rating_high
+                            ).forEach { (sort, labelRes) ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(labelRes)) },
+                                    // Round 69 (item 9): sort icon
+                                    // per row; the selected check
+                                    // moves to the trailing slot.
+                                    leadingIcon = {
+                                        MenuActionIcon(
+                                            favoritesSortIcon(sort),
+                                            selected = favoritesSort == sort
+                                        )
+                                    },
+                                    trailingIcon = if (favoritesSort == sort) {
+                                        {
+                                            Icon(Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp))
+                                        }
+                                    } else null,
+                                    modifier = Modifier.tvFocusBorder(),
+                                    onClick = {
+                                        favoritesSort = sort
+                                        StorageUtils.setFavoritesSort(context, sort)
+                                        showSortMenu = false
+                                    })
                             }
                         }
-                        // Round 76 (item 7): search disc right
-                        // next to the sort disc (see above).
-                        favoritesSearchDisc()
-                        // Round 62 (item 2): flexible spacer where
-                        // the title-count text used to sit, so the
-                        // view controls and delete-all stay pinned
-                        // to the row end with no orphan gap.
-                        Spacer(Modifier.weight(1f))
-                        if (viewMode == ViewMode.GRID) {
-                            GridColumnsToggle(
-                                current = gridColumns,
-                                onChange = onGridColumnsChange
-                            )
-                        }
-                        Box(
-                            Modifier.clip(CircleShape)
-                                .background(glassFill(
-                                    MaterialTheme.colorScheme.surfaceVariant))
-                        ) {
-                            ViewModeToggle(
-                                current = viewMode,
-                                onChange = onViewModeChange
-                            )
-                        }
+                    }
+                }
+                val favoritesOverflowDisc: @Composable () -> Unit = {
+                    var showOverflowMenu by remember { mutableStateOf(false) }
+                    Box {
                         FavoritesIconAction(
-                            icon = Icons.Default.Delete,
+                            icon = Icons.Default.MoreVert,
                             contentDescription = stringResource(
-                                R.string.favorites_delete_all_short),
-                            danger = true,
-                            focusId = "favorite-delete-all"
-                        ) { showDeleteAllDialog = true }
+                                R.string.favorite_more_options),
+                            selected = selectionMode,
+                            focusId = "favorite-overflow"
+                        ) { showOverflowMenu = true }
+                        DropdownMenu(expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }) {
+                            FavoritesHeaderLogic.overflowItems(
+                                gridView = viewMode == ViewMode.GRID,
+                                gridColumns = gridColumns,
+                                selectionMode = selectionMode,
+                                hasCurrentItems = favorites.isNotEmpty(),
+                                hasAnyFavorites =
+                                    (playlistCounts.values.maxOrNull() ?: 0) > 0
+                            ).forEach { item ->
+                                val label = when (item.action) {
+                                    FavoritesHeaderLogic.OverflowAction.GRID_VIEW ->
+                                        stringResource(R.string.view_grid)
+                                    FavoritesHeaderLogic.OverflowAction.LIST_VIEW ->
+                                        stringResource(R.string.view_list)
+                                    FavoritesHeaderLogic.OverflowAction.COLUMNS_2 ->
+                                        stringResource(
+                                            R.string.grid_columns_count,
+                                            "2".localizeDigits(language))
+                                    FavoritesHeaderLogic.OverflowAction.COLUMNS_3 ->
+                                        stringResource(
+                                            R.string.grid_columns_count,
+                                            "3".localizeDigits(language))
+                                    FavoritesHeaderLogic.OverflowAction.SELECT ->
+                                        stringResource(R.string.favorites_select)
+                                    FavoritesHeaderLogic.OverflowAction.NEW_PLAYLIST ->
+                                        stringResource(R.string.playlist_new)
+                                    FavoritesHeaderLogic.OverflowAction.DELETE_ALL ->
+                                        stringResource(
+                                            R.string.favorites_delete_all_short)
+                                }
+                                val icon = when (item.action) {
+                                    FavoritesHeaderLogic.OverflowAction.GRID_VIEW ->
+                                        Icons.Default.GridView
+                                    FavoritesHeaderLogic.OverflowAction.LIST_VIEW ->
+                                        Icons.Default.List
+                                    FavoritesHeaderLogic.OverflowAction.COLUMNS_2,
+                                    FavoritesHeaderLogic.OverflowAction.COLUMNS_3 ->
+                                        Icons.Default.GridView
+                                    FavoritesHeaderLogic.OverflowAction.SELECT ->
+                                        Icons.Default.CheckCircle
+                                    FavoritesHeaderLogic.OverflowAction.NEW_PLAYLIST ->
+                                        Icons.Default.Add
+                                    FavoritesHeaderLogic.OverflowAction.DELETE_ALL ->
+                                        Icons.Default.Delete
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    leadingIcon = {
+                                        MenuActionIcon(
+                                            icon,
+                                            destructive = item.action ==
+                                                FavoritesHeaderLogic.OverflowAction.DELETE_ALL,
+                                            selected = item.checked
+                                        )
+                                    },
+                                    trailingIcon = if (item.checked) {
+                                        {
+                                            Icon(Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp))
+                                        }
+                                    } else null,
+                                    enabled = item.enabled,
+                                    modifier = Modifier.tvFocusBorder(),
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        when (item.action) {
+                                            FavoritesHeaderLogic.OverflowAction.GRID_VIEW ->
+                                                onViewModeChange(ViewMode.GRID)
+                                            FavoritesHeaderLogic.OverflowAction.LIST_VIEW ->
+                                                onViewModeChange(ViewMode.LIST)
+                                            FavoritesHeaderLogic.OverflowAction.COLUMNS_2 ->
+                                                onGridColumnsChange(2)
+                                            FavoritesHeaderLogic.OverflowAction.COLUMNS_3 ->
+                                                onGridColumnsChange(3)
+                                            FavoritesHeaderLogic.OverflowAction.SELECT -> {
+                                                selectionMode = !selectionMode
+                                                if (!selectionMode) {
+                                                    selectedKeys = emptySet()
+                                                }
+                                            }
+                                            FavoritesHeaderLogic.OverflowAction.NEW_PLAYLIST ->
+                                                showCreateGroupDialog = true
+                                            FavoritesHeaderLogic.OverflowAction.DELETE_ALL ->
+                                                showDeleteAllDialog = true
+                                        }
+                                    })
+                            }
+                        }
                     }
                 }
-                // Multi-select action bar, slimmed to one row in
-                // round 61 (was two 48dp rows in a card): selected
-                // count + delete / move-to-playlist icon actions +
-                // Done, in the same matte chrome pill surface.
-                if (selectionMode) {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .padding(bottom = 6.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(chromePillColor())
-                            .glassChrome(RoundedCornerShape(20.dp))
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.favorites_selected_count, selectedKeys.size)
-                                .localizeDigits(language),
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { showRemoveSelectedDialog = true },
-                            enabled = selectedKeys.isNotEmpty(),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = stringResource(R.string.favorite_delete),
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                moveItems = favorites.filter { favoriteKey(it) in selectedKeys }
-                                showMoveToGroupDialog = true
-                            },
-                            enabled = selectedKeys.isNotEmpty(),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.PlaylistPlay,
-                                contentDescription = stringResource(R.string.favorite_move_playlist),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        TextButton(
-                            onClick = { exitSelection() },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.height(40.dp)
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null,
-                                modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.favorites_done))
-                        }
-                    }
-                }
-                // Round 61 (item 1): playlist strip — one chip row,
-                // no card, no title/hint lines. The playlists count
-                // (including «همه», so never ۰) is the small leading
-                // badge; chips keep select / long-press drag reorder
-                // / ⋮ menu (rename, delete) exactly as before.
+                // Round 93 (items 2+4): ONE chips row under the
+                // tabs — playlists-count badge (including «همه»,
+                // so never ۰, behaviour preserved), lower chips
+                // (34dp, no per-chip ⋮: rename/delete open on
+                // long-press, long-press+drag still reorders),
+                // the + (new playlist) at the end of the
+                // scrollable chips, then search / sort / overflow
+                // discs beside the row. Side padding matches the
+                // header pill's halved 8dp margin.
                 Row(
                     Modifier.fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 8.dp)
                         .padding(bottom = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val playlistsCountLabel = stringResource(
                         R.string.playlists_count, groups.size).localizeDigits(language)
                     Row(
-                        Modifier.height(40.dp)
+                        Modifier.height(34.dp)
                             .clip(PillShape)
                             .background(glassFill(
                                 MaterialTheme.colorScheme.surfaceVariant))
@@ -1381,12 +1422,12 @@ fun FavoritesScreen(navController: NavController) {
                             imageVector = Icons.Default.PlaylistPlay,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = groups.size.toString().localizeDigits(language),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1397,15 +1438,32 @@ fun FavoritesScreen(navController: NavController) {
                     // drag detector also consumes every move); round 49
                     // adds deliberate edge auto-scroll (above) so a chip
                     // can be carried the full row in one gesture.
+                    val playlistFadePx = with(LocalDensity.current) {
+                        24.dp.toPx()
+                    }
                     androidx.compose.foundation.lazy.LazyRow(
                         state = playlistRowState,
                         modifier = Modifier.weight(1f)
+                            // Round 93 (item 4): edge fade on the
+                            // scrollable side(s) only, so a cut-off
+                            // chip reads as scrollable, not clipped.
+                            .horizontalEdgeFade(
+                                // Physical edges: in RTL the
+                                // logical start sits at the right.
+                                fadeStart = if (isRtlLayout)
+                                    playlistRowState.canScrollForward
+                                    else playlistRowState.canScrollBackward,
+                                fadeEnd = if (isRtlLayout)
+                                    playlistRowState.canScrollBackward
+                                    else playlistRowState.canScrollForward,
+                                fadeWidthPx = playlistFadePx
+                            )
                             .onGloballyPositioned { coords ->
                                 val left = coords.positionInWindow().x
                                 playlistRowLeftPx = left
                                 playlistRowRightPx = left + coords.size.width
                             },
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
                         userScrollEnabled = draggingGroupId == null
                     ) {
                         items(groups, key = { it.id }) { group ->
@@ -1416,6 +1474,20 @@ fun FavoritesScreen(navController: NavController) {
                             var chipWindowXPx by remember {
                                 mutableFloatStateOf(Float.NaN)
                             }
+                            // Round 93 (item 4): no per-chip ⋮ —
+                            // rename/delete open on a long-press
+                            // released without travelling; a
+                            // long-press that travels is the
+                            // existing drag-reorder. Travel is the
+                            // finger's total path in this gesture.
+                            var showGroupMenu by remember {
+                                mutableStateOf(false)
+                            }
+                            var chipTravelPx by remember {
+                                mutableFloatStateOf(0f)
+                            }
+                            val chipLongPressThresholdPx =
+                                with(LocalDensity.current) { 18.dp.toPx() }
                             Box(
                                 Modifier
                                     // Neighbours glide into their new slot;
@@ -1482,6 +1554,7 @@ fun FavoritesScreen(navController: NavController) {
                                             onDragStart = { offset ->
                                                 draggingGroupId = group.id
                                                 playlistDragOffsetX = 0f
+                                                chipTravelPx = 0f
                                                 playlistDragFingerXPx =
                                                     chipWindowXPx + offset.x
                                                 playlistDragFingerStartXPx =
@@ -1512,6 +1585,18 @@ fun FavoritesScreen(navController: NavController) {
                                                 // first visible chip too
                                                 // — pin (DragReorderAnchor).
                                                 playlistRowState.pinScrollPositionForReorder()
+                                                // Round 93: released
+                                                // after long-press
+                                                // without travelling =
+                                                // chip options.
+                                                if (FavoritesHeaderLogic.chipLongPress(
+                                                        group.isDefault,
+                                                        chipTravelPx,
+                                                        chipLongPressThresholdPx
+                                                    ) == FavoritesHeaderLogic.ChipLongPress.MENU
+                                                ) {
+                                                    showGroupMenu = true
+                                                }
                                             },
                                             onDragEnd = {
                                                 draggingGroupId = null
@@ -1531,9 +1616,19 @@ fun FavoritesScreen(navController: NavController) {
                                                         context, playlistDragOrder
                                                     )
                                                 }
+                                                if (FavoritesHeaderLogic.chipLongPress(
+                                                        group.isDefault,
+                                                        chipTravelPx,
+                                                        chipLongPressThresholdPx
+                                                    ) == FavoritesHeaderLogic.ChipLongPress.MENU
+                                                ) {
+                                                    showGroupMenu = true
+                                                }
                                             },
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
+                                                chipTravelPx +=
+                                                    kotlin.math.abs(dragAmount.x)
                                                 playlistDragFingerXPx += dragAmount.x
                                                 applyPlaylistDragDelta(
                                                     group.id, dragAmount.x
@@ -1594,7 +1689,6 @@ fun FavoritesScreen(navController: NavController) {
                                             )
                                     )
                                 }
-                                var showGroupMenu by remember { mutableStateOf(false) }
                                 val chipInteraction = remember(group.id) { MutableInteractionSource() }
                                 val chipFocused by chipInteraction.collectIsFocusedAsState()
                                 // Round 63 (item 3) — the REAL cause of
@@ -1619,11 +1713,9 @@ fun FavoritesScreen(navController: NavController) {
                                 // fix it. Turning the enforcement off
                                 // for this chip makes bounds, fill
                                 // and border one exact pill in every
-                                // style; the touch target stays
-                                // ≥40dp via the content Row's
-                                // heightIn(min = 40.dp) below (the
-                                // ⋮ IconButton inside is already
-                                // capped by its explicit size).
+                                // style; the touch target is the
+                                // content Row's heightIn(min = 34.dp)
+                                // below (round 93).
                                 CompositionLocalProvider(
                                     LocalMinimumInteractiveComponentSize provides Dp.Unspecified
                                 ) {
@@ -1688,27 +1780,18 @@ fun FavoritesScreen(navController: NavController) {
                                     }
                                 ) {
                                     // Round 63 (item 3): one exact
-                                    // height for every chip — 40dp
-                                    // (the playlists-count badge's
-                                    // height) whether or not the chip
-                                    // carries ⋮/count/check, so
+                                    // height for every chip, so
                                     // «همه» is no longer a shorter
-                                    // pill floating in the row, and
-                                    // the touch target stays ≥40dp
-                                    // now that Material's 48dp
-                                    // minimum is off (above). Grows
-                                    // past 40dp only for the TV ⋮
-                                    // (48dp) or very large fonts.
+                                    // pill floating in the row.
+                                    // Round 93 (item 4): 34dp (was
+                                    // 40dp), no per-chip ⋮, so both
+                                    // ends pad alike and every chip
+                                    // ends in its count.
                                     Row(
-                                        modifier = Modifier.heightIn(min = 40.dp)
-                                            // «همه» has no ⋮, so its end
-                                            // padding matches the start
-                                            // (round 75: it now ends in
-                                            // its count, like the rest).
+                                        modifier = Modifier.heightIn(min = 34.dp)
                                             .padding(
-                                                start = 12.dp,
-                                                end = if (group.isDefault) 12.dp
-                                                    else 4.dp
+                                                start = 10.dp,
+                                                end = 10.dp
                                             ),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -1720,7 +1803,7 @@ fun FavoritesScreen(navController: NavController) {
                                             Icon(
                                                 Icons.Default.Check,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(16.dp)
                                                     .padding(end = 2.dp)
                                             )
                                         }
@@ -1772,24 +1855,6 @@ fun FavoritesScreen(navController: NavController) {
                                                 .copy(alpha = 0.65f),
                                             modifier = Modifier.padding(end = 2.dp)
                                         )
-                                        // Menu for non-default groups.
-                                        // 36dp target (round 61; 40dp in
-                                        // round 60, 24dp before that —
-                                        // nearly untappable).
-                                        if (!group.isDefault) {
-                                            IconButton(
-                                                onClick = { showGroupMenu = true },
-                                                modifier = Modifier.tvFocusItem("favorite-group-menu-${group.id}")
-                                                    .size(if (DeviceUtils.isTv(context)) 48.dp else 36.dp)
-                                                    .tvFocusBorder(CircleShape)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.MoreVert,
-                                                    contentDescription = stringResource(R.string.favorite_more_options),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                                 } // LocalMinimumInteractiveComponentSize off (round 63)
@@ -1825,7 +1890,27 @@ fun FavoritesScreen(navController: NavController) {
                                 }
                             }
                         }
+                        // Round 93 (item 4): + (new playlist) at
+                        // the end of the chips row, scrolling
+                        // with the chips.
+                        item(key = "favorite-create-chip") {
+                            Box(Modifier.padding(vertical = 2.dp)) {
+                                FavoritesIconAction(
+                                    icon = Icons.Default.Add,
+                                    contentDescription = stringResource(
+                                        R.string.playlist_new),
+                                    emphasized = true,
+                                    focusId = "favorite-create"
+                                ) { showCreateGroupDialog = true }
+                            }
+                        }
                     }
+                    // Round 93 (item 2): search + sort stay
+                    // visible beside the chips row; the rest is
+                    // in the overflow menu.
+                    favoritesSearchDisc()
+                    favoritesSortDisc()
+                    favoritesOverflowDisc()
                 }
                 // Round 75 (item 2): the slim search field, only
                 // while open — one 48dp row under the playlist
@@ -1883,7 +1968,7 @@ fun FavoritesScreen(navController: NavController) {
                             onSearch = { focusManager.clearFocus() }
                         ),
                         modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 8.dp)
                             .padding(top = 6.dp)
                             .heightIn(min = 48.dp)
                             .focusRequester(favoritesSearchFocus)
@@ -2129,7 +2214,8 @@ fun FavoritesScreen(navController: NavController) {
                             // content = 28.dp); top/bottom keep the old
                             // vertical total (8 modifier + 4 content).
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
-                                bottom = 12.dp + bottomBarClearance()),
+                                bottom = 12.dp + bottomBarClearance() +
+                                    if (selectionMode) 64.dp else 0.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(displayedFavorites.size,
@@ -2149,7 +2235,8 @@ fun FavoritesScreen(navController: NavController) {
                                         // (DragReorderAnchor).
                                         phoneFavListState.pinScrollPositionForReorder()
                                     },
-                                    onDragEnd = { StorageUtils.saveAllFavorites(context, favorites) }
+                                    onDragEnd = { StorageUtils.saveAllFavorites(context, favorites) },
+                                    onLongPressSelect = { longPressSelect(favorite) }
                                 ) {
                                     Box(Modifier.fillMaxWidth()) {
                                         PosterListRow(
@@ -2227,7 +2314,8 @@ fun FavoritesScreen(navController: NavController) {
                         // Round 58, item 10: 10dp gaps (was 12), same
                         // as Explore — slightly wider cells.
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp,
-                            bottom = 12.dp + bottomBarClearance()),
+                            bottom = 12.dp + bottomBarClearance() +
+                                if (selectionMode) 64.dp else 0.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -2248,7 +2336,8 @@ fun FavoritesScreen(navController: NavController) {
                                     // (DragReorderAnchor).
                                     phoneFavGridState.pinScrollPositionForReorder()
                                 },
-                                onDragEnd = { StorageUtils.saveAllFavorites(context, favorites) }
+                                onDragEnd = { StorageUtils.saveAllFavorites(context, favorites) },
+                                onLongPressSelect = { longPressSelect(favorite) }
                             ) {
                                 FavoriteItemCard(
                                     favorite = favorite,
@@ -2281,10 +2370,95 @@ fun FavoritesScreen(navController: NavController) {
                     }
                     }
                 }
+                // Round 93 (item 3): delete lives only here —
+                // the bottom selection bar (selected count +
+                // delete + move-to-playlist + Done), floating
+                // above the bottom pill. Confirmation dialog
+                // unchanged. It replaces the old in-header
+                // selection row.
+                val selectionBar = FavoritesHeaderLogic.selectionBar(
+                    selectionMode, selectedKeys.size)
+                val selectionReducedMotion = rememberReducedMotion()
+                AnimatedVisibility(
+                    visible = selectionBar.visible,
+                    enter = if (selectionReducedMotion) EnterTransition.None
+                        else slideInVertically(tween(220)) { it / 2 } +
+                            fadeIn(tween(220)),
+                    exit = if (selectionReducedMotion) ExitTransition.None
+                        else slideOutVertically(tween(200)) { it / 2 } +
+                            fadeOut(tween(180)),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = bottomBarClearance() + 8.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(chromePillColor())
+                            .glassChrome(RoundedCornerShape(20.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.favorites_selected_count,
+                                selectionBar.selectedCount
+                            ).localizeDigits(language),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { showRemoveSelectedDialog = true },
+                            enabled = selectionBar.deleteEnabled,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = stringResource(
+                                    R.string.favorite_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                moveItems = favorites.filter {
+                                    favoriteKey(it) in selectedKeys
+                                }
+                                showMoveToGroupDialog = true
+                            },
+                            enabled = selectionBar.moveEnabled,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.PlaylistPlay,
+                                contentDescription = stringResource(
+                                    R.string.favorite_move_playlist),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        TextButton(
+                            onClick = { exitSelection() },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Icon(Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.favorites_done))
+                        }
+                    }
+                }
                 // Round 77, item 2: scroll-to-top disc over the
                 // populated view (never over the search-empty
-                // state, whose list is not composed).
-                if (displayedFavorites.isNotEmpty()) {
+                // state, whose list is not composed). Round 93:
+                // hidden while selecting — the selection bar
+                // owns the bottom centre then.
+                if (displayedFavorites.isNotEmpty() && !selectionMode) {
                     if (viewMode == ViewMode.LIST) {
                         ScrollToTopButton(phoneFavListState)
                     } else {
@@ -2299,71 +2473,9 @@ fun FavoritesScreen(navController: NavController) {
 }
 
 /**
- * One labelled 40dp action (round 60, item 3; 48dp then, slimmed in
- * round 61). Now used as the empty-state "new playlist" CTA; the
- * populated toolbar uses [FavoritesIconAction] discs. Icon + label;
- * [selected] fills with the tabs' selected language (opaque primary
- * in DEFAULT, primaryContainer disc in glass), [emphasized] is the
- * primary-container "new playlist" action, [danger] is delete-all.
- * Matte fills only — glassFill keeps DEFAULT opaque, no highlights.
- */
-@Composable
-private fun FavoritesToolbarButton(
-    icon: ImageVector,
-    label: String,
-    modifier: Modifier = Modifier,
-    selected: Boolean = false,
-    emphasized: Boolean = false,
-    danger: Boolean = false,
-    focusId: String,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val glassStyle = LocalVisualStyle.current != VisualStyle.DEFAULT
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        modifier = modifier.height(40.dp)
-            .tvFocusItem(focusId)
-            .settingsFocusBorder(focused, PillShape),
-        shape = PillShape,
-        color = when {
-            selected && glassStyle -> MaterialTheme.colorScheme.primaryContainer
-            selected -> MaterialTheme.colorScheme.primary
-            emphasized -> MaterialTheme.colorScheme.primaryContainer
-            danger -> glassFill(MaterialTheme.colorScheme.errorContainer)
-            else -> glassFill(MaterialTheme.colorScheme.surfaceVariant)
-        },
-        contentColor = when {
-            selected && glassStyle -> MaterialTheme.colorScheme.primary
-            selected -> MaterialTheme.colorScheme.onPrimary
-            emphasized -> MaterialTheme.colorScheme.primary
-            danger -> MaterialTheme.colorScheme.error
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        }
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected || emphasized) FontWeight.SemiBold
-                    else FontWeight.Normal
-            )
-        }
-    }
-}
-
-/**
- * Round 61 (item 1): one 40dp icon action disc in the compact
- * Favourites toolbar row. Same fill language as
- * [FavoritesToolbarButton] ([selected] fills like the tabs,
+ * Round 61 (item 1): one icon action disc; 36dp since round 93,
+ * sitting beside the chips row (search / sort / overflow / +).
+ * Same fill language as the tabs ([selected] fills like the tabs,
  * [emphasized] is the primary-container "new playlist" action,
  * [danger] is delete-all); matte fills only — glassFill keeps
  * DEFAULT opaque, no highlights. The action's name is the icon's
@@ -2386,7 +2498,7 @@ private fun FavoritesIconAction(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        modifier = modifier.size(40.dp)
+        modifier = modifier.size(36.dp)
             .tvFocusItem(focusId)
             .settingsFocusBorder(focused, CircleShape),
         shape = CircleShape,
@@ -2407,7 +2519,7 @@ private fun FavoritesIconAction(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = contentDescription,
-                modifier = Modifier.size(20.dp))
+                modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -2418,11 +2530,12 @@ private fun FavoritesIconAction(
  *
  * The shared LibraryTabButton is 56dp minimum and allows two text
  * lines, so on a phone the Persian labels wrapped and the pills rendered
- * ~68dp tall (screenshot 54573). This is 40dp tall with a single
- * ellipsised line. 40dp tall (48dp in round 60; slimmed back in
- * round 61 as part of the compact header). The selected tab is a
- * darker disc with a primary
- * label (the floating bottom pill's selected language: matte glass,
+ * ~68dp tall (screenshot 54573). This is 34dp tall since round 93
+ * (40dp in round 61, 48dp in round 60 — the three header rows
+ * were too tall) with a single ellipsised line. The selected
+ * tab is a filled pill (round 93, item 1): a darker disc with a
+ * primary label (the floating bottom pill's selected language:
+ * matte glass,
  * no highlight slab); in DEFAULT the disc is the opaque
  * primaryContainer so the state stays unmistakable without glass.
  * Unselected tabs are transparent over the pill.
@@ -2439,7 +2552,7 @@ private fun CompactLibraryTab(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        modifier = modifier.height(40.dp).settingsFocusBorder(focused, PillShape),
+        modifier = modifier.height(34.dp).settingsFocusBorder(focused, PillShape),
         shape = PillShape,
         color = when {
             !selected -> Color.Transparent
@@ -2459,7 +2572,7 @@ private fun CompactLibraryTab(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) {
                     Icon(icon, contentDescription = null,
-                        modifier = Modifier.size(16.dp))
+                        modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -2792,10 +2905,16 @@ private fun DraggableFavoriteItem(
     enabled: Boolean,
     onMove: (fromIndex: Int, toIndex: Int) -> Unit,
     onDragEnd: () -> Unit,
+    // Round 93 (item 3): long-press released without
+    // travelling enters selection; travelling is reorder.
+    onLongPressSelect: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var travelPx by remember { mutableFloatStateOf(0f) }
+    val longPressThresholdPx = with(LocalDensity.current) { 18.dp.toPx() }
+    val longPressHaptic = LocalHapticFeedback.current
     var itemSize by remember { mutableStateOf(IntSize.Zero) }
     val currentIndex = remember { mutableIntStateOf(index) }
     currentIndex.intValue = index
@@ -2833,13 +2952,52 @@ private fun DraggableFavoriteItem(
                 clip = false
             }
             .pointerInput(favorite, enabled, isRtl, columns) {
-                if (!enabled) return@pointerInput
+                if (!enabled) {
+                    // Reorder unavailable (sort / playlist /
+                    // search / already selecting): a plain
+                    // long-press still enters selection.
+                    if (onLongPressSelect != null) {
+                        detectTapGestures(onLongPress = {
+                            longPressHaptic.performHapticFeedback(
+                                HapticFeedbackType.LongPress)
+                            onLongPressSelect.invoke()
+                        })
+                    }
+                    return@pointerInput
+                }
                 detectDragGesturesAfterLongPress(
-                    onDragStart = { dragging = true; dragOffset = Offset.Zero },
-                    onDragCancel = { dragging = false; dragOffset = Offset.Zero },
-                    onDragEnd = { dragging = false; dragOffset = Offset.Zero; onDragEnd() },
+                    onDragStart = {
+                        dragging = true; dragOffset = Offset.Zero
+                        travelPx = 0f
+                    },
+                    onDragCancel = {
+                        dragging = false; dragOffset = Offset.Zero
+                        if (FavoritesHeaderLogic.posterLongPress(
+                                travelPx, longPressThresholdPx
+                            ) == FavoritesHeaderLogic.PosterLongPress.SELECTION
+                        ) {
+                            longPressHaptic.performHapticFeedback(
+                                HapticFeedbackType.LongPress)
+                            onLongPressSelect?.invoke()
+                        }
+                    },
+                    onDragEnd = {
+                        dragging = false; dragOffset = Offset.Zero
+                        if (FavoritesHeaderLogic.posterLongPress(
+                                travelPx, longPressThresholdPx
+                            ) == FavoritesHeaderLogic.PosterLongPress.SELECTION
+                        ) {
+                            longPressHaptic.performHapticFeedback(
+                                HapticFeedbackType.LongPress)
+                            onLongPressSelect?.invoke()
+                        } else {
+                            onDragEnd()
+                        }
+                    },
                     onDrag = { change, dragAmount ->
                         change.consume()
+                        travelPx += kotlin.math.abs(dragAmount.x) +
+                            kotlin.math.abs(dragAmount.y)
                         dragOffset += dragAmount
                         val step = FavoriteReorderMath.gridStep(
                             fromIndex = currentIndex.intValue,
@@ -2862,3 +3020,52 @@ private fun DraggableFavoriteItem(
         content()
     }
 }
+
+/**
+ * Round 93 (item 4) — horizontal edge fade for the playlist
+ * chips row: the physical start/end edge fades only while
+ * the row can still scroll that way, so a cut-off chip reads
+ * as scrollable instead of clipped. Symmetric in RTL/LTR
+ * (physical edges), pointer input untouched. The offscreen
+ * layer is what lets the DstIn gradient mask the chips
+ * themselves rather than paint over them.
+ */
+private fun Modifier.horizontalEdgeFade(
+    fadeStart: Boolean,
+    fadeEnd: Boolean,
+    fadeWidthPx: Float
+): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        if (fadeWidthPx <= 0f) return@drawWithContent
+        if (fadeStart) {
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, Color.Black),
+                    startX = 0f,
+                    endX = fadeWidthPx
+                ),
+                size = androidx.compose.ui.geometry.Size(
+                    fadeWidthPx.coerceAtMost(size.width), size.height
+                ),
+                blendMode = BlendMode.DstIn
+            )
+        }
+        if (fadeEnd) {
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Black, Color.Transparent),
+                    startX = size.width - fadeWidthPx,
+                    endX = size.width
+                ),
+                topLeft = Offset(
+                    (size.width - fadeWidthPx).coerceAtLeast(0f), 0f
+                ),
+                size = androidx.compose.ui.geometry.Size(
+                    fadeWidthPx.coerceAtMost(size.width), size.height
+                ),
+                blendMode = BlendMode.DstIn
+            )
+        }
+    }

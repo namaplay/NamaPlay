@@ -22,6 +22,7 @@ import com.namaplay.app.data.model.VideoPlayerSettings
 import com.namaplay.app.data.model.FontSettings
 import com.namaplay.app.data.model.FontType
 import com.namaplay.app.data.model.WatchedEpisode
+import com.namaplay.app.data.repository.withResolvedFaTitle
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -163,9 +164,11 @@ object StorageUtils {
             // caller already stamps addedAt, but a 0 must never be
             // stored going forward — 0 means "saved before
             // timestamps existed" and sorts after timestamped items.
+            val resolvedFavorite = favorite.withResolvedFaTitle()
             val stamped = resavedFavorite(
-                if (favorite.addedAt == 0L)
-                    favorite.copy(addedAt = System.currentTimeMillis()) else favorite,
+                if (resolvedFavorite.addedAt == 0L)
+                    resolvedFavorite.copy(addedAt = System.currentTimeMillis())
+                else resolvedFavorite,
                 existing
             )
 
@@ -236,7 +239,11 @@ object StorageUtils {
         }
         try {
             val safe = preserveMissingFavorites(
-                loadAllFavorites(context), favorites, allowDroppingKeys
+                loadAllFavorites(context),
+                // Round 94 (item 2): imported/reordered favourites
+                // heal their Persian title from the description.
+                favorites.map { it.withResolvedFaTitle() },
+                allowDroppingKeys
             )
             val file = File(context.filesDir, "favorites.json")
             atomicWrite(file, savedJson.encodeToString(safe))
@@ -399,6 +406,13 @@ object StorageUtils {
                     return emptyList()
                 }
                 savedJson.decodeFromString<List<FavoriteItem>>(jsonString)
+                    // Round 94 (item 2): favourites saved before
+                    // faTitle existed (or through a path that
+                    // dropped it) re-derive the Persian title from
+                    // the description they already carry, so the
+                    // Persian-titles option shows Persian on every
+                    // card/dialog instead of leaking English.
+                    .map { it.withResolvedFaTitle() }
             } else {
                 emptyList()
             }
@@ -431,7 +445,14 @@ object StorageUtils {
                         cover = favorite.cover,
                         genres = favorite.genres,
                         sources = favorite.sources, // Include sources from favorites
-                        country = favorite.country
+                        country = favorite.country,
+                        // Round 94 (item 2): this conversion dropped
+                        // faTitle, so a movie opened from Favourites
+                        // showed its English title in the details
+                        // header, dialogs and player even with
+                        // Persian titles ON (and re-favouriting it
+                        // saved the loss back).
+                        faTitle = favorite.faTitle
                     )
                     saveMovieToFile(context, movie)
                 }
@@ -477,7 +498,10 @@ object StorageUtils {
     // from file, found nothing and showed "movie not found". Now
     // only this item's own file is written; a bounded prune below
     // keeps the cache from growing forever instead of wiping it.
-    fun saveMovieToFile(context: Context, movie: Movie) {
+    fun saveMovieToFile(context: Context, movieIn: Movie) {
+        // Round 94 (item 2): heal a lost faTitle from the
+        // description before it reaches the details cache/file.
+        val movie = movieIn.withResolvedFaTitle()
         // Round 60, item 5: publish to memory first (the details
         // screen reads it on its first frame), write the durable
         // file off the main thread. See the cache note above.
@@ -515,7 +539,8 @@ object StorageUtils {
             val file = File(context.filesDir, fileName)
             if (file.exists()) {
                 val jsonString = file.readText()
-                savedJson.decodeFromString<Movie>(jsonString).also {
+                savedJson.decodeFromString<Movie>(jsonString)
+                    .withResolvedFaTitle().also {
                     movieCache[movieId] = it
                     trimDetailsCache(movieCache)
                 }
@@ -556,7 +581,9 @@ object StorageUtils {
     // opening a Similar title deleted the item the user came from
     // and Back showed "series not found". Only this item's own file
     // is written now; the bounded prune keeps the cache in check.
-    fun saveSeriesToFile(context: Context, series: Series) {
+    fun saveSeriesToFile(context: Context, seriesIn: Series) {
+        // Round 94 (item 2): see saveMovieToFile.
+        val series = seriesIn.withResolvedFaTitle()
         // Round 60, item 5: same in-memory hand-off as movies.
         // Round 65 (item 4): description-parse prewarm, as movies.
         com.namaplay.app.components.prewarmDescriptionParse(series.description)
@@ -587,7 +614,8 @@ object StorageUtils {
             val file = File(context.filesDir, fileName)
             if (file.exists()) {
                 val jsonString = file.readText()
-                savedJson.decodeFromString<Series>(jsonString).also {
+                savedJson.decodeFromString<Series>(jsonString)
+                    .withResolvedFaTitle().also {
                     seriesCache[seriesId] = it
                     trimDetailsCache(seriesCache)
                 }
@@ -1272,6 +1300,16 @@ object StorageUtils {
         }
     }
 
+    private const val HIDE_HEADER_ON_SCROLL_KEY = "hide_header_on_scroll_enabled"
+    fun isHideHeaderOnScrollEnabled(context: Context): Boolean = try {
+        context.getSharedPreferences(BOTTOM_BAR_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(HIDE_HEADER_ON_SCROLL_KEY, false)
+    } catch (e: Exception) { false }
+    fun setHideHeaderOnScrollEnabled(context: Context, enabled: Boolean) {
+        try { context.getSharedPreferences(BOTTOM_BAR_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(HIDE_HEADER_ON_SCROLL_KEY, enabled).apply() } catch (e: Exception) { }
+    }
+
     // --- App security: App lock + Hide in recents ---------------------------
     // Both default OFF. App lock is opt-in and only engages when the phone
     // itself has a usable lock (see AppLock.canAuthenticate); Hide in recents
@@ -1470,17 +1508,55 @@ object StorageUtils {
     private var playbackHistoryCache: List<PlaybackRecord>? = null
 
     fun loadPlaybackHistory(context: Context): List<PlaybackRecord> {
-        playbackHistoryCache?.let { return it.toList() }
-        return try {
+        val raw = playbackHistoryCache ?: try {
             val file = File(context.filesDir, PLAYBACK_HISTORY_FILE)
             val loaded = if (file.exists())
                 savedJson.decodeFromString<List<PlaybackRecord>>(file.readText())
                     .sortedByDescending { it.updatedAt } else emptyList()
             playbackHistoryCache = loaded
-            loaded.toList()
+            loaded
         } catch (e: Exception) {
             Log.e(TAG, "Error loading playback history", e)
             emptyList()
+        }
+        // Round 94 (item 2): history records carry no description,
+        // so a record saved before faTitle existed can only heal
+        // from a sibling record of the same title or from the
+        // favourite of the same title. Applied on every read (the
+        // favourite may be added after the history first loaded);
+        // the next history write persists the healed records.
+        if (raw.none { it.faTitle == null }) return raw.toList()
+        return backfillPlaybackFaTitles(raw, loadAllFavorites(context))
+    }
+
+    /**
+     * Round 94 (item 2) — fill each record's missing Persian title
+     * from any record of the same title (type + contentId, so a
+     * series' episodes and a movie's trailer share it) or from the
+     * same title's favourite. A record's own faTitle always wins;
+     * nothing is invented for a title with no known Persian name.
+     * Pure, so the rule is unit-tested without a Context.
+     */
+    internal fun backfillPlaybackFaTitles(
+        records: List<PlaybackRecord>,
+        favorites: List<FavoriteItem>
+    ): List<PlaybackRecord> {
+        if (records.none { it.faTitle == null }) return records.toList()
+        val known = HashMap<Pair<String, Int>, String>()
+        for (record in records) {
+            record.faTitle?.let { known.putIfAbsent(record.type to record.contentId, it) }
+        }
+        for (favorite in favorites) {
+            // Favourite types are "movie"/"series"; a series
+            // favourite may be stored as "serie" from search.
+            val type = if (favorite.type == "movie") "movie" else "series"
+            favorite.faTitle?.let { known.putIfAbsent(type to favorite.id, it) }
+        }
+        if (known.isEmpty()) return records.toList()
+        return records.map { record ->
+            if (record.faTitle != null) record
+            else known[record.type to record.contentId]
+                ?.let { record.copy(faTitle = it) } ?: record
         }
     }
 
@@ -1514,7 +1590,15 @@ object StorageUtils {
                 positionMs = if (duration > 0L) position.coerceAtMost(duration) else position,
                 durationMs = duration,
                 updatedAt = System.currentTimeMillis(),
-                ended = ended
+                ended = ended,
+                // Round 94 (item 2): a launch that carried no
+                // faTitle must not erase the Persian title already
+                // known for this title (existing is backfilled).
+                faTitle = entry.faTitle ?: existing
+                    .firstOrNull {
+                        it.type == entry.type && it.contentId == entry.contentId &&
+                            it.faTitle != null
+                    }?.faTitle
             )
             val records = existing.filterNot { it.key == entry.key }
             writePlaybackHistory(context, (listOf(updated) + records).sortedByDescending { it.updatedAt })
@@ -1611,7 +1695,10 @@ object StorageUtils {
     @Synchronized
     fun saveAllPlaybackHistory(context: Context, records: List<PlaybackRecord>) {
         try {
-            writePlaybackHistory(context, records)
+            writePlaybackHistory(
+                context,
+                backfillPlaybackFaTitles(records, loadAllFavorites(context))
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Error saving playback history", e)
         }

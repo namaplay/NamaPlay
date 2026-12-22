@@ -151,10 +151,18 @@ fun rememberSeriesFollowToggle(): SeriesFollowToggle {
                         title = target.title,
                         faTitle = target.faTitle,
                         posterUrl = target.posterUrl,
-                        lastSeenTotalEpisodes = baseline?.totalEpisodes,
-                        lastSeenSeason = baseline?.latestSeason,
-                        lastSeenEpisode = baseline?.latestEpisode,
-                        lastCheckedAt = if (baseline != null) {
+                        // Round 93 audit: an empty snapshot (total
+                        // 0) is no baseline — storing it made the
+                        // next check report every existing episode
+                        // as new. Null baselines silently instead.
+                        lastSeenTotalEpisodes = baseline
+                            ?.takeIf { it.totalEpisodes > 0 }?.totalEpisodes,
+                        lastSeenSeason = baseline
+                            ?.takeIf { it.totalEpisodes > 0 }?.latestSeason,
+                        lastSeenEpisode = baseline
+                            ?.takeIf { it.totalEpisodes > 0 }?.latestEpisode,
+                        lastCheckedAt = if (baseline != null &&
+                            baseline.totalEpisodes > 0) {
                             System.currentTimeMillis()
                         } else 0L
                     )

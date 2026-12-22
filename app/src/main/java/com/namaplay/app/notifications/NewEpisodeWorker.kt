@@ -39,7 +39,10 @@ class NewEpisodeWorker(
                 val seasons = repository.getSeasons(series.seriesId)
                 val snapshot = NewEpisodeDetector.snapshotOf(seasons)
                 when (val result = NewEpisodeDetector.evaluate(
-                    series.lastSeenTotalEpisodes, snapshot
+                    series.lastSeenTotalEpisodes,
+                    series.lastSeenSeason,
+                    series.lastSeenEpisode,
+                    snapshot
                 )) {
                     is NewEpisodeDetector.Result.NewEpisodes -> {
                         NewEpisodeNotifications.postNewEpisode(
@@ -83,7 +86,20 @@ class NewEpisodeWorker(
             }
         }
 
-        return if (anyFailure) Result.retry() else Result.success()
+        // Round 93 audit: bounded retries. A permanently failing
+        // series (removed from the catalogue) used to retry with
+        // backoff forever, re-fetching every followed series each
+        // time; after MAX_ATTEMPTS the next periodic run tries
+        // again instead.
+        return if (anyFailure && runAttemptCount < MAX_ATTEMPTS) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 3
     }
 
     private fun FollowedSeries.withSnapshot(
