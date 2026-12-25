@@ -207,7 +207,7 @@ class PlayerRound119Test {
         )
         assertTrue(
             player.contains(
-                "mutableStateOf(carryover.sanitized().playbackSpeed)"
+                "else carryover.sanitized().playbackSpeed"
             )
         )
         assertTrue(
@@ -295,7 +295,7 @@ class PlayerRound119Test {
             firstEpisode and PlaybackState.ACTION_SKIP_TO_PREVIOUS == 0L
         )
         val player = player()
-        assertTrue(player.contains("hasPrevious = seriesId != null"))
+        assertTrue(player.contains("hasPrevious = if (isLiveTv) liveChannels.size > 1 else"))
         assertTrue(
             player.contains("previousPlayableEntry(entries)?.let")
         )
