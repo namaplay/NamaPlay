@@ -37,35 +37,17 @@ jobs:
         run: |
           chmod +x gradlew
 
-      - name: Make scripts executable
-        run: |
-          chmod +x scripts/*.sh
-
+      # Effective validation: the committed checksum file is required
+      # and must match the wrapper jar. A missing checksum or a
+      # mismatch FAILS the build. The checksum is never regenerated
+      # from the jar being checked — that would make the check pass
+      # for any jar, including a tampered one.
       - name: Validate Gradle Wrapper
-        run: |
-          ./scripts/verify-gradle-wrapper.sh
-        continue-on-error: true
         timeout-minutes: 5
-
-      - name: Retry Gradle Wrapper Validation (if needed)
         run: |
-          echo "Checking if Gradle wrapper validation is needed..."
-          # If the previous step failed, try a manual validation approach
-          if [ ! -f "gradle/wrapper/gradle-wrapper.jar.sha256" ]; then
-            echo "Gradle wrapper checksum missing, generating new one..."
-            ./scripts/fix-gradle-wrapper.sh
-          else
-            echo "Gradle wrapper checksum already exists, continuing..."
-          fi
-        continue-on-error: true
-
-      - name: Check Gradle Wrapper Validation Result
-        run: |
-          if [ ! -f "gradle/wrapper/gradle-wrapper.jar.sha256" ]; then
-            echo "Gradle wrapper checksum missing, generating new one..."
-            cd gradle/wrapper
-            sha256sum gradle-wrapper.jar > gradle-wrapper.jar.sha256
-          fi
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.jar.sha256
+          (cd gradle/wrapper && sha256sum -c gradle-wrapper.jar.sha256)
 
       - name: Setup Gradle
         uses: gradle/gradle-build-action@v2
@@ -73,31 +55,39 @@ jobs:
           gradle-version: wrapper
 
       # Signing secrets are passed through the environment (never
-      # interpolated into the shell script) and the keystore /
-      # key.properties are written ONLY when the secrets are present.
-      # Writing empty files instead would make Gradle pick the release
-      # signing config with blank passwords and fail — or worse, mask
-      # the debug-signing fallback (see README, "Release signing").
-      - name: Write signing keystore (only when secrets are set)
+      # interpolated into the shell script). All four are REQUIRED:
+      # if any is missing this step fails the build before anything
+      # is built or published, so a DEBUG-signed APK (the Gradle
+      # fallback when no keystore exists — see README, "Release
+      # signing") can never be published as a release.
+      - name: Require signing secrets and write keystore
         env:
           KEY_STORE: ${{ secrets.KEY_STORE }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          if [ -n "$KEY_STORE" ] && [ -n "$KEY_STORE_PASSWORD" ] && \
-             [ -n "$KEY_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
-            printf '%s' "$KEY_STORE" | base64 --decode > app/keystore.jks
-            {
-              printf 'storePassword=%s\n' "$KEY_STORE_PASSWORD"
-              printf 'keyPassword=%s\n' "$KEY_PASSWORD"
-              printf 'keyAlias=%s\n' "$KEY_ALIAS"
-              printf 'storeFile=keystore.jks\n'
-            } > key.properties
-            echo "Release signing keystore written from secrets."
-          else
-            echo "::warning::Signing secrets not set - the release APK will be DEBUG-signed (see README). Do not publish it as an update to a properly signed install."
+          missing=""
+          [ -n "$KEY_STORE" ] || missing="$missing KEY_STORE"
+          [ -n "$KEY_STORE_PASSWORD" ] || missing="$missing KEY_STORE_PASSWORD"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing KEY_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing KEY_ALIAS"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required signing secret(s):$missing — refusing to build/publish a debug-signed release. Set the secret(s) in the repository settings and re-run."
+            exit 1
           fi
+          printf '%s' "$KEY_STORE" | base64 --decode > app/keystore.jks
+          {
+            printf 'storePassword=%s\n' "$KEY_STORE_PASSWORD"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'storeFile=keystore.jks\n'
+          } > key.properties
+          if [ ! -s app/keystore.jks ] || [ ! -s key.properties ]; then
+            echo "::error::Signing keystore/key.properties could not be written from secrets — refusing to build/publish a debug-signed release."
+            exit 1
+          fi
+          echo "Release signing keystore written from secrets."
 
       # NOTE: this step MUST run before "Build APK" so the tag can be
       # injected into the APK as versionName / versionCode.
@@ -134,13 +124,22 @@ jobs:
           echo "App version name: $APP_VERSION_NAME"
           echo "App version code: $APP_VERSION_CODE"
 
+      # Round 112 release gate: unit tests and full release lint
+      # must pass before anything is assembled or published.
+      # A failure here stops the job — no release is created.
+      - name: Run unit tests and lint (release gate)
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:lintRelease --stacktrace \
+            -PappVersionName="${APP_VERSION_NAME}" \
+            -PappVersionCode="${APP_VERSION_CODE}"
+
       - name: Build APK
         shell: bash
         run: |
           # Preserve Gradle's exit code while surfacing compiler errors as check
           # annotations. Raw job logs are not always available to PR reviewers.
           set +e
-          ./gradlew assembleRelease --stacktrace -x lint \
+          ./gradlew assembleRelease --stacktrace \
             -PappVersionName="${APP_VERSION_NAME}" \
             -PappVersionCode="${APP_VERSION_CODE}" 2>&1 | tee release-build.log
           result=${PIPESTATUS[0]}

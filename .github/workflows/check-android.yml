@@ -22,6 +22,17 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
+      # Effective validation: the committed checksum file is required
+      # and must match the wrapper jar. A missing checksum or a
+      # mismatch FAILS the check (no continue-on-error). The checksum
+      # is never regenerated from the jar being checked — that would
+      # make the check pass for any jar, including a tampered one.
+      - name: Validate Gradle Wrapper
+        timeout-minutes: 5
+        run: |
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.jar.sha256
+          (cd gradle/wrapper && sha256sum -c gradle-wrapper.jar.sha256)
       - name: Build debug and release APKs, run unit tests
         shell: bash
         run: |
