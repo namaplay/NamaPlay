@@ -7,14 +7,14 @@
 **فیلم، سریال و تلویزیون زنده روی اندروید، با رابط کاملاً فارسی و انگلیسی.**
 بدون حساب کاربری. بدون ثبت‌نام. فقط باز کنید و تماشا کنید.
 
-[![آخرین نسخه](https://img.shields.io/github/v/release/namaplay1/NamaPlay?style=flat-square&color=brightgreen)](https://github.com/namaplay1/NamaPlay/releases/latest)
-[![دانلودها](https://img.shields.io/github/downloads/namaplay1/NamaPlay/total?style=flat-square&color=brightgreen)](https://github.com/namaplay1/NamaPlay/releases)
+[![آخرین نسخه](https://img.shields.io/github/v/release/namaplay/NamaPlay?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases/latest)
+[![دانلودها](https://img.shields.io/github/downloads/namaplay/NamaPlay/total?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases)
 [![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#-نصب)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#-فناوری‌ها)
-[![Build](https://img.shields.io/github/actions/workflow/status/namaplay1/NamaPlay/check-android.yml?branch=master&style=flat-square&label=build)](https://github.com/namaplay1/NamaPlay/actions/workflows/check-android.yml)
-[![License: MIT](https://img.shields.io/github/license/namaplay1/NamaPlay?style=flat-square)](LICENSE)
+[![Build](https://img.shields.io/github/actions/workflow/status/namaplay/NamaPlay/check-android.yml?branch=master&style=flat-square&label=build)](https://github.com/namaplay/NamaPlay/actions/workflows/check-android.yml)
+[![License: MIT](https://img.shields.io/github/license/namaplay/NamaPlay?style=flat-square)](LICENSE)
 
-[**⬇️ دانلود**](https://github.com/namaplay1/NamaPlay/releases/latest) ·
+[**⬇️ دانلود**](https://github.com/namaplay/NamaPlay/releases/latest) ·
 [امکانات](#-امکانات) ·
 [تصاویر](#-تصاویر) ·
 [ساخت از سورس](#-ساخت-از-سورس) ·
@@ -126,7 +126,7 @@
 
 ## 📥 نصب
 
-1. به [**صفحهٔ Releases**](https://github.com/namaplay1/NamaPlay/releases/latest) بروید و آخرین فایل APK را دانلود کنید.
+1. به [**صفحهٔ Releases**](https://github.com/namaplay/NamaPlay/releases/latest) بروید و آخرین فایل APK را دانلود کنید.
 2. فایل را باز کنید. اگر اندروید درخواست کرد، اجازهٔ نصب از مرورگر یا فایل‌منیجر را بدهید.
 3. نصب و اجرا کنید. ثبت‌نام لازم نیست.
 
@@ -157,7 +157,7 @@
 </div>
 
 ```bash
-git clone https://github.com/namaplay1/NamaPlay.git
+git clone https://github.com/namaplay/NamaPlay.git
 cd NamaPlay
 
 # نسخهٔ دیباگ
@@ -216,7 +216,7 @@ storeFile=<path to the .jks, relative to the app/ folder>
 
 گزارش باگ، ایده و پول‌ریکوئست خوش‌آمد است.
 
-- 🐞 باگ پیدا کردید یا پیشنهادی دارید؟ [یک Issue باز کنید](https://github.com/namaplay1/NamaPlay/issues).
+- 🐞 باگ پیدا کردید یا پیشنهادی دارید؟ [یک Issue باز کنید](https://github.com/namaplay/NamaPlay/issues).
 - 🔧 می‌خواهید کد مشارکت کنید؟ ابتدا [CONTRIBUTING.md](CONTRIBUTING.md) را بخوانید.
 - 🔒 مشکل امنیتی پیدا کردید؟ لطفاً به‌جای باز کردن Issue عمومی، طبق [SECURITY.md](SECURITY.md) عمل کنید.
 

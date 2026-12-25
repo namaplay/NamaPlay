@@ -7,14 +7,14 @@
 **Movies, series and live TV on Android, with a fully Persian and English interface.**
 No account. No sign-up. Just open and watch.
 
-[![Latest release](https://img.shields.io/github/v/release/namaplay1/NamaPlay?style=flat-square&color=brightgreen)](https://github.com/namaplay1/NamaPlay/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/namaplay1/NamaPlay/total?style=flat-square&color=brightgreen)](https://github.com/namaplay1/NamaPlay/releases)
+[![Latest release](https://img.shields.io/github/v/release/namaplay/NamaPlay?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/namaplay/NamaPlay/total?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases)
 [![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#installation)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#tech-stack)
-[![Build](https://img.shields.io/github/actions/workflow/status/namaplay1/NamaPlay/check-android.yml?branch=master&style=flat-square&label=build)](https://github.com/namaplay1/NamaPlay/actions/workflows/check-android.yml)
-[![License: MIT](https://img.shields.io/github/license/namaplay1/NamaPlay?style=flat-square)](LICENSE)
+[![Build](https://img.shields.io/github/actions/workflow/status/namaplay/NamaPlay/check-android.yml?branch=master&style=flat-square&label=build)](https://github.com/namaplay/NamaPlay/actions/workflows/check-android.yml)
+[![License: MIT](https://img.shields.io/github/license/namaplay/NamaPlay?style=flat-square)](LICENSE)
 
-[**⬇️ Download**](https://github.com/namaplay1/NamaPlay/releases/latest) ·
+[**⬇️ Download**](https://github.com/namaplay/NamaPlay/releases/latest) ·
 [Features](#features) ·
 [Screenshots](#screenshots) ·
 [Build from source](#build-from-source) ·
@@ -120,7 +120,7 @@ The TV interface is built for remote-control use: sidebar navigation, clear D-pa
 
 ## Installation
 
-1. Open the [**Releases page**](https://github.com/namaplay1/NamaPlay/releases/latest) and download the latest APK.
+1. Open the [**Releases page**](https://github.com/namaplay/NamaPlay/releases/latest) and download the latest APK.
 2. Open the file. If Android asks, allow installation from your browser or file manager.
 3. Install and launch. No registration needed.
 
@@ -149,7 +149,7 @@ The source lives under `app/src/main/java/com/namaplay/app/` and is organized in
 **Prerequisites:** JDK 17 and Android SDK 36.
 
 ```bash
-git clone https://github.com/namaplay1/NamaPlay.git
+git clone https://github.com/namaplay/NamaPlay.git
 cd NamaPlay
 
 # Debug build
@@ -198,7 +198,7 @@ Without these secrets, the release workflow **fails instead of publishing** an A
 
 Bug reports, ideas and pull requests are welcome.
 
-- 🐞 Found a bug or have a suggestion? [Open an issue](https://github.com/namaplay1/NamaPlay/issues).
+- 🐞 Found a bug or have a suggestion? [Open an issue](https://github.com/namaplay/NamaPlay/issues).
 - 🔧 Want to contribute code? Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 - 🔒 Found a security problem? Please follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 

@@ -403,7 +403,7 @@ class AppUpdateRound85Test {
         // Published 2026-12-18: the single fill-in point now
         // points at the real public repository.
         assertTrue(AppUpdateConfig.isConfigured)
-        assertEquals("namaplay1", AppUpdateConfig.GITHUB_OWNER)
+        assertEquals("namaplay", AppUpdateConfig.GITHUB_OWNER)
         assertEquals("NamaPlay", AppUpdateConfig.GITHUB_REPO)
         assertEquals(
             "https://api.github.com/repos/owner/repo/releases/latest",

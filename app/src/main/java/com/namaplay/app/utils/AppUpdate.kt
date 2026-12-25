@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit
 object AppUpdateConfig {
 
     /** Jason's GitHub account (display name NamaPlay). */
-    const val GITHUB_OWNER: String = "namaplay1"
+    const val GITHUB_OWNER: String = "namaplay"
 
     /** The public NamaPlay repository name. */
     const val GITHUB_REPO: String = "NamaPlay"
