@@ -41,7 +41,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
          * the outer bound before the error/retry state shows
          * instead of an endless spinner (Bahrain report).
          */
-        internal const val LOAD_TIMEOUT_MS = 30_000L
+        internal const val LOAD_TIMEOUT_MS = 15_000L
     }
 
     private val repository = IptvRepository()
@@ -51,8 +51,6 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Mode [allChannels] belongs to; a refresh failure keeps its
      * channels, a mode change must not show the old playlist. */
     private var loadedMode: TvBrowseMode? = null
-    private var countryListJob: Job? = null
-    private var categoryListJob: Job? = null
 
     var browseMode by mutableStateOf(TvBrowseMode.PERSIAN)
         private set
@@ -264,48 +262,26 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Country picker names are built in — no network (round 124). */
+    /** Country picker names are built in — no network (round 124).
+     * Round 125: fill synchronously. The old viewModelScope.launch
+     * body ran immediately on Main before the assignment to
+     * countryListJob, so its "am I still current?" check always
+     * failed, the list stayed empty and isCountryListLoading
+     * stayed true forever — the picker spinner Jason filmed. */
     fun ensureCountryListLoaded() {
-        if (countryList.isNotEmpty() || isCountryListLoading) return
-        isCountryListLoading = true
-        countryListJob = viewModelScope.launch {
-            val self = currentCoroutineContext()[Job]
-            try {
-                val list = IptvRepository.countryNames
-                if (countryListJob !== self) return@launch
-                // Round 68, item 2: Iran heads the picker list
-                // (stable partition over the existing alphabetical
-                // order — every other country keeps its place,
-                // "International"/"Undefined" included).
-                countryList = CountryNames.iranFirst(list) { it }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Picker will show an error/retry state via empty list
-            } finally {
-                if (countryListJob === self) isCountryListLoading = false
-            }
-        }
+        if (countryList.isNotEmpty()) return
+        isCountryListLoading = false
+        countryList = CountryNames.iranFirst(
+            IptvRepository.countryNames
+        ) { it }
     }
 
-    /** Category picker names are built in — no network (round 124). */
+    /** Category picker names are built in — no network (round 124).
+     * Synchronous for the same reason as [ensureCountryListLoaded]. */
     fun ensureCategoryListLoaded() {
-        if (categoryList.isNotEmpty() || isCategoryListLoading) return
-        isCategoryListLoading = true
-        categoryListJob = viewModelScope.launch {
-            val self = currentCoroutineContext()[Job]
-            try {
-                val list = IptvRepository.categoryNames
-                if (categoryListJob !== self) return@launch
-                categoryList = list
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Picker will show an error/retry state via empty list
-            } finally {
-                if (categoryListJob === self) isCategoryListLoading = false
-            }
-        }
+        if (categoryList.isNotEmpty()) return
+        isCategoryListLoading = false
+        categoryList = IptvRepository.categoryNames
     }
 
     fun loadChannels(forceRefresh: Boolean = false) {

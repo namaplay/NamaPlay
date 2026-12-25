@@ -3625,6 +3625,17 @@ fun VideoPlayerScreen(
                     // Re-apply subtitle styling whenever the settings change so
                     // changes made in the in-player dialog are visible instantly.
                     if (playerView is PlayerView) {
+                        // Round 125: channel surfing recreates
+                        // exoPlayer (remember keys on the URL)
+                        // and releases the old one, but the
+                        // AndroidView factory runs once — without
+                        // rebinding here the view stayed attached
+                        // to the released player, so prev/next
+                        // only paused the current channel and
+                        // never showed the new one.
+                        if (playerView.player !== exoPlayer) {
+                            playerView.player = exoPlayer
+                        }
                         playerViewHolder.view = playerView
                         // Round 31: keep the chosen resize mode applied
                         // across recompositions (the factory only runs once).

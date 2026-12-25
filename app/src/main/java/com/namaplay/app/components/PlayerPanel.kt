@@ -987,6 +987,15 @@ private fun AudioTab(
                 )
             }
         )
+    }
+
+    // Round 125 (Jason): night mode gets its own card, not a
+    // row inside the volume-boost card.
+    PanelSectionLabel(
+        stringResource(R.string.player_night_mode),
+        Icons.Default.DarkMode
+    )
+    PanelCard {
         PanelToggleRow(
             icon = Icons.Default.DarkMode,
             label = stringResource(R.string.player_night_mode),

@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 
@@ -97,6 +98,28 @@ fun normalizeCardTitle(text: String): String = text
     .replace(Regex("[ \\t]+"), " ")
     .trim()
 
+
+/**
+ * Round 125: the line height a card title really needs. The
+ * typography lineHeight (20sp on a 14sp bodyMedium) is tighter
+ * than Vazirmatn's glyphs: at large app/system font sizes the
+ * unbounded title text drew past its two-line reserve and over
+ * the year/country row below it (Jason's circled screenshot).
+ * Reserve and render at max(lineHeight, 1.9 x fontSize) so
+ * the reserve always contains the glyphs, fa and en, at any
+ * font scale; the info area grows instead of overlapping.
+ */
+@Composable
+fun cardTitleLineHeight(style: TextStyle): Dp {
+    val density = LocalDensity.current
+    return with(density) {
+        maxOf(
+            style.lineHeight.toDp(),
+            style.fontSize.toDp() * 1.9f
+        )
+    }
+}
+
 /**
  * A card/list title: up to [maxLines] lines (two by default, round
  * 78 item 6), then ellipsis, laid out in the title script's own
@@ -115,6 +138,9 @@ fun CardTitleText(
     val display = normalizeCardTitle(text)
     val direction = titleScriptDirection(display)
     val titleStyle = style.copy(
+        // Round 125: render at the reserved line height (see
+        // cardTitleLineHeight) so tall glyphs stay inside it.
+        lineHeight = if (style.lineHeight.value >= style.fontSize.value * 1.9f) style.lineHeight else style.fontSize * 1.9f,
         textAlign = TextAlign.Start,
         textDirection = when (direction) {
             LayoutDirection.Rtl -> TextDirection.Rtl

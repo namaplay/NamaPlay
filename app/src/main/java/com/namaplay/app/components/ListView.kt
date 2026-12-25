@@ -259,9 +259,7 @@ fun PosterListRow(
                 // 76dp poster's 114dp height still drives the row:
                 // reserve (40dp) + meta + type + gaps stays under
                 // it at fontScale 1.0. See CardTitleText.kt.
-                val titleLineHeight = with(LocalDensity.current) {
-                    MaterialTheme.typography.titleSmall.lineHeight.toDp()
-                }
+                val titleLineHeight = cardTitleLineHeight(MaterialTheme.typography.titleSmall)
                 CardTitleReserve(lineHeight = titleLineHeight) { titleModifier ->
                     CardTitleText(displayTitle,
                         style = MaterialTheme.typography.titleSmall,

@@ -414,8 +414,8 @@ fun CompactPosterCard(
     // line heights, so the uniform-height guarantee of round 11 holds for
     // either style (a caller-passed titleStyle still drives the reserve).
     val resolvedTitleStyle = titleStyle ?: typography.bodyMedium
-    val titleLineHeight = with(LocalDensity.current) { resolvedTitleStyle.lineHeight.toDp() }
-    val yearLineHeight = with(LocalDensity.current) { typography.labelSmall.lineHeight.toDp() }
+    val titleLineHeight = cardTitleLineHeight(resolvedTitleStyle)
+    val yearLineHeight = cardTitleLineHeight(typography.labelSmall)
     val infoHeight = titleLineHeight * 2 + 2.dp + yearLineHeight
     // Title language (Settings): Persian title when the provider supplies one.
     val displayTitle = TitleLanguage.displayTitle(TitleLanguage.usePersianTitles(), title, faTitle)
@@ -784,8 +784,8 @@ fun CompactPosterPlaceholder(
     // title), so the grid does not jump when a card loads — for
     // one-line and two-line titles alike.
     val typography = MaterialTheme.typography
-    val titleLineHeight = with(LocalDensity.current) { typography.bodyMedium.lineHeight.toDp() }
-    val yearLineHeight = with(LocalDensity.current) { typography.labelSmall.lineHeight.toDp() }
+    val titleLineHeight = cardTitleLineHeight(typography.bodyMedium)
+    val yearLineHeight = cardTitleLineHeight(typography.labelSmall)
     val infoHeight = titleLineHeight * 2 + 2.dp + yearLineHeight
     val cardShape = RoundedCornerShape(LargeCardCornerRadius)
     val posterShape = RoundedCornerShape(

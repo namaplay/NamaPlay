@@ -51,7 +51,7 @@ class LiveTvLoadingRound122Test {
         val vm = source(
             "app/src/main/java/com/namaplay/app/ui/tv/LiveTvViewModel.kt"
         )
-        assertTrue(vm.contains("LOAD_TIMEOUT_MS = 30_000L"))
+        assertTrue(vm.contains("LOAD_TIMEOUT_MS = 15_000L"))
         assertTrue(
             vm.split("withTimeoutOrNull(LOAD_TIMEOUT_MS)").size - 1 >= 1
         )

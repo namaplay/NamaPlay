@@ -57,9 +57,9 @@ class LiveTvRound124Test {
         val repo = source(
             "src/main/java/com/namaplay/app/data/repository/IptvRepository.kt"
         )
-        assertTrue(repo.contains(".connectTimeout(10, TimeUnit.SECONDS)"))
-        assertTrue(repo.contains(".readTimeout(12, TimeUnit.SECONDS)"))
-        assertTrue(repo.contains(".callTimeout(25, TimeUnit.SECONDS)"))
+        assertTrue(repo.contains(".connectTimeout(6, TimeUnit.SECONDS)"))
+        assertTrue(repo.contains(".readTimeout(8, TimeUnit.SECONDS)"))
+        assertTrue(repo.contains(".callTimeout(12, TimeUnit.SECONDS)"))
     }
 
     @Test

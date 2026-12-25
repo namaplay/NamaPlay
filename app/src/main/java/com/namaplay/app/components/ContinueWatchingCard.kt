@@ -160,9 +160,7 @@ fun ContinueWatchingCard(
     // with the font scale), so one-line and two-line Continue Watching
     // cards have identical height. There is no year row on this card, so
     // no year spacer is added — the reserve is the title only.
-    val titleLineHeight = with(LocalDensity.current) {
-        MaterialTheme.typography.bodySmall.lineHeight.toDp()
-    }
+    val titleLineHeight = cardTitleLineHeight(MaterialTheme.typography.bodySmall)
     val favoriteScope = rememberCoroutineScope()
     var menuOpen by remember(entry.key) { mutableStateOf(false) }
     var confirmRemove by remember(entry.key) { mutableStateOf(false) }

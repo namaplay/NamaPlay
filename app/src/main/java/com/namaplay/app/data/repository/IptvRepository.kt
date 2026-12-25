@@ -8,7 +8,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.supervisorScope
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
@@ -66,6 +67,27 @@ class IptvRepository {
         /** Small per-category playlist. */
         fun categoryPlaylistUrl(category: String): String =
             "$BASE_URL/categories/${category.lowercase()}.m3u"
+
+        /**
+         * Round 125: the same generated playlist on three hosts.
+         * iptv-org.github.io is slow/blocked on Jason's network
+         * (Persian list and pickers spun forever), so the fetch
+         * races the Pages host against the jsDelivr and raw
+         * GitHub mirrors of the gh-pages branch and takes the
+         * first answer. Paths verified on gh-pages 2026-12-25:
+         * languages/, countries/, categories/ at branch root.
+         */
+        internal fun playlistMirrorUrls(playlistUrl: String): List<String> {
+            if (!playlistUrl.startsWith("$BASE_URL/")) {
+                return listOf(playlistUrl)
+            }
+            val path = playlistUrl.removePrefix("$BASE_URL/")
+            return listOf(
+                playlistUrl,
+                "https://cdn.jsdelivr.net/gh/iptv-org/iptv@gh-pages/$path",
+                "https://raw.githubusercontent.com/iptv-org/iptv/gh-pages/$path"
+            )
+        }
 
         /** Picker names, built in: opening a picker needs no network. */
         val countryNames: List<String> by lazy {
@@ -254,11 +276,11 @@ class IptvRepository {
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         // Whole-call budget: a drip-feeding server must not hold a
         // playlist load (and its spinner) open indefinitely.
-        .callTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -296,33 +318,60 @@ class IptvRepository {
         }
 
     private suspend fun fetchChannels(playlistUrl: String): List<TvChannel> {
-        return withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url(playlistUrl)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) $appUserAgent")
-                .build()
-            // Round 65, item 2: same shared retry policy as the
-            // catalogue (transient timeout/reset/408/429/5xx retry
-            // with backoff, genuine 4xx fails at once, cancellation
-            // never surfaces as an error and really cancels the
-            // download). Parsing stays outside the retry.
-            val body = retryTransientNetwork {
-                val result = client.newCall(request).executeCancellableBodyString()
-                if (result.code !in 200..299) {
-                    throw HttpStatusException(result.code, result.retryAfterMs)
+        // Round 125: race the mirrors, first success wins, the
+        // rest are cancelled. No retryTransientNetwork here:
+        // its 30s budget let a 25s call start a second and
+        // third attempt, so one load could spin past 75s and
+        // Retry just rejoined the same stuck fetch. One bounded
+        // 12s attempt per mirror, in parallel, is the budget.
+        val channels = supervisorScope {
+            val pending = playlistMirrorUrls(playlistUrl)
+                .map { url ->
+                    async(Dispatchers.IO) {
+                        runCatching { fetchOne(url) }
+                    }
                 }
-                result.body?.takeIf { it.isNotBlank() }
-                    ?: throw java.io.IOException("Empty playlist response")
+                .toMutableList()
+            var lastError: Throwable? = null
+            var result: List<TvChannel>? = null
+            while (pending.isNotEmpty() && result == null) {
+                val (done, outcome) = select {
+                    pending.forEach { deferred ->
+                        deferred.onAwait { deferred to it }
+                    }
+                }
+                pending.remove(done)
+                outcome.onSuccess { result = it }
+                    .onFailure { lastError = it }
             }
-            // Parsing stays on IO (this withContext), never
-            // the main thread: index playlists are megabytes.
-            val channels = parseM3u(body)
-            if (channels.isNotEmpty()) {
-                cache[playlistUrl] =
-                    System.currentTimeMillis() to channels
-            }
-            channels
+            pending.forEach { it.cancel() }
+            result ?: throw (lastError
+                ?: java.io.IOException("Playlist load failed"))
         }
+        if (channels.isNotEmpty()) {
+            cache[playlistUrl] =
+                System.currentTimeMillis() to channels
+        }
+        return channels
+    }
+
+    private suspend fun fetchOne(url: String): List<TvChannel> {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) $appUserAgent")
+            .build()
+        val result = client.newCall(request).executeCancellableBodyString()
+        if (result.code !in 200..299) {
+            throw HttpStatusException(result.code, result.retryAfterMs)
+        }
+        val body = result.body?.takeIf { it.isNotBlank() }
+            ?: throw java.io.IOException("Empty playlist response")
+        // Parsing on the IO thread this runs on, never main.
+        val channels = parseM3u(body)
+        if (channels.isEmpty()) {
+            throw java.io.IOException("Playlist had no channels")
+        }
+        return channels
     }
 
     /**
