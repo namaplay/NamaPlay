@@ -62,7 +62,7 @@ class PlayerRound115Test {
         val player = player()
         // Big value, - slider + row, one scrollable preset row.
         // Round 118: compact wide dialog, headlineMedium value.
-        assertTrue(player.contains("headlineMedium"))
+        assertTrue(player.contains("headlineSmall"))
         assertTrue(player.contains("steps = 14"))
         assertTrue(player.contains(".horizontalScroll(presetScroll)"))
         assertFalse(player.contains("PLAYER_SPEED_PRESETS.chunked"))
