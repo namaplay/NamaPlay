@@ -37,7 +37,7 @@ The Persian interface is a first-class part of the app, not an afterthought: it 
 | 📱 **Platforms** | Android 7.0+ phones and tablets, plus Android TV |
 | 🌐 **Languages** | Persian and English |
 | 👤 **Account** | Not required |
-| 💾 **Your data** | Favorites, playlists, history and settings stay on your device |
+| 💾 **Your data** | Bookmarks, playlists, history, downloads and settings stay on your device |
 | 📄 **License** | MIT |
 
 ## 🤖 How this project was built
@@ -65,10 +65,10 @@ independent review, bug reports and corrections are genuinely welcome.
 <p align="center"><sub>Home · Explore · Details</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/favourites.jpg" alt="Favourites" width="32%">
+  <img src="docs/screenshots/favourites.jpg" alt="Bookmarks" width="32%">
   <img src="docs/screenshots/settings.jpg" alt="Settings" width="32%">
 </p>
-<p align="center"><sub>Favourites · Settings</sub></p>
+<p align="center"><sub>Bookmarks · Settings</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/player.jpg" alt="NamaPlay video player" width="100%">
@@ -84,21 +84,23 @@ independent review, bug reports and corrections are genuinely welcome.
 - Filter and sort by genre, country, network, actor, director, year and rating
 - Curated collections that group related titles
 - Rich **detail pages**: poster, rating, country, cast and crew, similar titles and the full season and episode list for series
-- **Live TV** organized by category and country, searchable, with channel favorites
+- **Live TV** organized by Persian channels, category and country, searchable, with channel bookmarks
 
 ### ▶️ Playback
 
 - Powered by **Media3 ExoPlayer** (HLS and DASH supported)
-- Quality options for both streaming and downloading
-- Customizable subtitles: size, text and background color, outline and position
-- Open links in an **external player** (such as VLC), a browser or a download manager
-- **Continue Watching** remembers your position, including the episode for series
+- Redesigned player panel with **Quality, Audio, Subtitle and Playback** tabs, an episode list for series, previous/next episode, sleep timer, picture-in-picture, playback speed and quick-seek controls
+- Customizable subtitles: size, text and background color, outline, position, delay, encoding and uploaded subtitle files
+- Open links in an **external player** (such as VLC, MX Player or KMPlayer when installed), a browser or a download manager
+- **Continue Watching** remembers your position, including the episode for series; **Last Watched** can be filtered to all titles, movies or series, with watched percentage and finished state
 - **New-episode alerts** for followed series, checked locally on your device. No account or push service involved
+- Live TV playback shows the channel name and hides controls that do not apply to a live stream
 
-### ❤️ Library and backup
+### 🔖 Bookmarks, downloads and backup
 
-- Favorites with **custom playlists**, manual reordering and multi-select
-- **Backup and restore** of favorites, playlists, Live TV favorites and settings, with optional password protection
+- **Bookmarks** with **custom playlists**, manual reordering, search, sorting and multi-select
+- **In-app downloads** for movies and episodes: background progress with notifications, pause, resume, retry, segmented connections, Wi-Fi-only option, offline details and playback, and files saved under `Download/NamaPlay`
+- **Backup and restore** of bookmarks, playlists, Live TV bookmarks and settings, with optional password protection; automatic backups are kept on the device
 - Optional **app lock** using biometrics or your device credential
 
 ### 🎨 Personalization
@@ -188,7 +190,7 @@ The GitHub Actions workflow (`.github/workflows/build-release.yml`) recreates th
 | `KEY_PASSWORD` | Key password |
 | `KEY_ALIAS` | Key alias |
 
-Without these secrets, the release build falls back to the debug signing key so a fresh clone still compiles. A debug-signed APK **cannot update** a properly signed installation and **must not be published** as a release. The workflow log records which signing path was used.
+Without these secrets, the release workflow **fails instead of publishing** an APK signed with the wrong key, so a published release can always update the previous one.
 
 </details>
 

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * ViewModel for the Live TV section.
@@ -32,6 +33,20 @@ import kotlinx.coroutines.launch
  *  - FAVORITES: channels the user starred (stored on device)
  */
 class LiveTvViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        /**
+         * Round 123: the spinner budget. A cold country/category
+         * playlist is a multi-megabyte download whose call
+         * timeout alone is 90s, so a slow network left the
+         * loading spinner up for over a minute with no way out
+         * (Bahrain report). After this long the load surfaces
+         * the error/retry state instead; the shared fetch keeps
+         * running in the background and fills the cache, so
+         * Retry (or reopening the picker) is then instant.
+         */
+        internal const val LOAD_TIMEOUT_MS = 30_000L
+    }
+
     private val repository = IptvRepository()
     private var loadJob: Job? = null
     private var loadGeneration = 0
@@ -257,7 +272,9 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         countryListJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
             try {
-                val list = repository.getChannels(IptvRepository.COUNTRY_PLAYLIST_URL)
+                val list = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                    repository.getChannels(IptvRepository.COUNTRY_PLAYLIST_URL)
+                } ?: return@launch
                 if (countryListJob !== self) return@launch
                 // Round 68, item 2: Iran heads the picker list
                 // (stable partition over the existing alphabetical
@@ -288,7 +305,9 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         categoryListJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
             try {
-                val list = repository.getChannels(IptvRepository.CATEGORY_PLAYLIST_URL)
+                val list = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                    repository.getChannels(IptvRepository.CATEGORY_PLAYLIST_URL)
+                } ?: return@launch
                 if (categoryListJob !== self) return@launch
                 categoryList = list.asSequence()
                     .flatMap { it.group.split(';').asSequence() }
@@ -333,7 +352,9 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                     TvBrowseMode.CATEGORY -> IptvRepository.CATEGORY_PLAYLIST_URL
                     TvBrowseMode.FAVORITES -> IptvRepository.PERSIAN_PLAYLIST_URL // unreachable
                 }
-                val result = repository.getChannels(url, forceRefresh)
+                val result = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                    repository.getChannels(url, forceRefresh)
+                } ?: throw java.io.IOException("Playlist load timed out")
                 // Superseded (mode switch / retry) while fetching: the
                 // newer job owns the state now.
                 if (loadJob !== self || generation != loadGeneration) return@launch

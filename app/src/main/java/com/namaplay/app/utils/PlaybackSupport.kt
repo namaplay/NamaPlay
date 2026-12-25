@@ -38,7 +38,11 @@ internal object PlaybackSupport {
     fun shouldAutoRetry(errorCode: Int, httpStatus: Int?): Boolean = when (errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        PlaybackException.ERROR_CODE_TIMEOUT -> true
+        PlaybackException.ERROR_CODE_TIMEOUT,
+        // Round 123: a long Live TV pause falls behind the
+        // live window; re-preparing rejoins the live edge
+        // (prepareMediaAgain), so this recovers by itself.
+        PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> true
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
             httpStatus == 408 || httpStatus == 429 || (httpStatus != null && httpStatus >= 500)
         else -> false // Not-found, denied, cleartext, decoding/format errors need user action.

@@ -44,4 +44,29 @@ class LiveTvLoadingRound122Test {
                 vm.indexOf("loadJob = viewModelScope.launch")
         )
     }
+
+    @Test fun spinnerBudgetAndBufferingWatchdog() {
+        // Round 123: playlist spinner bounded, error/retry
+        // after the budget; shared fetch keeps filling cache.
+        val vm = source(
+            "app/src/main/java/com/namaplay/app/ui/tv/LiveTvViewModel.kt"
+        )
+        assertTrue(vm.contains("LOAD_TIMEOUT_MS = 30_000L"))
+        assertTrue(
+            vm.split("withTimeoutOrNull(LOAD_TIMEOUT_MS)").size - 1 >= 3
+        )
+        // Dead stream buffering forever becomes a timeout
+        // error the bounded auto-retry handles.
+        val activity = source(
+            "app/src/main/java/com/namaplay/app/VideoPlayerActivity.kt"
+        )
+        assertTrue(activity.contains("Buffering timed out"))
+        assertTrue(activity.contains("!player.isCurrentMediaItemLive"))
+        val support = source(
+            "app/src/main/java/com/namaplay/app/utils/PlaybackSupport.kt"
+        )
+        assertTrue(
+            support.contains("ERROR_CODE_BEHIND_LIVE_WINDOW")
+        )
+    }
 }

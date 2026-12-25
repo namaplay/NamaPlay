@@ -449,7 +449,8 @@ fun LiveTvScreen(
                                     context = context,
                                     videoUrl = channel.url,
                                     userAgent = channel.userAgent,
-                                    referer = channel.referer
+                                    referer = channel.referer,
+                                    channelName = channel.name
                                 )
                             }
                         )

@@ -407,7 +407,8 @@ fun HomeScreen(
                                 onClick = {
                                     VideoPlayerActivity.startLiveTv(
                                         context, channel.url,
-                                        channel.userAgent, channel.referer
+                                        channel.userAgent, channel.referer,
+                                        channelName = channel.name
                                     )
                                 }
                             )

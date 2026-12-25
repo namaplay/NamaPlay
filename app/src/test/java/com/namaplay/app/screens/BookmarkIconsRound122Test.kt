@@ -123,6 +123,17 @@ class BookmarkIconsRound122Test {
         assertTrue(activity.contains("EXTRA_IS_LIVE_TV"))
         assertTrue(activity.contains("putExtra(EXTRA_IS_LIVE_TV, true)"))
         assertTrue(activity.contains("isLiveTv = isLiveTv"))
+        // Round 123: channel name reaches the player header
+        // title from every Live TV entry point.
+        assertTrue(activity.contains("putExtra(EXTRA_TITLE, channelName)"))
+        for (caller in listOf(
+            "app/src/main/java/com/namaplay/app/screens/LiveTvScreen.kt",
+            "app/src/main/java/com/namaplay/app/screens/HomeScreen.kt",
+            "app/src/main/java/com/namaplay/app/screens/TvLiveTvContent.kt"
+        )) {
+            assertTrue(caller, sourceText(caller)
+                .contains("channelName = channel.name"))
+        }
         // Kept surfaces stay present and ungated by live.
         for (marker in listOf(
             "captureScreenshot()",

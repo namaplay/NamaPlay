@@ -267,7 +267,8 @@ internal fun TvLiveTvContent(
                         isFavorite = viewModel.favoriteKeys.contains(channel.favoriteKey),
                         onToggleFavorite = { viewModel.toggleFavorite(channel) },
                         onClick = { VideoPlayerActivity.startLiveTv(context, channel.url,
-                            channel.userAgent, channel.referer) })
+                            channel.userAgent, channel.referer,
+                            channelName = channel.name) })
                 }
                 }
             }

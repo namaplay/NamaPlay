@@ -405,10 +405,20 @@ class VideoPlayerActivity : FragmentActivity() {
          * Starts the player for a live TV stream, optionally with the custom
          * HTTP User-Agent / Referer headers required by some IPTV streams.
          */
-        fun startLiveTv(context: Context, videoUrl: String, userAgent: String? = null, referer: String? = null) {
+        fun startLiveTv(
+            context: Context, videoUrl: String,
+            userAgent: String? = null, referer: String? = null,
+            channelName: String? = null
+        ) {
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                 putExtra(EXTRA_VIDEO_URL, videoUrl)
                 putExtra(EXTRA_IS_LIVE_TV, true)
+                // Round 123: the channel name is the player
+                // header title (displayTitle), like a movie or
+                // series title. Display only — no playbackEntry
+                // is created for Live TV, so no history record.
+                if (!channelName.isNullOrBlank())
+                    putExtra(EXTRA_TITLE, channelName)
                 if (!userAgent.isNullOrBlank()) putExtra(EXTRA_USER_AGENT, userAgent)
                 if (!referer.isNullOrBlank()) putExtra(EXTRA_REFERER, referer)
             }
@@ -1316,8 +1326,15 @@ private fun playbackErrorMessage(context: Context, error: PlaybackException): St
 
 private fun prepareMediaAgain(player: ExoPlayer, item: MediaItem) {
     // Do not seek into an unseekable live stream, or into a failed initial load.
+    // Round 123: a live item never resumes at the paused
+    // position on re-prepare — after a long pause that point
+    // is behind the live window and fails again; TIME_UNSET
+    // rejoins at the live edge. Short pauses never reach
+    // here: they just flip playWhenReady and continue from
+    // the paused point inside the window.
     val resumeAt = player.currentPosition.takeIf {
-        it > 0L && player.isCurrentMediaItemSeekable
+        it > 0L && player.isCurrentMediaItemSeekable &&
+            !player.isCurrentMediaItemLive
     } ?: C.TIME_UNSET
     player.setMediaItem(item, resumeAt)
     player.prepare()
@@ -2584,6 +2601,35 @@ fun VideoPlayerScreen(
                 isRetrying = false
                 showControls = true
                 player.stop()
+            }
+        }
+    }
+
+    // Round 123: a stream that connects but never delivers
+    // playable media (dead Live TV channel) sat in
+    // STATE_BUFFERING forever — no error ever fired, so the
+    // spinner never gave way to retry. Continuous buffering
+    // with play intent for 30s becomes a timeout error,
+    // which the bounded auto-retry above then handles; when
+    // retries are exhausted the error panel shows instead.
+    LaunchedEffect(isBuffering, playerError, isPlaying, playerForeground) {
+        if (!isBuffering || playerError != null || !isPlaying ||
+            !playerForeground
+        ) {
+            return@LaunchedEffect
+        }
+        delay(30_000L)
+        if (isBuffering && playerError == null && isPlaying) {
+            isBuffering = false
+            isRetrying =
+                autoRetryCount < PlaybackSupport.MAX_AUTO_RETRIES
+            playerError = PlaybackException(
+                "Buffering timed out", null,
+                PlaybackException.ERROR_CODE_TIMEOUT
+            )
+            showControls = true
+            if (!isRetrying) {
+                try { exoPlayer?.stop() } catch (_: Exception) { }
             }
         }
     }
