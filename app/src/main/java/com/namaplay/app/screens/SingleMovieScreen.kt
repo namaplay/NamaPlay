@@ -393,6 +393,21 @@ fun MovieDetailsContent(
     // TV keeps the inline section — a bottom sheet has no D-pad focus
     // model (same reason GenreSelector keeps the dropdown on TV).
     var linksSheetMode by remember(movie.id) { mutableStateOf<LinksSheetMode?>(null) }
+    // Latest non-trailer playback record of this movie, for the
+    // watched percent / finished line in the links sheet (and the
+    // TV inline section) — episodes already show theirs per row.
+    // Reloaded whenever the sheet opens, so returning from the
+    // player shows the fresh position.
+    var movieHistory by remember(movie.id) {
+        mutableStateOf<com.namaplay.app.data.model.PlaybackRecord?>(null)
+    }
+    LaunchedEffect(movie.id, linksSheetMode) {
+        movieHistory = withContext(Dispatchers.IO) {
+            StorageUtils.loadPlaybackHistory(context)
+                .filter { it.type == "movie" && it.contentId == movie.id && !it.isTrailer }
+                .maxByOrNull { it.updatedAt }
+        }
+    }
     val isTv = DeviceUtils.isTv(context)
     val hasLinks = remember(movie.sources) {
         MovieSourceGroups.allSources(MovieSourceGroups.forMovie(movie.sources)).isNotEmpty()
@@ -401,6 +416,7 @@ fun MovieDetailsContent(
         MovieLinksBottomSheet(
             movie = movie,
             mode = mode,
+            history = movieHistory,
             onSourceClick = { source ->
                 selectedSource = source
                 showSourceDialog = true
@@ -990,6 +1006,7 @@ fun MovieDetailsContent(
         if (isTv) {
             MovieLinksSection(
                 movie = movie,
+                history = movieHistory,
                 onSourceClick = { source ->
                     selectedSource = source
                     showSourceDialog = true

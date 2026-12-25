@@ -218,6 +218,7 @@ private fun LinksSheetHeader(
 fun MovieLinksBottomSheet(
     movie: Movie,
     mode: LinksSheetMode,
+    history: PlaybackRecord? = null,
     onSourceClick: (Source) -> Unit,
     onDownloadSources: (List<Source>) -> Unit,
     onDismissRequest: () -> Unit
@@ -263,7 +264,8 @@ fun MovieLinksBottomSheet(
                     else { source -> onDownloadSources(listOf(source)) },
                     onDownloadSources = onDownloadSources,
                     showTitle = false,
-                    showDownloadAll = mode == LinksSheetMode.Download
+                    showDownloadAll = mode == LinksSheetMode.Download,
+                    history = history
                 )
             }
         }

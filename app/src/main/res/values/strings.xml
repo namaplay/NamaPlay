@@ -1097,7 +1097,7 @@
     <string name="player_quick_seek">Quick seek (double tap)</string>
     <string name="player_quick_seek_desc">Double-tap the sides to jump</string>
     <string name="player_quick_seek_icons">Back / forward seek icons</string>
-    <string name="player_quick_seek_icons_desc">Keep both icons with the player controls; a double tap always shows the tapped side</string>
+    <string name="player_quick_seek_icons_desc">Keep both icons with the player controls</string>
     <string name="player_speed_decrease">Slower</string>
     <string name="player_speed_increase">Faster</string>
     <string name="player_controls_opacity">Controls opacity</string>

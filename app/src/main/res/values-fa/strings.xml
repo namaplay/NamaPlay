@@ -1088,7 +1088,7 @@
     <string name="player_quick_seek">پرش سریع (دوبار ضربه)</string>
     <string name="player_quick_seek_desc">با دوبار ضربه به طرفین جلو/عقب بروید</string>
     <string name="player_quick_seek_icons">آیکون‌های عقب / جلو</string>
-    <string name="player_quick_seek_icons_desc">هر دو آیکون همراه کنترل‌های پخش‌کننده بمانند؛ دوبار ضربه همیشه سمت انتخاب‌شده را نشان می‌دهد</string>
+    <string name="player_quick_seek_icons_desc">هر دو آیکون همراه کنترل‌های پخش‌کننده بمانند</string>
     <string name="player_speed_decrease">آهسته‌تر</string>
     <string name="player_speed_increase">سریع‌تر</string>
     <string name="player_controls_opacity">شفافیت کنترل‌ها</string>

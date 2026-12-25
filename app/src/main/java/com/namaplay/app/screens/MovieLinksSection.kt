@@ -43,12 +43,16 @@ import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.components.MediaLinkArrow
 import com.namaplay.app.components.MediaLinkBadge
 import com.namaplay.app.components.settingsFocusBorder
+import com.namaplay.app.components.ModernProgressBar
 import com.namaplay.app.data.model.Movie
+import com.namaplay.app.data.model.PlaybackRecord
+import com.namaplay.app.formatTime
 import com.namaplay.app.data.model.MovieSourceGroups
 import com.namaplay.app.data.model.Source
 import com.namaplay.app.utils.CacheUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.formatQuality
+import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
 import androidx.compose.material.icons.filled.Link
 
@@ -61,7 +65,11 @@ fun MovieLinksSection(
     // mode the "choose a link to download" action belongs to the
     // Download sheet, not the Watch one. Both default to the old
     // inline behaviour.
-    showTitle: Boolean = true, showDownloadAll: Boolean = true
+    showTitle: Boolean = true, showDownloadAll: Boolean = true,
+    // Watched state of the movie itself (latest non-trailer
+    // record), shown once above the links like an episode row
+    // shows its own — percent watched / finished / remaining.
+    history: PlaybackRecord? = null
 ) {
     val groups = remember(movie.sources) { MovieSourceGroups.forMovie(movie.sources) }
     val playable = remember(groups) { MovieSourceGroups.allSources(groups) }
@@ -80,6 +88,30 @@ fun MovieLinksSection(
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface)
             }
+        }
+        if (history != null && history.durationMs > 0L) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ModernProgressBar(progress = history.progress, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(R.string.history_progress, (history.progress * 100).toInt())
+                        .localizeDigits(language),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(if (history.isFinished) stringResource(R.string.history_finished)
+                        else stringResource(R.string.history_remaining, formatTime(history.remainingMs))
+                            .localizeDigits(language),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+        } else if (history?.isFinished == true) {
+            Text(stringResource(R.string.history_finished), color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodySmall)
+        } else if (history != null && history.positionMs > 0L) {
+            Text(stringResource(R.string.history_position, formatTime(history.positionMs))
+                .localizeDigits(language),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
         }
         if (showDownloadAll) {
             val interaction = remember { MutableInteractionSource() }
