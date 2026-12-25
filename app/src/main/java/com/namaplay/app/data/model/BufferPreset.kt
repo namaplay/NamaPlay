@@ -42,7 +42,7 @@ import kotlinx.serialization.encoding.Encoder
 // version, a hand-edited file) decodes as DEFAULT instead of
 // failing the WHOLE backup import / discarding all player settings.
 @Serializable(with = BufferPresetSerializer::class)
-@OptIn(androidx.media3.common.util.UnstableApi::class)
+@androidx.media3.common.util.UnstableApi
 enum class BufferPreset(
     val minBufferMs: Int,
     val maxBufferMs: Int,
