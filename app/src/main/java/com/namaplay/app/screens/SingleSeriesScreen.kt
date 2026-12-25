@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import com.namaplay.app.downloads.DownloadCatalogueRef
+import com.namaplay.app.downloads.MEDIA_TYPE_SERIES
 import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import com.namaplay.app.ui.theme.GlassCard as Card
@@ -123,7 +125,6 @@ import com.namaplay.app.components.settingsFocusBorder
 import com.namaplay.app.components.DescriptionDetailsSection
 import com.namaplay.app.components.tvFocusBorder
 import com.namaplay.app.data.model.FavoriteItem
-import com.namaplay.app.data.model.MediaSourceSelection
 import com.namaplay.app.data.model.formatDuration
 import com.namaplay.app.data.model.Episode
 import com.namaplay.app.data.model.EpisodeId
@@ -135,6 +136,12 @@ import com.namaplay.app.data.model.Series
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.EpisodeLinkGroups
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.data.model.detailsSearchQueries
+import com.namaplay.app.data.model.isDetailsStub
+import com.namaplay.app.data.model.matchDetailsPoster
+import com.namaplay.app.data.model.toSeries
+import com.namaplay.app.data.model.toSeriesStub
+import com.namaplay.app.data.repository.SearchRepository
 import com.namaplay.app.data.repository.SeriesRepository
 import com.namaplay.app.data.repository.countLogicalSeasonsAndEpisodes
 import com.namaplay.app.data.repository.embeddedQualitySizePairs
@@ -154,6 +161,7 @@ import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.formatDurationText
 import com.namaplay.app.utils.formatYear
+import com.namaplay.app.utils.formatQuality
 import com.namaplay.app.utils.isNullLiteral
 import com.namaplay.app.utils.localizeDigits
 import kotlinx.coroutines.Dispatchers
@@ -193,6 +201,13 @@ fun SingleSeriesScreen(
     var showEpisodeSourceDialog by remember { mutableStateOf(false) }
     var showDownloadMenu by remember { mutableStateOf(false) }
     var downloadSources by remember { mutableStateOf<List<Source>>(emptyList()) }
+    // Round 100: the episode being downloaded, for the Downloads
+    // section (series + season/episode title, episode/series poster).
+    var downloadTitle by remember { mutableStateOf("") }
+    var downloadPosterUrl by remember { mutableStateOf<String?>(null) }
+    var downloadCatalogueRef by remember {
+        mutableStateOf<DownloadCatalogueRef?>(null)
+    }
     var linkSelection by remember(seriesId) {
         mutableStateOf(StorageUtils.loadSeriesLinkSelection(context, seriesId))
     }
@@ -211,8 +226,26 @@ fun SingleSeriesScreen(
         // Round 60, item 5: the file/followed reads run on IO, never
         // synchronously on the main thread inside the enter
         // transition; a cache hit skips them entirely.
-        val loaded = series ?: withContext(Dispatchers.IO) {
+        // Round 113, item 1: same general fallback as
+        // SingleMovieScreen — id-only entries (Continue Watching /
+        // Last Watched, downloads, followed list, notifications)
+        // publish nothing, and the bounded details cache prunes.
+        // File, then favourite (full record), then playback
+        // history, then the followed record, each shown at once;
+        // a stub is then refreshed from the catalogue by title
+        // (same id) and re-seeds the cache. The followed stub is
+        // no longer saved to the details file: saved, it shadowed
+        // the real record forever (empty description, no sizes).
+        var loaded = series ?: withContext(Dispatchers.IO) {
             StorageUtils.loadSeriesFromFile(context, seriesId)
+                ?: StorageUtils.loadAllFavorites(context)
+                    .firstOrNull { it.id == seriesId && it.type == "series" }
+                    ?.toSeries()
+                    ?.also { StorageUtils.saveSeriesToFile(context, it) }
+                ?: StorageUtils.loadPlaybackHistory(context)
+                    .filter { it.type == "series" && it.contentId == seriesId }
+                    .maxByOrNull { it.updatedAt }
+                    ?.toSeriesStub()
                 ?: FollowedSeriesStore.loadAll(context)
                     .firstOrNull { it.seriesId == seriesId }
                     ?.let { followed ->
@@ -230,14 +263,36 @@ fun SingleSeriesScreen(
                             genres = emptyList(),
                             country = emptyList(),
                             faTitle = followed.faTitle
-                        ).also { StorageUtils.saveSeriesToFile(context, it) }
+                        )
                     }
         }
         series = loaded
-        isLoadingSeries = false
+        if (loaded != null) isLoadingSeries = false
         // Round 13: the series description carries the per-quality file
         // sizes ("حجم:" line) that episode sources get.
         seasonsViewModel.loadSeasons(seriesId, loaded?.description)
+        if (loaded == null || loaded.isDetailsStub()) {
+            for (query in detailsSearchQueries(loaded?.title, loaded?.faTitle)) {
+                val found = try {
+                    matchDetailsPoster(
+                        SearchRepository(context).search(query).posters,
+                        seriesId, "series"
+                    )?.toSeries()
+                } catch (_: Exception) {
+                    null // Offline / server down: keep the stub.
+                }
+                if (found != null) {
+                    StorageUtils.saveSeriesToFile(context, found)
+                    loaded = found
+                    series = found
+                    // Reload with the real description so episode
+                    // sizes attach (round 13 line above).
+                    seasonsViewModel.loadSeasons(seriesId, found.description)
+                    break
+                }
+            }
+        }
+        isLoadingSeries = false
     }
     // Focus the new back control when the initial loading layout is replaced.
     val focusRegistry = LocalTvFocusRegistry.current
@@ -351,14 +406,47 @@ fun SingleSeriesScreen(
                 )
             },
             showDownloadAndCopy = false,
-            showPlayOptions = true
+            showPlayOptions = true,
+            downloadTitle = episodeDownloadTitle(
+                seriesTitle = TitleLanguage.displayTitle(
+                    TitleLanguage.usePersianTitles(),
+                    series!!.title, series!!.faTitle
+                ),
+                seasonTitle = selectedSeason.title,
+                episodeTitle = selectedEpisode!!.title
+            ),
+            downloadPosterUrl = selectedEpisode!!.image
+                .ifBlank { series!!.image },
+            downloadCatalogueRef = DownloadCatalogueRef(
+                mediaType = MEDIA_TYPE_SERIES,
+                contentId = series!!.id,
+                seasonId = selectedSeason.id,
+                episodeId = selectedEpisode!!.id,
+                title = series!!.title,
+                faTitle = series!!.faTitle,
+                seasonTitle = selectedSeason.title,
+                episodeTitle = selectedEpisode!!.title
+            ),
+            onOpenDownloads = {
+                navController?.navigate("downloads") {
+                    launchSingleTop = true
+                }
+            }
         )
     }
-    
+
     // Download menu
     if (showDownloadMenu && downloadSources.isNotEmpty()) {
         DownloadMenu(
             sources = downloadSources,
+            title = downloadTitle,
+            posterUrl = downloadPosterUrl,
+            catalogueRef = downloadCatalogueRef,
+            onOpenDownloads = {
+                navController?.navigate("downloads") {
+                    launchSingleTop = true
+                }
+            },
             onDismiss = { showDownloadMenu = false }
         )
     }
@@ -419,10 +507,32 @@ fun SingleSeriesScreen(
                     }
                 }
             },
-            onDownloadClick = { _, episode ->
+            onDownloadClick = { season, episode ->
                 val links = episode.sources.filter { it.url.isNotBlank() }
                 if (links.isNotEmpty()) {
                     downloadSources = links
+                    // Round 100: identify the episode in Downloads.
+                    downloadTitle = episodeDownloadTitle(
+                        seriesTitle = TitleLanguage.displayTitle(
+                            // Non-Compose read: this is a click callback.
+                            TitleLanguage.isPersianTitlesEnabled(context),
+                            loadedSeries.title, loadedSeries.faTitle
+                        ),
+                        seasonTitle = season.title,
+                        episodeTitle = episode.title
+                    )
+                    downloadPosterUrl = episode.image
+                        .ifBlank { loadedSeries.image }
+                    downloadCatalogueRef = DownloadCatalogueRef(
+                        mediaType = MEDIA_TYPE_SERIES,
+                        contentId = loadedSeries.id,
+                        seasonId = season.id,
+                        episodeId = episode.id,
+                        title = loadedSeries.title,
+                        faTitle = loadedSeries.faTitle,
+                        seasonTitle = season.title,
+                        episodeTitle = episode.title
+                    )
                     showDownloadMenu = true
                 }
             },
@@ -512,8 +622,11 @@ fun SourceOptionsDialog(
                         // "حجم:" line, when known.
                         val sizeSuffix = CacheUtils.formatSourceSize(source, language)
                             ?.let { " · $it" }.orEmpty()
-                        Text((if (MediaSourceSelection.hasNamedQuality(source.quality))
-                            stringResource(R.string.play_quality, source.quality)
+                        // Round 113, item 2: formatted, never raw —
+                        // an embedded "null" token showed verbatim.
+                        val qualityLabel = formatQuality(source.quality, language)
+                        Text((if (qualityLabel.isNotBlank())
+                            stringResource(R.string.play_quality, qualityLabel)
                             else stringResource(R.string.play_episode))
                                 .localizeDigits(language) + sizeSuffix,
                             modifier = Modifier.weight(1f))
@@ -533,10 +646,33 @@ fun SourceOptionsDialog(
     )
 }
 
+/**
+ * Round 100: Downloads-list title for an episode — series, season and
+ * episode joined, skipping blank / literal-"null" parts (the round-36
+ * no-title case) so the row never reads "Series · null".
+ */
+private fun episodeDownloadTitle(
+    seriesTitle: String,
+    seasonTitle: String,
+    episodeTitle: String
+): String = listOf(seriesTitle, seasonTitle, episodeTitle)
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.isNullLiteral() }
+    .joinToString(" · ")
+
 /** Pick one real link; the next step keeps the existing browser/ADM/external-player actions. */
 @Composable
 fun DownloadMenu(
-    sources: List<Source>, onDismiss: () -> Unit
+    sources: List<Source>,
+    // Round 100: title/poster for the Downloads section, threaded
+    // from the movie / series caller through to the download options.
+    title: String,
+    posterUrl: String?,
+    // Round 100 (addition): catalogue identity from the caller,
+    // for the Downloads tabs + View details.
+    catalogueRef: DownloadCatalogueRef? = null,
+    onOpenDownloads: () -> Unit = {},
+    onDismiss: () -> Unit
 ) {
     if (sources.isEmpty()) return
     // Quality/link numbers render in Persian digits in FA locale.
@@ -545,7 +681,14 @@ fun DownloadMenu(
         mutableStateOf(if (sources.size == 1) sources.first() else null)
     }
     selectedSource?.let { source ->
-        SourceDownloadOptions(source, onDismiss)
+        SourceDownloadOptions(
+            source = source,
+            title = title,
+            posterUrl = posterUrl,
+            catalogueRef = catalogueRef,
+            onOpenDownloads = onOpenDownloads,
+            onDismiss = onDismiss
+        )
     } ?: AlertDialog(
         onDismissRequest = onDismiss,
         title = { DialogTitle(stringResource(R.string.media_pick_link),
@@ -588,8 +731,9 @@ fun DownloadMenu(
                         // "حجم:" line, when known.
                         val sizeSuffix = CacheUtils.formatSourceSize(source, language)
                             ?.let { " · $it" }.orEmpty()
-                        Text((if (MediaSourceSelection.hasNamedQuality(source.quality))
-                            stringResource(R.string.media_source_option, index + 1, source.quality)
+                        val qualityLabel = formatQuality(source.quality, language)
+                        Text((if (qualityLabel.isNotBlank())
+                            stringResource(R.string.media_source_option, index + 1, qualityLabel)
                             else stringResource(R.string.media_link_without_quality, index + 1))
                                 .localizeDigits(language) + sizeSuffix,
                             modifier = Modifier.weight(1f), maxLines = 2)

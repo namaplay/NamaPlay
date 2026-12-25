@@ -231,3 +231,33 @@ class HeaderOrderRound72Test {
         permute(emptyList(), HeaderOrderLogic.DEFAULT_ORDER)
     }
 }
+
+/** Round 100: header title auto-fit (no truncation). */
+class HeaderTitleFitRound100Test {
+    @org.junit.Test
+    fun `short title keeps full size, long title scales to fit`() {
+        org.junit.Assert.assertEquals(
+            1f, HeaderOrderLogic.titleFitScale(100f, 130f), 0.001f
+        )
+        // «آخرین تماشاها» wider than its slot: scales to fit
+        // with the round-101 safety margin (exact fit still
+        // ellipsised «دانلودها» on the phone).
+        org.junit.Assert.assertEquals(
+            130f * HeaderOrderLogic.TITLE_FIT_SAFETY / 160f,
+            HeaderOrderLogic.titleFitScale(160f, 130f), 0.001f
+        )
+        // A title at 95% of the slot also scales a touch
+        // instead of risking the ellipsis.
+        org.junit.Assert.assertTrue(
+            HeaderOrderLogic.titleFitScale(123.5f, 130f) < 1f
+        )
+        // Floor keeps pathological titles readable.
+        org.junit.Assert.assertEquals(
+            HeaderOrderLogic.TITLE_MIN_FIT_SCALE,
+            HeaderOrderLogic.titleFitScale(400f, 130f), 0.001f
+        )
+        org.junit.Assert.assertEquals(
+            1f, HeaderOrderLogic.titleFitScale(0f, 130f), 0.001f
+        )
+    }
+}

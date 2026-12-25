@@ -194,6 +194,19 @@ fun String.localizeDigitsPreservingCodeTokens(language: String): String {
  */
 fun sanitizeSourceQuality(quality: String): String {
     var text = quality.trim()
+    // Round 113, item 2: a JSON null embedded in a longer quality
+    // label («720 (سرور سریع) null», "1080 null زیرنویس") survived
+    // every whole-string "null" check (isNullLiteral /
+    // hasNamedQuality / formatQuality) and was displayed verbatim.
+    // A standalone null/undefined token is never a quality word —
+    // strip it wherever it sits, plus any parentheses it empties.
+    text = cachedRegex(
+        """(?<![\p{L}\p{N}])(?:null|undefined)(?![\p{L}\p{N}])""",
+        RegexOption.IGNORE_CASE
+    ).replace(text, " ")
+    text = cachedRegex("""\(\s*\)""").replace(text, " ")
+        .replace(cachedRegex("""\s+"""), " ").trim()
+        .trim('·', '•', '-', ' ').trim()
     text = cachedRegex("""^\s*0+\s*(?:MB|GB|KB|TB)\b""", RegexOption.IGNORE_CASE)
         .replace(text, "").trim()
     // A leading size ("4.45 GB …", "738 MB …", "919 مگابایت …"):
@@ -277,7 +290,16 @@ fun formatQuality(quality: String, language: String): String =
     // Blank input already sanitised to "" here, so this only changes the
     // literal-"null" case.
     quality.takeIfMeaningful()?.let {
-        sanitizeSourceQuality(it).localizeDigitsPreservingCodeTokens(language)
+        // Round 113, item 2: after stripping embedded "null"
+        // tokens the label can be empty, and a bare "Unknown"
+        // (the parser fallback) is no label either — both render
+        // as nothing, never as the word itself.
+        sanitizeSourceQuality(it)
+            .takeIf { clean ->
+                clean.isMeaningful() &&
+                    !clean.equals("Unknown", ignoreCase = true)
+            }
+            ?.localizeDigitsPreservingCodeTokens(language)
     } ?: ""
 
 /**

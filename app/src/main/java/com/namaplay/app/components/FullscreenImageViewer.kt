@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,11 +64,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import coil.Coil
@@ -100,6 +101,7 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.sign
+import com.namaplay.app.ui.theme.AppDialog
 
 /**
  * Full-screen image viewer used by the movie/series detail posters.
@@ -342,7 +344,7 @@ fun FullscreenImageViewer(
         animationSpec = tween(durationMillis = 600),
         label = "posterAmbientBlur"
     )
-    Dialog(
+    AppDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
@@ -589,25 +591,26 @@ fun FullscreenImageViewer(
             // the row grew right under the X ("Copy Image URL" ran into
             // it). Now one Row owns the whole width: the X has its own
             // fixed 48dp slot at the layout-direction end, and the three
-            // action buttons share the remaining width equally (weight
-            // 1f each), shrinking with an ellipsis instead of ever
+            // action buttons share the remaining width, never
             // overlapping the X.
             //
-            // Layout math, narrowest phone (360dp):
-            //   row width after outer padding: 360 - 2*8 = 344dp
-            //   X slot + gaps: 48 + 3*6 = 66dp
-            //   buttons share: 344 - 66 = 278dp -> ~92.7dp each
-            //   text budget per button: 92.7 - 2*6 padding - 16 icon
-            //     - 4 gap = 60.7dp at 12sp (~9 Latin chars, ~6 Persian
-            //     chars). That is why the labels are short on purpose:
-            //     EN "Download" (8) / "Copy link" (9) / "Share" (5) and
-            //     FA "دانلود" (6) / "کپی" (3) / "اشتراک" (6) all fit;
-            //     the old full labels ("Download image" / "Copy Image
-            //     URL" / "کپی پیوند تصویر") would ellipsize hard at
-            //     three-across. At larger app font scales the weights
-            //     shrink all three buttons the same way and the X stays
-            //     put. In RTL the Row mirrors, so the X stays at the end
-            //     (top-left) and the actions start from the right.
+            // Round 100: the FA share label was the full
+            // «اشتراک‌گذاری» (11 chars) in an equal-weight button, so it
+            // ellipsised («اشتراک‌گذا…», Jason's screenshot) while
+            // «دانلود» / «کپی» sat in mostly-empty pills. The label is
+            // now the short «اشتراک» (image_share_short, EN "Share" —
+            // the short form this layout always assumed), the button
+            // weights follow the label lengths (the Settings-chip
+            // pattern: longer label, wider pill, in fa and en alike),
+            // and the label itself is AutoFitSingleLineText, shrinking
+            // just enough instead of truncating at larger font scales.
+            // Layout math, narrowest phone (360dp): row 344dp after
+            // padding, X + gaps 66dp, buttons share 278dp split by
+            // label length + 5 (icon/padding allowance) — FA
+            // دانلود/کپی/اشتراک = 11/8/11, EN Download/Copy link/Share
+            // = 13/14/10 — so every label gets width in proportion to
+            // what it needs. In RTL the Row mirrors, so the X stays at
+            // the end (top-left) and the actions start from the right.
             //
             // Round 58, item 6: in the glass styles the four buttons
             // are matte frosted glass like the other glass surfaces
@@ -627,6 +630,9 @@ fun FullscreenImageViewer(
                 else Color.Black.copy(alpha = 0.5f)
             val posterButtonContent = if (glassButtons)
                 MaterialTheme.colorScheme.onSurface else Color.White
+            val downloadLabel = stringResource(R.string.image_download_short)
+            val copyLabel = stringResource(R.string.copy_image_url_short)
+            val shareLabel = stringResource(R.string.image_share_short)
             Row(
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
                     .graphicsLayer {
@@ -634,59 +640,30 @@ fun FullscreenImageViewer(
                             dragOffsetY, density
                         )
                     }
-                    .padding(horizontal = 8.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
+                PosterActionButton(
+                    label = downloadLabel,
+                    icon = Icons.Default.Download,
+                    fill = posterButtonFill,
+                    content = posterButtonContent,
                     onClick = { startPosterAction(PosterAction.DOWNLOAD) },
-                    modifier = Modifier.weight(1f)
-                        .tvDialogInitialFocus().tvFocusBorder(RoundedCornerShape(20.dp))
-                        .background(posterButtonFill, RoundedCornerShape(20.dp))
-                        .glassBorder(RoundedCornerShape(20.dp)),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Download,
-                        contentDescription = null,
-                        tint = posterButtonContent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        stringResource(R.string.image_download_short),
-                        color = posterButtonContent,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-                TextButton(
+                    modifier = Modifier.weight(downloadLabel.length + 5f)
+                        .tvDialogInitialFocus()
+                )
+                PosterActionButton(
                     // Copy the chosen quality's link (round 53, item 4):
                     // same probe/picker as download.
+                    label = copyLabel,
+                    icon = Icons.Default.ContentCopy,
+                    fill = posterButtonFill,
+                    content = posterButtonContent,
                     onClick = { startPosterAction(PosterAction.COPY) },
-                    modifier = Modifier.weight(1f)
-                        .tvFocusBorder(RoundedCornerShape(20.dp))
-                        .background(posterButtonFill, RoundedCornerShape(20.dp))
-                        .glassBorder(RoundedCornerShape(20.dp)),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        tint = posterButtonContent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        stringResource(R.string.copy_image_url_short),
-                        color = posterButtonContent,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-                TextButton(
+                    modifier = Modifier.weight(copyLabel.length + 5f)
+                )
+                PosterActionButton(
                     // Share the image file itself (round 13), of the
                     // quality picked in the shared picker (round 53,
                     // item 4). The share prepares a cache file first
@@ -694,32 +671,17 @@ fun FullscreenImageViewer(
                     // so it is async: the button is disabled while a
                     // share is in flight, and a failure only shows a
                     // toast — never a crash, never an empty share.
+                    label = shareLabel,
+                    icon = Icons.Default.Share,
+                    fill = posterButtonFill,
+                    content = posterButtonContent,
                     onClick = { startPosterAction(PosterAction.SHARE) },
                     enabled = !isSharing,
-                    modifier = Modifier.weight(1f)
-                        .tvFocusBorder(RoundedCornerShape(20.dp))
-                        .background(posterButtonFill, RoundedCornerShape(20.dp))
-                        .glassBorder(RoundedCornerShape(20.dp)),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Share,
-                        contentDescription = null,
-                        tint = posterButtonContent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        stringResource(R.string.image_share),
-                        color = posterButtonContent,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
+                    modifier = Modifier.weight(shareLabel.length + 5f)
+                )
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(44.dp)
                         .tvFocusBorder(CircleShape)
                         .background(posterButtonFill, CircleShape)
                         .glassBorder(CircleShape)
@@ -817,6 +779,54 @@ private enum class PosterAction { DOWNLOAD, COPY, SHARE }
 private sealed interface QualityProbe {
     data object Probing : QualityProbe
     data class Options(val originalBytes: Long?, val thumbBytes: Long?) : QualityProbe
+}
+
+/**
+ * One top-bar action pill of the poster viewer: icon + label
+ * centred as one group, in the app font
+ * (MaterialTheme.typography.labelLarge — round 101 restores it:
+ * the round-100 AutoFit label used a bare
+ * TextStyle(fontSize = 12.sp) with no fontFamily, so the buttons
+ * rendered in the system font, small, with the icon pushed to
+ * one edge and the label centred in the leftover width).
+ * The caller sizes the pill by label length (weight), so the
+ * label fits in fa and en; ellipsis is only the safety net at
+ * very large font scales.
+ */
+@Composable
+private fun PosterActionButton(
+    label: String,
+    icon: ImageVector,
+    fill: Color,
+    content: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(44.dp)
+            .tvFocusBorder(RoundedCornerShape(22.dp))
+            .background(fill, RoundedCornerShape(22.dp))
+            .glassBorder(RoundedCornerShape(22.dp)),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 /** One whole-row quality choice: name at the start, real size at the end. */

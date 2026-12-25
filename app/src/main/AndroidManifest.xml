@@ -14,6 +14,23 @@
          never on cold start; following works without it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Round 119: player screenshot on Android 9 and below
+         (API <= 28) saves through the legacy MediaStore insert,
+         which needs this permission; API 29+ uses scoped
+         storage and never asks. Requested in context from the
+         screenshot button only, never on cold start. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- Round 100: in-app downloads run in a dataSync foreground
+         service (progress notification with pause/resume/cancel);
+         the wake lock keeps transfers moving with the screen off.
+         POST_NOTIFICATIONS above covers the notification itself. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Round 85 (item 4): About -> update from GitHub. Lets the
          system installer accept the APK NamaPlay downloads from
          its own GitHub release; Android 8+ still asks the user
@@ -28,6 +45,18 @@
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
+
+    <!-- Round 100: downloaded-file play options show only the
+         external players actually installed (package visibility). -->
+    <queries>
+        <package android:name="org.videolan.vlc" />
+        <package android:name="com.mxtech.videoplayer.ad" />
+        <package android:name="com.mxtech.videoplayer.pro" />
+        <package android:name="com.kmplayer" />
+        <package android:name="com.kmplayerpro" />
+        <package android:name="com.kmplayer.google" />
+        <package android:name="com.kmplayer.d" />
+    </queries>
 
     <application
         android:name=".NamaPlayApp"
@@ -74,6 +103,32 @@
             android:screenOrientation="landscape"
             android:supportsPictureInPicture="true"
             android:hardwareAccelerated="true" />
+
+        <!-- Round 100: in-app download engine foreground service.
+             Round 105/113: stopWithTask=false stated explicitly —
+             swiping NamaPlay from Recents, or the player panic
+             (quick-exit) button finishing/removing the task,
+             must not stop the service, its downloads or their
+             notification (onTaskRemoved keeps active work
+             running and re-asserts; it never cancels/pauses). -->
+        <service
+            android:name=".downloads.DownloadService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Round 107: notification Pause/Resume/Cancel buttons
+             broadcast here (explicit intent, unique data URI per
+             download+action) instead of starting the foreground
+             service directly — a paused download has no service
+             running, and a background FGS start is exactly what
+             made the buttons dead on the phone. The receiver
+             loads the records, acts in the manager, then raises
+             the service. No intent-filter: only our own
+             PendingIntents can reach it. -->
+        <receiver
+            android:name=".downloads.DownloadActionReceiver"
+            android:exported="false" />
 
         <!-- Round 13: share poster images from the fullscreen viewer.
              Serves cache files (res/xml/share_file_paths.xml) to other

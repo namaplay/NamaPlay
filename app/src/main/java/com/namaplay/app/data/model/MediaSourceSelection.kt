@@ -4,10 +4,18 @@ import java.util.Locale
 
 /** A quality choice changes which *actual* source link is used for each row/action. */
 object MediaSourceSelection {
-    /** API quality is optional; a literal "null" may come from older JSON parsers. */
-    fun hasNamedQuality(quality: String?): Boolean = !quality.isNullOrBlank() &&
-        !quality.trim().equals("Unknown", ignoreCase = true) &&
-        !quality.trim().equals("null", ignoreCase = true)
+    /**
+     * API quality is optional; a literal "null" may come from older
+     * JSON parsers. Round 113, item 2: also embedded («720 null»,
+     * "(سرور سریع) null") — judged on the sanitised label, so a
+     * label that is only null tokens / "Unknown" is unnamed.
+     */
+    fun hasNamedQuality(quality: String?): Boolean {
+        if (quality.isNullOrBlank()) return false
+        val clean = com.namaplay.app.utils.sanitizeSourceQuality(quality)
+        return clean.isNotBlank() &&
+            !clean.equals("Unknown", ignoreCase = true)
+    }
 
     fun available(sources: List<Source>): List<Source> =
         sources.filter { it.url.isNotBlank() }

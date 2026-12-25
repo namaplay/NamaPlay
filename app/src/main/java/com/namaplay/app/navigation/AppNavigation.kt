@@ -36,6 +36,7 @@ import com.namaplay.app.data.model.FontSettings
 import com.namaplay.app.screens.CountryScreen
 import com.namaplay.app.screens.GenreResultsScreen
 import com.namaplay.app.screens.DiscoverScreen
+import com.namaplay.app.screens.DownloadsScreen
 import com.namaplay.app.screens.DiscoverTab
 import com.namaplay.app.screens.FavoritesScreen
 import com.namaplay.app.screens.HomeScreen
@@ -548,6 +549,9 @@ fun AppNavigation(
         } }
         composable(AppScreens.LiveTv.route) { entry -> TvDestination(entry, currentEntry, sectionEnterGate, composedEntryIds) {
             LiveTvScreen(viewModel = liveTvViewModel, navController = navController)
+        } }
+        composable(AppScreens.Downloads.route) { entry -> TvDestination(entry, currentEntry, sectionEnterGate, composedEntryIds) {
+            DownloadsScreen(navController)
         } }
         composable(AppScreens.Settings.route) { entry -> TvDestination(entry, currentEntry, sectionEnterGate, composedEntryIds) {
             SettingsScreen(onThemeSettingsChanged, onFontSettingsChanged, navController)

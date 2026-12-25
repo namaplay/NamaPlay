@@ -73,10 +73,9 @@ class NamaPlayApp : Application(), ImageLoaderFactory {
          * requests without one) with the app token appended so the
          * traffic is identifiable.
          */
-        const val IMAGE_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36 " +
-                "NamaPlay/2.56.0"
+        // Round 112: derived from the real version, never stale.
+        val IMAGE_USER_AGENT: String
+            get() = com.namaplay.app.utils.browserAppUserAgent
     }
 
     override fun onCreate() {
@@ -89,6 +88,10 @@ class NamaPlayApp : Application(), ImageLoaderFactory {
         // alive and run one now if it is due (device was off, or
         // the setting arrived via a restored backup).
         com.namaplay.app.utils.AutoBackup.syncSchedule(this)
+        // Round 100: restore in-app download records; anything that
+        // was downloading when the process died resumes (or parks as
+        // paused when Android refuses the foreground-service start).
+        com.namaplay.app.downloads.DownloadManager.ensureLoaded(this)
     }
 
     override fun newImageLoader(): ImageLoader {

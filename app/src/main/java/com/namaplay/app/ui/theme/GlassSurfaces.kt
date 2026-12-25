@@ -43,6 +43,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.namaplay.app.utils.dismissWindowWhenAppLocked
 
 
 /** Round 92, item 2 — soft uniform press highlight replacing the
@@ -651,6 +652,9 @@ fun GlassDropdownMenu(
     expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    // Round 112: no window above the app lock (see
+    // dismissWindowWhenAppLocked).
+    if (dismissWindowWhenAppLocked { if (expanded) onDismissRequest() }) return
     // Round 47, item 3 — the menu surface itself now takes MenuShape.
     // Before, no shape was passed, so the surface used the Material
     // default (extraSmall, 4dp) while the glass border was drawn at
@@ -686,7 +690,10 @@ fun GlassDropdownMenu(
         border = if (glass)
             BorderStroke(1.dp, scheme.onSurface.copy(alpha = 0.15f))
         else null,
-        content = content)
+        // Round 110: the menu popup is its own window and
+        // re-provides unscaled LocalDensity; re-apply the app
+        // font-size scale inside it (ScaledWindowSurfaces).
+        content = { WithAppFontSize { content() } })
 }
 
 @Composable
@@ -703,6 +710,9 @@ fun GlassAlertDialog(
     tonalElevation: Dp = 6.dp,
     properties: DialogProperties = DialogProperties()
 ) {
+    // Round 112: no window above the app lock. This also covers
+    // PlayerAlertDialog, which delegates here.
+    if (dismissWindowWhenAppLocked(onDismissRequest)) return
     // Round 10: a tonal elevation blends the surfaceTint (accent) wash
     // over the translucent dialog fill — the same flat-colour wash round 9
     // removed from GlassCard by forcing elevation 0 in glass styles.
@@ -715,11 +725,20 @@ fun GlassAlertDialog(
     // plain matte border in Neon too, so dialogs carry no coloured
     // halo or gradient outline. dialogAppear is outermost so its
     // layer wraps border + surface as one.
-    AlertDialog(onDismissRequest = onDismissRequest, confirmButton = confirmButton,
+    // Round 110: dialog windows re-provide unscaled
+    // LocalDensity, so every slot re-applies the app
+    // font-size scale (ScaledWindowSurfaces).
+    AlertDialog(onDismissRequest = onDismissRequest,
+        confirmButton = { WithAppFontSize(confirmButton) },
         modifier = modifier.dialogAppear().neonGlow(shape, elevation = 20.dp)
             .glassBorder(shape),
-        dismissButton = dismissButton,
-        icon = icon, title = title, text = text, shape = shape,
+        dismissButton = dismissButton?.let { slot ->
+            { WithAppFontSize(slot) }
+        },
+        icon = icon?.let { slot -> { WithAppFontSize(slot) } },
+        title = title?.let { slot -> { WithAppFontSize(slot) } },
+        text = text?.let { slot -> { WithAppFontSize(slot) } },
+        shape = shape,
         containerColor = containerColor, tonalElevation = actualTonal,
         properties = properties)
 }

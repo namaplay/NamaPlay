@@ -18,7 +18,8 @@ import com.namaplay.app.components.FilterPillOrder
  * through the same object for the same reason.
  *
  * Defaults reproduce the pre-round-57 bar exactly (labels always
- * shown, fully rounded pill, 58dp, Home/Discover/Favorites/Settings),
+ * shown, fully rounded pill, 58dp,
+ * Home/Discover/Favorites/Downloads/Settings since round 100),
  * so an upgrade changes nothing until the user opts in.
  */
 
@@ -106,29 +107,51 @@ object BottomBarLogic {
     const val DEFAULT_HEIGHT_DP = 58
     const val HEIGHT_STEP_DP = 2
 
-    /** Tab routes in pre-round-57 order. Must match
+    /** Tab routes in default order: the pre-round-57 order with
+     *  Downloads (round 100) directly before Settings. Must match
      *  AppScreens.screens routes (asserted in the unit test; kept as
      *  plain strings here so utils does not depend on navigation). */
     val DEFAULT_ORDER: List<String> =
-        listOf("home", "discover", "favorites", "settings")
+        listOf("home", "discover", "favorites", "downloads", "settings")
 
     /** Per-tab width (dp) at/above which AUTO shows every label:
-     *  a 4-tab bar needs ~400dp of pill — tablet and landscape
-     *  phones qualify, portrait phones (~328dp pill) do not. */
+     *  the 5-tab bar (round 100) needs ~500dp of pill — tablet and
+     *  landscape phones qualify, portrait phones (~328dp pill) do
+     *  not. */
     const val AUTO_LABELED_MIN_TAB_WIDTH_DP = 100f
 
     /** Bar width bounds (round 58, item 3): percent of the width
      *  available inside the 16dp screen-edge margins, centred.
      *  100 reproduces the pre-round-58 full-width pill exactly;
-     *  50 (round 76, item 2; 70 before) keeps each of the four tabs
-     *  ~38dp on a 360dp phone, so labels ellipsize (AUTO drops to
-     *  the selected label) but icons/touch targets stay usable and
+     *  50 (round 76, item 2; 70 before) keeps each tab ~30dp on a
+     *  360dp phone (five tabs since round 100), so labels shrink
+     *  (AUTO drops to the selected label) but icons/touch targets
+     *  stay usable and
      *  scrub/reorder math (which reads the real row width) is
      *  unaffected. The slider steps by 2%; default unchanged. */
     const val MIN_WIDTH_PERCENT = 50
     const val MAX_WIDTH_PERCENT = 100
     const val DEFAULT_WIDTH_PERCENT = 100
     const val WIDTH_STEP_PERCENT = 2
+
+    /** Gap between neighbouring tabs in the inner row (dp). */
+    const val TAB_SPACING_DP = 2f
+
+    /**
+     * Width (dp) of one tab in an inner row [innerWidthDp] wide
+     * holding [count] equal tabs separated by [TAB_SPACING_DP]
+     * gaps: the gaps come off first, so count tabs + (count - 1)
+     * gaps fill the row exactly. (Round 100: the bar hard-coded
+     * the old 4-tab 6dp of gaps; with five tabs the row overflowed
+     * its inner width by 2dp and the last tab/disc sat 2dp past
+     * the pill's inner edge. One function now feeds the row, the
+     * disc, the reorder widths and the lens diameter.)
+     */
+    fun tabWidthDp(innerWidthDp: Float, count: Int): Float {
+        if (count <= 0 || innerWidthDp <= 0f) return 0f
+        val gaps = TAB_SPACING_DP * (count - 1).coerceAtLeast(0)
+        return ((innerWidthDp - gaps) / count).coerceAtLeast(0f)
+    }
 
     fun clampWidthPercent(percent: Int): Int =
         percent.coerceIn(MIN_WIDTH_PERCENT, MAX_WIDTH_PERCENT)
@@ -152,12 +175,30 @@ object BottomBarLogic {
      * Resolve [mode] at the bar's current inner [barWidthDp] for
      * [tabCount] tabs. Only AUTO depends on the width.
      */
+    /**
+     * Tab width below which five labels cannot physically fit
+     * side by side even auto-fitted (50% bar width on a phone is
+     * ~30dp per tab; «علاقه‌مندی‌ها» needs ~55dp at the 9sp
+     * floor). LABELED then resolves to the selected label only —
+     * shown full-width over its slot — instead of five truncated
+     * labels. At every width where labels can fit, LABELED is
+     * honoured exactly.
+     */
+    const val LABELED_MIN_TAB_WIDTH_DP = 48f
+
     fun resolveLabels(
         mode: BottomBarLabelMode,
         barWidthDp: Float,
         tabCount: Int
     ): BottomBarEffectiveLabels = when (mode) {
-        BottomBarLabelMode.LABELED -> BottomBarEffectiveLabels.ALL
+        BottomBarLabelMode.LABELED ->
+            if (tabCount > 0 &&
+                barWidthDp / tabCount < LABELED_MIN_TAB_WIDTH_DP
+            ) {
+                BottomBarEffectiveLabels.SELECTED_ONLY
+            } else {
+                BottomBarEffectiveLabels.ALL
+            }
         BottomBarLabelMode.SELECTED -> BottomBarEffectiveLabels.SELECTED_ONLY
         BottomBarLabelMode.UNLABELED -> BottomBarEffectiveLabels.NONE
         BottomBarLabelMode.AUTO ->
@@ -228,9 +269,27 @@ object BottomBarLogic {
      * order, missing ones appended in default order, unknown or
      * duplicated ids ignored — a stored order can never drop or
      * duplicate a tab (same merge as the filter pills / Explore tabs).
+     *
+     * Round 100 migration: a stored/backup order written before the
+     * Downloads tab existed has no "downloads" entry, and the plain
+     * merge would append it AFTER Settings. Downloads belongs
+     * directly before Settings, so when it is missing from [stored]
+     * it is inserted immediately before "settings" wherever the user
+     * had put Settings — their existing order is otherwise kept
+     * exactly. Once "downloads" is in the stored order (the user
+     * reordered the bar, or a newer backup is imported) its stored
+     * position is respected like every other tab's, even if that is
+     * after Settings.
      */
-    fun sanitizeOrder(stored: List<String>): List<String> =
-        FilterPillOrder.merge(stored, DEFAULT_ORDER)
+    fun sanitizeOrder(stored: List<String>): List<String> {
+        val merged = FilterPillOrder.merge(stored, DEFAULT_ORDER)
+        if ("downloads" in stored) return merged
+        val withoutDownloads = merged - "downloads"
+        val settingsIndex = withoutDownloads.indexOf("settings")
+        return withoutDownloads.toMutableList().apply {
+            add(if (settingsIndex >= 0) settingsIndex else size, "downloads")
+        }
+    }
 
     /**
      * Scrub math (item 4): the logical tab index under a finger at

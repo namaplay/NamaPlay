@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.text.Cue
@@ -55,7 +56,10 @@ fun SubtitleOverlay(
     cues: List<Cue>,
     settings: SubtitleSettings,
     fontFamily: FontFamily,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Round 112: extra clearance above the player footer while
+    // the controls are visible, so cues never hide behind it.
+    extraBottomPadding: Dp = 0.dp
 ) {
     if (cues.isEmpty()) return
     val strokeWidthPx = with(LocalDensity.current) {
@@ -69,8 +73,9 @@ fun SubtitleOverlay(
     val strokeInset = (settings.clampedOutlineThicknessDp / 2f).dp
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        // media3's SubtitleView default bottom padding fraction.
-        val bottomPadding = maxHeight * 0.08f
+        // media3's SubtitleView default bottom padding fraction,
+        // raised past the footer while controls are up (round 112).
+        val bottomPadding = maxOf(maxHeight * 0.08f, extraBottomPadding)
         for (cue in cues) {
             val placement = cuePlacement(cue)
             val cueModifier = Modifier

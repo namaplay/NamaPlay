@@ -29,7 +29,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -65,6 +64,7 @@ import com.namaplay.app.utils.localizeDigits
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.filled.Palette
+import com.namaplay.app.ui.theme.AppModalBottomSheet
 
 private val HEX_REGEX = cachedRegex("^#?[0-9a-fA-F]{6}$")
 
@@ -314,7 +314,7 @@ fun ColorPickerSheet(
 ) {
     val language = LanguageUtils.getSavedLanguage(LocalContext.current)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = glassDialogColor(),

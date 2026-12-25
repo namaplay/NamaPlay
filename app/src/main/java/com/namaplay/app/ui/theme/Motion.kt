@@ -188,16 +188,17 @@ object NamaMotion {
      *  order of softness with no dim. */
     const val SectionEnterRiseDp = 4f
 
-    /** Round 92: soft crossfade start alpha. Deliberately
-     *  high — round 82 faded from 0.40 and washed the whole
-     *  section grey/dim; 0.88 reads as a gentle fade with no
-     *  dim wash, and the leaving section is already alpha 0
-     *  (AppNavigation registry), so nothing ghosts through. */
-    const val SectionEnterStartAlpha = 0.88f
+    /** Round 111: NO section-enter fade at all. Round 92's
+     *  0.88 start alpha still dimmed the whole entering
+     *  destination — header pill included, since the header
+     *  lives inside the destination layer — on every bottom-
+     *  bar switch. The softening is the 4dp rise only, at
+     *  alpha exactly 1 on every frame (the round-83 rule,
+     *  restored); the leaving section is alpha 0 once the
+     *  entering one is composed, so nothing ghosts through. */
+    const val SectionEnterStartAlpha = 1f
 
-    fun sectionEnterAlpha(progress: Float): Float =
-        SectionEnterStartAlpha +
-            (1f - SectionEnterStartAlpha) * progress.coerceIn(0f, 1f)
+    fun sectionEnterAlpha(progress: Float): Float = 1f
 
     /**
      * Progress a section enter starts from, given the gate's

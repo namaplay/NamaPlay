@@ -9,8 +9,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.AndroidFont
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.res.ResourcesCompat
 import kotlin.math.abs
@@ -57,8 +61,6 @@ object FontManager {
     // Round 55 — combined primary+fallback families/chains, keyed by the
     // (primary, secondary) font-type pair (and weight for chains).
     private val combinedFamilies = mutableMapOf<Pair<Any, Any>, FontFamily?>()
-    private val combinedByWeight =
-        mutableMapOf<Pair<Any, Any>, Map<Int, FontFamily>?>()
     private val chainTypefaces = mutableMapOf<Triple<Any, Any, Int>, Typeface?>()
     private var systemSansFonts: List<android.graphics.fonts.Font>? = null
 
@@ -365,15 +367,57 @@ object FontManager {
     }
 
     /**
-     * Combined Compose family (regular-weight chain), or null when no
-     * chain applies/works. Used where a single family is needed
-     * (previews, player labels); app typography uses
-     * [loadCombinedFamiliesByWeight] so its Medium/SemiBold styles
-     * keep the real files. Compose offers no public per-weight
-     * typeface hook (AndroidTypeface and FontFamily.Resolver are
-     * internal/sealed), so an explicit heavier fontWeight on top of a
-     * combined family synthesizes bold from that weight's chain —
-     * the scripts stay correct either way.
+     * Round 110 — one [AndroidFont] per weight carrying that
+     * weight's fallback-chain [Typeface], so a combined family
+     * is a real multi-weight [FontFamily] (300..700) instead of
+     * a single regular-weight typeface. Before, the chain was
+     * built only at 400/500/600 and every explicit
+     * FontWeight.Bold on top of it was SYNTHETIC (fake-bold
+     * emboldening of the 400/600 chain) even though every
+     * bundled family ships a real bold file. The loader is
+     * blocking and returns the already-built chain typeface,
+     * so resolution never does IO.
+     */
+    private class ChainFont(
+        override val weight: FontWeight,
+        val typeface: Typeface
+    ) : AndroidFont(
+        FontLoadingStrategy.Blocking, Loader,
+        FontVariation.Settings()
+    ) {
+        override val style: FontStyle = FontStyle.Normal
+
+        override fun equals(other: Any?): Boolean =
+            other is ChainFont && other.weight == weight &&
+                other.typeface == typeface
+
+        override fun hashCode(): Int =
+            31 * weight.hashCode() + typeface.hashCode()
+
+        private object Loader : TypefaceLoader {
+            override fun loadBlocking(
+                context: Context,
+                font: AndroidFont
+            ): Typeface = (font as ChainFont).typeface
+
+            override suspend fun awaitLoad(
+                context: Context,
+                font: AndroidFont
+            ): Typeface = (font as ChainFont).typeface
+        }
+    }
+
+    /** Weights every combined family carries (real files via
+     *  [mappedFontWeights]' closest-file rule). */
+    internal val combinedWeights = listOf(300, 400, 500, 600, 700)
+
+    /**
+     * Combined Compose family: the primary+fallback chain at
+     * every weight in [combinedWeights] as one multi-weight
+     * family, or null when no chain applies/works. An explicit
+     * Bold/Medium/SemiBold on top of it now resolves to that
+     * weight's real chain (bold file included), never to
+     * synthetic emboldening of the regular chain.
      */
     private fun combinedFontFamily(
         context: Context,
@@ -385,21 +429,24 @@ object FontManager {
         val key = primary.typeKey() to secondary.typeKey()
         return synchronized(combinedFamilies) {
             if (!combinedFamilies.containsKey(key)) {
+                val fonts = combinedWeights.mapNotNull { weight ->
+                    chainTypeface(context, primary, secondary, weight)
+                        ?.let { ChainFont(FontWeight(weight), it) }
+                }
                 combinedFamilies[key] =
-                    chainTypeface(context, primary, secondary, 400)
-                        ?.let { FontFamily(it) }
+                    if (fonts.isEmpty()) null else FontFamily(fonts)
             }
             combinedFamilies[key]
         }
     }
 
     /**
-     * Combined families at the typography weights (400/500/600), or
-     * null when no chain applies/works (both scripts system
-     * default, API < 29, or a font failed to load). Round 79: a
-     * bundled primary with a DEFAULT secondary still gets its
-     * per-weight glyph-fallback chain, so bold Shabnam text keeps
-     * the real bold file AND a real em dash.
+     * The combined family keyed by weight for appTypography.
+     * Every entry is the same multi-weight family (round 110):
+     * typography styles and explicit weight overrides alike
+     * resolve inside it, Bold included. Null when no chain
+     * applies/works (both scripts system default, API < 29,
+     * or a font failed to load).
      */
     fun loadCombinedFamiliesByWeight(
         context: Context,
@@ -407,19 +454,9 @@ object FontManager {
         language: String
     ): Map<Int, FontFamily>? {
         val (primary, secondary) = appPrimarySecondary(settings, language)
-        if (Build.VERSION.SDK_INT < 29) return null
-        if (primary.isDefault() && secondary.isDefault()) return null
-        val key = primary.typeKey() to secondary.typeKey()
-        return synchronized(combinedByWeight) {
-            if (!combinedByWeight.containsKey(key)) {
-                val byWeight = listOf(400, 500, 600).mapNotNull { weight ->
-                    chainTypeface(context, primary, secondary, weight)
-                        ?.let { weight to FontFamily(it) }
-                }.toMap()
-                combinedByWeight[key] = byWeight.ifEmpty { null }
-            }
-            combinedByWeight[key]
-        }
+        val family = combinedFontFamily(context, primary, secondary)
+            ?: return null
+        return combinedWeights.associateWith { family }
     }
 
     /** Primary+secondary fallback-chain typeface at [weight], or null. */

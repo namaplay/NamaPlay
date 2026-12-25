@@ -100,6 +100,7 @@ import com.namaplay.app.ui.theme.ThemeSettings
 import com.namaplay.app.ui.theme.next
 import com.namaplay.app.utils.BottomBarAutoHide
 import com.namaplay.app.utils.HeaderAutoHide
+import com.namaplay.app.utils.ProvideHapticFeedback
 import com.namaplay.app.utils.LocalHeaderVisible
 import com.namaplay.app.utils.rememberHeaderAutoHideController
 import com.namaplay.app.utils.CustomBackgroundSettings
@@ -115,6 +116,9 @@ import com.namaplay.app.data.model.FontSettings
 import com.namaplay.app.data.repository.ServerSwitchEvents
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.downloads.DownloadManager
+import com.namaplay.app.downloads.DownloadNotifications
+import com.namaplay.app.downloads.DownloadsDeepLink
 import com.namaplay.app.notifications.NewEpisodeNotifications
 import com.namaplay.app.notifications.SeriesDeepLink
 import androidx.compose.runtime.collectAsState
@@ -136,6 +140,15 @@ class MainActivity : FragmentActivity() {
         // App lock: cold-start lock (before the first frame) + lock when the
         // whole app returns from the background (ProcessLifecycleOwner).
         AppLock.registerAppForegroundObserver(this)
+        // Round 113: opening the app again re-asserts any
+        // downloads that kept running behind a panic close /
+        // Recents swipe — pump runnable work and re-raise
+        // the foreground service if it is down (foreground
+        // exemption), so state and notification are live on
+        // reopen instead of stopped/paused. No-op when idle.
+        DownloadManager.ensureDownloadsKeepRunning(
+            this, forceServiceReassert = false
+        )
         // Hide in recents: FLAG_SECURE from the persisted setting.
         AppLock.applyHideInRecents(this)
         // Set default orientation to portrait for mobile/tablet
@@ -190,12 +203,33 @@ class MainActivity : FragmentActivity() {
         // sync with its setting (default ON, so the schedule exists
         // after an update without opening Settings).
         AutoCacheClear.syncSchedule(this)
+        // Round 110: consume the tap extras from the intent
+        // itself, not only from the deep-link state. The
+        // launch intent survives activity recreation (config
+        // change, process-death restore), so leaving the
+        // extras in place re-opened the series / Downloads
+        // on every recreation long after the tap.
         SeriesDeepLink.request(
             intent?.getIntExtra(NewEpisodeNotifications.EXTRA_OPEN_SERIES_ID, 0) ?: 0
         )
+        intent?.removeExtra(NewEpisodeNotifications.EXTRA_OPEN_SERIES_ID)
+        // Round 104: a download-notification tap opens Downloads
+        // (consumed in MainScreen after splash, like the series
+        // deep link above).
+        if (intent?.getBooleanExtra(
+                DownloadNotifications.EXTRA_OPEN_DOWNLOADS, false
+            ) == true
+        ) {
+            DownloadsDeepLink.request()
+        }
+        intent?.removeExtra(DownloadNotifications.EXTRA_OPEN_DOWNLOADS)
 
         setContent {
-            MainApp(lockHost = this)
+            // Round 111: one haptic gate for the whole tree
+            // (Settings -> Advanced toggle, default on).
+            ProvideHapticFeedback {
+                MainApp(lockHost = this)
+            }
         }
     }
 
@@ -242,6 +276,14 @@ class MainActivity : FragmentActivity() {
         SeriesDeepLink.request(
             intent.getIntExtra(NewEpisodeNotifications.EXTRA_OPEN_SERIES_ID, 0)
         )
+        intent.removeExtra(NewEpisodeNotifications.EXTRA_OPEN_SERIES_ID)
+        if (intent.getBooleanExtra(
+                DownloadNotifications.EXTRA_OPEN_DOWNLOADS, false
+            )
+        ) {
+            DownloadsDeepLink.request()
+        }
+        intent.removeExtra(DownloadNotifications.EXTRA_OPEN_DOWNLOADS)
     }
 
     companion object {
@@ -427,6 +469,29 @@ fun MainScreen(
         }
         SeriesDeepLink.consume()
     }
+    // Round 104: download-notification tap -> Downloads tab,
+    // with the bottom bar's own tab-navigation shape (pop to
+    // Home saving state, restore Downloads' saved stack).
+    val pendingOpenDownloads by
+        DownloadsDeepLink.pendingOpenDownloads.collectAsState()
+    LaunchedEffect(pendingOpenDownloads, currentRoute) {
+        if (!pendingOpenDownloads) return@LaunchedEffect
+        if (currentRoute == null || currentRoute == AppScreens.Splash.route) {
+            return@LaunchedEffect
+        }
+        if (currentRoute != AppScreens.Downloads.route) {
+            try {
+                navController.navigate(AppScreens.Downloads.route) {
+                    launchSingleTop = true
+                    restoreState = true
+                    popUpTo(AppScreens.Home.route) { saveState = true }
+                }
+            } catch (_: Exception) {
+                return@LaunchedEffect
+            }
+        }
+        DownloadsDeepLink.consume()
+    }
     val entryId = currentBackStackEntry?.id
 
     // Wait for the destination's real controls to attach before restoring its last focused item.
@@ -568,7 +633,7 @@ fun MainScreen(
                             if (event.type == KeyEventType.KeyDown && event.key == towardRail &&
                                 currentRoute != null && currentRoute != AppScreens.Splash.route) {
                                 if (!focusManager.moveFocus(focusDirection)) {
-                                    try { sidebarFocus.requestFocus() } catch (_: IllegalStateException) { }
+                                    try { sidebarFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
                                 }
                                 true
                             } else false
@@ -701,7 +766,7 @@ fun MainScreen(
         val cancelFocus = remember { FocusRequester() }
         LaunchedEffect(showExitDialog) {
             withFrameNanos { }
-            try { cancelFocus.requestFocus() } catch (_: IllegalStateException) { }
+            try { cancelFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
         GlassAlertDialog(
             onDismissRequest = { showExitDialog = false },

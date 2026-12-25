@@ -40,15 +40,18 @@ font does not contain.
 ## Licensing
 
 The bundled fonts are distributed under the SIL Open Font License
-1.1. Attribution: Vazirmatn by Saber Rastikerdar; Inter by Rasmus
-Andersson (The Inter Project Authors); Poppins by Indian Type Foundry
-and Jonny Pinhorn (The Poppins Project Authors); Montserrat by
-Julieta Ulanovsky and collaborators (The Montserrat.Git Project
-Authors); Nunito by Vernon Adams and collaborators (The Nunito
-Project Authors); and Lato by Łukasz Dziedzic (tyPoland). Sahel,
-Samim, Shabnam and Gandom are likewise open-licensed Persian fonts;
-check each font's own license before redistributing it outside this
-project. When adding or replacing a font, use a genuine, correctly
-licensed file and keep its original copyright notice with it. Do not
-rename another font to one of these file names or add dummy
-resources.
+1.1; the full license text is in `licenses/OFL-1.1.txt` and the
+per-family copyright notices are collected in
+`THIRD_PARTY_NOTICES.md` ("Fonts"). Attribution: Vazirmatn, Sahel,
+Samim, Shabnam (Reserved Font Name "Shabnam") and Gandom by Saber
+Rastikerdar (upstream Sahel releases also retain an Apache License
+2.0 notice for any non-Arabic glyphs/data borrowed from Open Sans);
+Inter by Rasmus Andersson (The Inter Project Authors); Poppins by
+Indian Type Foundry and Jonny Pinhorn (The Poppins Project Authors);
+Montserrat by Julieta Ulanovsky and collaborators (The
+Montserrat.Git Project Authors); Nunito by Vernon Adams and
+collaborators (The Nunito Project Authors); and Lato by Łukasz
+Dziedzic (tyPoland). When adding or replacing a font, use a genuine,
+correctly licensed file, record its upstream version, and keep its
+original copyright notice with it. Do not rename another font to one
+of these file names or add dummy resources.

@@ -61,7 +61,7 @@ internal fun <T : Any> TvPosterGrid(
             scope.launch {
                 state.scrollToItem(if (TV_PIN_HEADER) 0 else 1)
                 withFrameNanos { }
-                try { headerDownFocus.requestFocus() } catch (_: IllegalStateException) { }
+                try { headerDownFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             }
             true
         } else false

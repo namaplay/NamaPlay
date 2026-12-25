@@ -13,6 +13,8 @@ package com.namaplay.app.utils
  *   results) share the Explore choice, so browsing keeps one
  *   consistent presentation. Live TV has no grid/list toggle and
  *   keeps its fixed channel grid.
+ * Downloads is list-only grouped cards (round 100) and has no
+ * grid/list choice.
  */
 enum class GridSection { FAVORITES, EXPLORE }
 

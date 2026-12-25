@@ -16,9 +16,11 @@ plugins {
  *
  *   ./gradlew assembleRelease -PappVersionName=v2.3.0
  *
- * When no property is provided (local builds) the fallback below is used.
+ * When no property is provided (local builds) the fallback below is used:
+ * versionName 1.0.4, which derives versionCode 40004 below
+ * (30000 offset + 10004).
  */
-val fallbackVersionName = "2.85.0"
+val fallbackVersionName = "1.0.4"
 
 val resolvedVersionName: String = (project.findProperty("appVersionName") as String?)
     ?.trim()
@@ -41,8 +43,9 @@ val resolvedVersionName: String = (project.findProperty("appVersionName") as Str
  * 1.0.0 -> 40000, 1.0.1 -> 40001, 1.2.3 -> 40203 — monotonic across
  * the whole 1.x line and always above 28500, so public releases
  * install in place over local 2.85.0. The offset applies ONLY when
- * major == 1; every other major keeps the plain derivation, so the
- * local fallback 2.85.0 stays exactly 28500 (never bumped). Before
+ * major == 1; every other major keeps the plain derivation. The
+ * local default is now 1.0.4, so a plain local build derives
+ * 30000 + 10004 = 40004. Before
  * any future public 2.x line this scheme must be extended first —
  * plain 2.x codes would fall below the offset 1.x codes.
  * The release workflow writes the computed code into the release
@@ -149,10 +152,6 @@ android {
         jvmTarget = "11"
     }
     
-    buildFeatures {
-        compose = true
-    }
-    
     // Add compatibility configurations for older Android versions
     packaging {
         resources {
@@ -173,9 +172,12 @@ android {
     lint {
         // Use baseline to ignore existing lint errors
         baseline = file("lint-baseline.xml")
-        // Continue build even if lint errors are found
-        abortOnError = false
-        checkReleaseBuilds = false
+        // Round 112: lint is a release gate. The baseline covers
+        // pre-existing findings; any NEW lint error fails the
+        // build (and the release workflow runs lintRelease
+        // explicitly before assembling).
+        abortOnError = true
+        checkReleaseBuilds = true
     }
 }
 
@@ -192,7 +194,6 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.material.icons.core)
     implementation(libs.androidx.material.icons.extended)
-    implementation(libs.accompanist.systemuicontroller)
     // Round 43 (E): Haze — real backdrop blur for the floating bottom nav
     // pill in glass styles (see ui/theme/HazeGlass.kt). 1.1.1 pinned in
     // libs.versions.toml: Haze >= 1.2.0 needs Kotlin 2.1 metadata.
@@ -227,9 +228,10 @@ dependencies {
     // App lock: ProcessLifecycleOwner for app foreground/background detection.
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     
-    // Leanback for TV support
-    implementation(libs.androidx.leanback)
-    implementation(libs.androidx.leanback.preference)
+    // TV support is Compose-only; the deprecated leanback /
+    // leanback-preference libraries were unused and removed
+    // (round 112). The android.software.leanback uses-feature
+    // in the manifest is what marks the app TV-capable.
 
     // Round 48 (item 5): WorkManager periodic check for new episodes of
     // followed series (device-only local notifications, no push service).

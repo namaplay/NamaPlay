@@ -115,15 +115,17 @@ class SettingsSearchRound75Test {
     }
 
     @Test
-    fun itemOrderMatchesRound76Layout() {
+    fun itemOrderMatchesRound112Layout() {
         // Round 76, item 3: font + followed series back on the
         // front list; card personalisation («شخصی‌سازی کارت‌ها»)
-        // into Advanced, right after server.
+        // in Advanced. Round 112 grouped default order: Player
+        // first on the front list, display cards first in
+        // Advanced, About before reset/wipe.
         val collapsed = SettingsSearchIndex.itemOrder(isTv = false, advancedExpanded = false)
         assertEquals(
             listOf(
-                "settings-header", "settings-search", "settings-theme",
-                "settings-player", "settings-font",
+                "settings-header", "settings-search", "settings-player",
+                "settings-theme", "settings-font",
                 "settings-followed-series", "settings-backup",
                 "settings-advanced-header", "settings-bottom-space"
             ),
@@ -136,18 +138,27 @@ class SettingsSearchRound75Test {
         )
         assertEquals(
             listOf(
-                "settings-server", "settings-card-display",
-                "settings-episodes", "settings-app-cache",
-                "settings-auto-cache-clear", "settings-search-history",
-                "settings-title-language"
+                "settings-title-language", "settings-card-display",
+                "settings-section-visibility",
+                "settings-bottom-bar-custom",
+                "settings-hide-bottom-bar-on-scroll",
+                "settings-hide-header-on-scroll",
+                "settings-scroll-to-top"
             ),
             advanced.take(7)
         )
         // Round 85, item 4: the About card (version + update,
-        // replacing the round-82 read-only version card) closes
-        // Advanced, and about/version/update search entries all
-        // land on it.
-        assertEquals("settings-about", advanced.last())
+        // replacing the round-82 read-only version card);
+        // round 112 puts it before reset/wipe at the end of
+        // Advanced, and about/version/update search entries
+        // all land on it.
+        assertEquals(
+            listOf(
+                "settings-about", "settings-reset",
+                "settings-wipe-all-data"
+            ),
+            advanced.takeLast(3)
+        )
         val aboutById = SettingsSearchIndex.ENTRIES.associateBy { it.id }
         for (id in listOf("about", "version", "update")) {
             assertEquals(id, SettingsDestination.ADVANCED,

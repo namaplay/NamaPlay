@@ -241,6 +241,11 @@ object BackupUtils {
         // written before round 77 carries none of it and restores
         // the default (on), the section-visibility pattern.
         val scrollToTopEnabled: Boolean? = null,
+        // Round 111 (Worker A): haptic feedback toggle
+        // (HapticFeedbackSettings, default on). Nullable: a
+        // backup written before round 111 carries none of it
+        // and leaves the current choice unchanged.
+        val hapticFeedbackEnabled: Boolean? = null,
         // Round 55 (Worker F): app language ("en"/"fa", LanguageUtils).
         // Nullable on purpose, unlike the toggles above: a backup
         // written before this field existed (e.g. the installed
@@ -255,7 +260,30 @@ object BackupUtils {
         // showing it again on the new install was a restore wart).
         // Null (older backup) / false leaves the flag untouched,
         // never un-completes it.
-        val welcomeCompleted: Boolean? = null
+        val welcomeCompleted: Boolean? = null,
+        // Round 100 (addition): Downloads settings
+        // (DownloadSettings). All nullable: a backup written
+        // before them leaves the current values unchanged. The
+        // folder tree URI only restores when its SAF permission
+        // is held on this device, else the default folder.
+        val downloadsWifiOnly: Boolean? = null,
+        val downloadsMaxConcurrent: Int? = null,
+        // Round 111: connections per download (segmented Range).
+        val downloadsConnections: Int? = null,
+        val downloadsNotifications: Boolean? = null,
+        val downloadsAutoResume: Boolean? = null,
+        val downloadsConfirmDelete: Boolean? = null,
+        val downloadsFolderTreeUri: String? = null,
+        val downloadsFolderName: String? = null,
+        // Round 105 (Worker B): Settings section orders — the
+        // five front cards and the Advanced cards, long-press
+        // drag reorder (SettingsSectionOrderSettings section
+        // ids). All nullable: a backup written before round 105
+        // carries neither and leaves the current orders
+        // untouched (the round-81 rule); a present order is
+        // sanitized on import so it can never drop a section.
+        val settingsMainSectionOrder: List<String>? = null,
+        val settingsAdvancedSectionOrder: List<String>? = null
     )
 
     // Round 81 (item 8): automatic-backup settings. Only the
@@ -361,7 +389,13 @@ object BackupUtils {
             val counts: BackupImportCounts,
             val restoredTheme: ThemeSettings? = null,
             val restoredFont: FontSettings? = null,
-            val restoredLanguage: String? = null
+            val restoredLanguage: String? = null,
+            // Round 112: true when the backup tried to switch App
+            // lock OFF but no authentication backed that change, so
+            // the current lock was kept (see appLockToApply). The
+            // UI tells the user instead of silently diverging from
+            // the file.
+            val appLockKept: Boolean = false
         ) : BackupImportResult()
 
         data class Failure(@StringRes val messageRes: Int) : BackupImportResult()
@@ -414,11 +448,14 @@ object BackupUtils {
         val server = ServerSettingsRepository.get(context).snapshot()
         val autoCacheChoice = AutoCacheClear.choice(context)
         BottomBarSettings.ensureLoaded(context)
+        com.namaplay.app.downloads.DownloadSettings.ensureLoaded(context)
         CardDisplaySettings.ensureLoaded(context)
         CustomBackgroundSettings.ensureLoaded(context)
         SectionVisibilitySettings.ensureLoaded(context)
         HeaderOrderSettings.ensureLoaded(context)
         ScrollToTopSettings.ensureLoaded(context)
+        HapticFeedbackSettings.ensureLoaded(context)
+        SettingsSectionOrderSettings.ensureLoaded(context)
         val data = BackupData(
             formatVersion = BACKUP_FORMAT_VERSION,
             appVersion = BuildConfig.VERSION_NAME,
@@ -530,10 +567,43 @@ object BackupUtils {
                 // Round 77 (Worker B): scroll-to-top toggle, read
                 // through the live state (loaded above).
                 scrollToTopEnabled = ScrollToTopSettings.enabled.value,
+                // Round 111 (Worker A): haptic feedback toggle,
+                // read through the live state (loaded above).
+                hapticFeedbackEnabled = HapticFeedbackSettings.enabled.value,
                 // Round 55 (Worker F): app language.
                 appLanguage = LanguageUtils.getSavedLanguage(context),
                 // Round 81 (item 9): welcome completion.
-                welcomeCompleted = StorageUtils.isWelcomeCompleted(context)
+                welcomeCompleted = StorageUtils.isWelcomeCompleted(context),
+                // Round 100 (addition): Downloads settings.
+                downloadsWifiOnly =
+                    com.namaplay.app.downloads.DownloadSettings.wifiOnly.value,
+                downloadsMaxConcurrent =
+                    com.namaplay.app.downloads.DownloadSettings
+                        .maxConcurrent.value,
+                downloadsConnections =
+                    com.namaplay.app.downloads.DownloadSettings
+                        .connectionsPerDownload.value,
+                downloadsNotifications =
+                    com.namaplay.app.downloads.DownloadSettings
+                        .notifications.value,
+                downloadsAutoResume =
+                    com.namaplay.app.downloads.DownloadSettings
+                        .autoResume.value,
+                downloadsConfirmDelete =
+                    com.namaplay.app.downloads.DownloadSettings
+                        .confirmDelete.value,
+                downloadsFolderTreeUri =
+                    com.namaplay.app.downloads.DownloadSettings
+                        .folderTreeUri.value,
+                downloadsFolderName =
+                    com.namaplay.app.downloads.DownloadSettings
+                        .folderName.value,
+                // Round 105 (Worker B): Settings section orders,
+                // read through the live state (loaded above).
+                settingsMainSectionOrder =
+                    SettingsSectionOrderSettings.mainOrder.value,
+                settingsAdvancedSectionOrder =
+                    SettingsSectionOrderSettings.advancedOrder.value
             ),
             followedSeries = FollowedSeriesStore.loadAll(context),
             filterPillOrder = FilterPillOrderStore.load(context).ifEmpty { null },
@@ -640,13 +710,64 @@ object BackupUtils {
         }?.takeIf { it != current }
 
     /**
-     * Round 93 audit — the App lock value an import may apply:
-     * enabling requires a usable device lock on THIS phone
-     * (see [AppLock.canAuthenticate]); disabling always applies.
-     * Pure, unit-tested.
+     * The App lock value an import may apply (round 93, tightened
+     * round 112). Pure, unit-tested.
+     *
+     * - Same value as now: unchanged, no authentication needed.
+     * - Disabling (current on, backup off) applies ONLY when the
+     *   user just authenticated for this import
+     *   ([authenticated]): a backup file alone must never switch
+     *   the lock off — anyone holding the unlocked phone (or a
+     *   crafted / old backup) could otherwise remove the
+     *   protection with one import. Without authentication the
+     *   current lock state is preserved and the rest of the
+     *   backup still imports.
+     * - Enabling (current off, backup on) requires a usable
+     *   device lock on THIS phone (round 93: never a fake lock
+     *   that cannot prompt); without one the current state is
+     *   preserved. Enabling needs no authentication — it only
+     *   ever strengthens protection, and it is the restore path
+     *   on a fresh install.
      */
-    internal fun appLockToApply(imported: Boolean, canAuthenticate: Boolean): Boolean =
-        imported && canAuthenticate
+    internal fun appLockToApply(
+        current: Boolean,
+        imported: Boolean,
+        canAuthenticate: Boolean,
+        authenticated: Boolean
+    ): Boolean = when {
+        imported == current -> current
+        // current is on here: authenticated -> off, otherwise keep on.
+        !imported -> !authenticated
+        else -> canAuthenticate
+    }
+
+    /**
+     * True when importing [imported] would switch a currently-on
+     * App lock off, so the UI must authenticate first (round 112).
+     * A backup that does not carry the field (null) never changes
+     * the lock and never prompts. Pure, unit-tested.
+     */
+    internal fun appLockDisableNeedsAuthentication(
+        current: Boolean,
+        imported: Boolean?
+    ): Boolean = current && imported == false
+
+    /**
+     * True when [text] is a readable backup whose App lock value
+     * would disable the lock currently on this device — the
+     * Settings import flow peeks with this (off the main thread)
+     * and shows the device prompt before importing. An unreadable
+     * file returns false: the import itself then fails cleanly
+     * without a pointless prompt. Never writes anything.
+     */
+    fun importWouldDisableAppLock(context: Context, text: String): Boolean {
+        if (!StorageUtils.isAppLockEnabled(context)) return false
+        val parsed = parseBackupData(text) as? BackupParseResult.Ok ?: return false
+        return appLockDisableNeedsAuthentication(
+            current = true,
+            imported = parsed.data.preferences?.appLockEnabled
+        )
+    }
 
     /**
      * Series link selections from [imported] that are not already
@@ -773,8 +894,19 @@ object BackupUtils {
      * a file from a newer format version fails here with local data
      * untouched. A file that passes validation can still only ADD
      * collection items and OVERWRITE settings — nothing is ever deleted.
+     *
+     * [appLockChangeAuthenticated] (round 112): true only when the
+     * user just passed the device prompt for THIS import. Without
+     * it an import can never switch App lock off (the current lock
+     * state is preserved, [BackupImportResult.Success.appLockKept]
+     * reports it); everything else imports as usual. Callers that
+     * cannot prompt leave it false — the safe default.
      */
-    fun importBackupJson(context: Context, text: String): BackupImportResult {
+    fun importBackupJson(
+        context: Context,
+        text: String,
+        appLockChangeAuthenticated: Boolean = false
+    ): BackupImportResult {
         val data = when (val parsed = parseBackupData(text)) {
             is BackupParseResult.Ok -> parsed.data
             BackupParseResult.WrongVersion ->
@@ -804,6 +936,7 @@ object BackupUtils {
         }
 
         var counts = BackupImportCounts()
+        var appLockKept = false
         var restoredTheme: ThemeSettings? = null
         var restoredFont: FontSettings? = null
         var restoredLanguage: String? = null
@@ -916,19 +1049,42 @@ object BackupUtils {
                         verticalOffsetDp = if ("verticalOffsetDp" in keys.orEmpty()) imported.verticalOffsetDp else current.verticalOffsetDp,
                         outlineThicknessDp = if ("outlineThicknessDp" in keys.orEmpty()) imported.outlineThicknessDp else current.outlineThicknessDp,
                         subtitleFontType = if ("subtitleFontType" in keys.orEmpty()) imported.subtitleFontType else current.subtitleFontType,
-                        subtitleEnglishFontType = if ("subtitleEnglishFontType" in keys.orEmpty()) imported.subtitleEnglishFontType else current.subtitleEnglishFontType
+                        subtitleEnglishFontType = if ("subtitleEnglishFontType" in keys.orEmpty()) imported.subtitleEnglishFontType else current.subtitleEnglishFontType,
+                        delayMs = if ("delayMs" in keys.orEmpty()) imported.delayMs else current.delayMs,
+                        encoding = if ("encoding" in keys.orEmpty()) imported.encoding else current.encoding
                     )
                 )
             }
             data.videoPlayerSettings?.let { imported ->
                 val keys = sectionKeys["videoPlayerSettings"]
                 val current = StorageUtils.loadVideoPlayerSettings(context)
-                val merged = if (keys == null) imported else current.copy(
-                    seekTimeSeconds = if ("seekTimeSeconds" in keys.orEmpty()) {
+                // Round 119: seekTimeSeconds / quickSeekSeconds are
+                // ONE amount stored in two fields. Presence decides:
+                // a backup carrying only one of them (e.g. an old
+                // backup with seekTimeSeconds = 5 from before the
+                // quick-seek field existed) restores exactly that
+                // value to both fields — filling the absent field
+                // from the current settings (or the old default 10)
+                // turned the user's 5 into 10/15. Both present
+                // keeps the larger (round 118); neither present
+                // keeps the current amount untouched.
+                val importedSeekSeconds = when {
+                    keys == null -> null
+                    "seekTimeSeconds" in keys &&
+                        "quickSeekSeconds" in keys ->
+                        VideoPlayerSettings.resolveUnifiedSeekSeconds(
+                            imported.seekTimeSeconds,
+                            imported.quickSeekSeconds
+                        )
+                    "seekTimeSeconds" in keys ->
                         imported.seekTimeSeconds
-                    } else {
-                        current.seekTimeSeconds
-                    },
+                    "quickSeekSeconds" in keys ->
+                        imported.quickSeekSeconds
+                    else -> current.seekTimeSeconds
+                }
+                val merged = if (keys == null) imported else current.copy(
+                    seekTimeSeconds = importedSeekSeconds
+                        ?: current.seekTimeSeconds,
                     progressColor = if ("progressColor" in keys.orEmpty()) {
                         imported.progressColor
                     } else {
@@ -938,16 +1094,38 @@ object BackupUtils {
                         imported.bufferPreset
                     } else {
                         current.bufferPreset
-                    }
+                    },
+                    autoplayNextEpisode = if ("autoplayNextEpisode" in keys.orEmpty()) {
+                        imported.autoplayNextEpisode
+                    } else {
+                        current.autoplayNextEpisode
+                    },
+                    volumeBoostDb = if ("volumeBoostDb" in keys.orEmpty()) {
+                        imported.volumeBoostDb
+                    } else {
+                        current.volumeBoostDb
+                    },
+                    nightMode = if ("nightMode" in keys.orEmpty()) {
+                        imported.nightMode
+                    } else {
+                        current.nightMode
+                    },
+                    quickSeekEnabled = if ("quickSeekEnabled" in keys.orEmpty()) imported.quickSeekEnabled else current.quickSeekEnabled,
+                    quickSeekSeconds = importedSeekSeconds
+                        ?: current.quickSeekSeconds,
+                    quickSeekShowIcons = if ("quickSeekShowIcons" in keys.orEmpty()) imported.quickSeekShowIcons else current.quickSeekShowIcons,
+                    controlsOpacity = if ("controlsOpacity" in keys.orEmpty()) imported.controlsOpacity else current.controlsOpacity,
+                    longPressSpeed = if ("longPressSpeed" in keys.orEmpty()) imported.longPressSpeed else current.longPressSpeed,
+                    subtitleControlsLocked = if ("subtitleControlsLocked" in keys.orEmpty()) imported.subtitleControlsLocked else current.subtitleControlsLocked,
+                    subtitleRiseWithControls = if ("subtitleRiseWithControls" in keys.orEmpty()) imported.subtitleRiseWithControls else current.subtitleRiseWithControls,
+                    pipLockEnabled = if ("pipLockEnabled" in keys.orEmpty()) imported.pipLockEnabled else current.pipLockEnabled
                 )
                 // Round 81 (item 9): clamp a hand-edited / future
                 // seek step into the range the settings UI offers
                 // (5..60 s) instead of persisting e.g. 0 or 9999.
                 StorageUtils.saveVideoPlayerSettings(
                     context,
-                    merged.copy(
-                        seekTimeSeconds = merged.seekTimeSeconds.coerceIn(5, 60)
-                    )
+                    merged.sanitized()
                 )
             }
             data.fontSettings?.let { imported ->
@@ -1163,16 +1341,25 @@ object BackupUtils {
                     StorageUtils.setPersianTitlesEnabled(context, it)
                 }
                 prefs.appLockEnabled?.let { imported ->
-                    // Round 93 audit: a backup made on a phone
-                    // WITH a device lock, restored on one WITHOUT,
-                    // used to switch App lock on anyway — the
-                    // Settings toggle then showed a lock that
-                    // could never prompt (fail-open only cleaned
-                    // it up at the next cold start). Never enable
-                    // a lock this device cannot pass.
+                    // Round 93 audit: never enable a lock this
+                    // device cannot pass. Round 112: never DISABLE
+                    // the current lock on a file's say-so either —
+                    // that needs the user to have just authenticated
+                    // for this import; otherwise the current lock
+                    // state is preserved (and reported), while the
+                    // rest of the backup still imports.
+                    val current = StorageUtils.isAppLockEnabled(context)
+                    appLockKept = appLockDisableNeedsAuthentication(
+                        current, imported
+                    ) && !appLockChangeAuthenticated
                     StorageUtils.setAppLockEnabled(
                         context,
-                        appLockToApply(imported, AppLock.canAuthenticate(context))
+                        appLockToApply(
+                            current = current,
+                            imported = imported,
+                            canAuthenticate = AppLock.canAuthenticate(context),
+                            authenticated = appLockChangeAuthenticated
+                        )
                     )
                 }
                 prefs.hideInRecentsEnabled?.let {
@@ -1318,6 +1505,16 @@ object BackupUtils {
                     prefs.scrollToTopEnabled
                 )
                 }
+                // Round 111 (Worker A): haptic feedback toggle,
+                // through HapticFeedbackSettings so the root
+                // gate updates at once. Absent (pre-round-111
+                // backup) leaves the current choice unchanged.
+                if (prefs.hapticFeedbackEnabled != null) {
+                HapticFeedbackSettings.applyImported(
+                    context,
+                    prefs.hapticFeedbackEnabled
+                )
+                }
                 // Round 55 (Worker F): app language. Missing/invalid/
                 // unchanged leaves the current language alone (see
                 // languageToApply); a real change is saved here and
@@ -1336,6 +1533,30 @@ object BackupUtils {
                 if (prefs.welcomeCompleted == true) {
                     StorageUtils.saveWelcomeCompleted(context)
                 }
+                // Round 100 (addition): Downloads settings;
+                // absent fields keep current values, the folder
+                // URI only restores with its SAF permission held.
+                com.namaplay.app.downloads.DownloadSettings.applyImported(
+                    context = context,
+                    importedWifiOnly = prefs.downloadsWifiOnly,
+                    importedMaxConcurrent = prefs.downloadsMaxConcurrent,
+                    importedConnections = prefs.downloadsConnections,
+                    importedNotifications = prefs.downloadsNotifications,
+                    importedAutoResume = prefs.downloadsAutoResume,
+                    importedConfirmDelete = prefs.downloadsConfirmDelete,
+                    importedFolderTreeUri = prefs.downloadsFolderTreeUri,
+                    importedFolderName = prefs.downloadsFolderName
+                )
+                // Round 105 (Worker B): Settings section orders,
+                // through SettingsSectionOrderSettings so the
+                // Settings list updates at once. Null fields
+                // (pre-round-105 backup) leave the current
+                // orders untouched.
+                SettingsSectionOrderSettings.applyImported(
+                    context,
+                    prefs.settingsMainSectionOrder,
+                    prefs.settingsAdvancedSectionOrder
+                )
             }
             // ---- Automatic backup (round 81, item 8): schedule
             // choice only; absent section/fields keep current.
@@ -1366,7 +1587,10 @@ object BackupUtils {
             return BackupImportResult.Failure(R.string.backup_import_failed)
         }
 
-        return BackupImportResult.Success(counts, restoredTheme, restoredFont, restoredLanguage)
+        return BackupImportResult.Success(
+            counts, restoredTheme, restoredFont, restoredLanguage,
+            appLockKept = appLockKept
+        )
     }
 
     // ---- Encrypted backup (round 53, item 6) ----

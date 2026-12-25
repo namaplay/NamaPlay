@@ -1,19 +1,25 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Round 110: data extraction rules (API 31+). Same exclusions as
+  backup_rules.xml, for both cloud backup and device-to-device
+  transfer: download partials are incomplete by definition and a
+  restored partial could resume corrupt / mismatch its record;
+  finished media in the app folders and cached download posters
+  are large and re-downloadable/re-fetchable. Download records
+  still transfer; the engine restarts a download whose partial is
+  absent from byte 0.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="download-partials/" />
+        <exclude domain="file" path="download-posters/" />
+        <exclude domain="file" path="Downloads/" />
+        <exclude domain="external" path="Download/NamaPlay/" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="download-partials/" />
+        <exclude domain="file" path="download-posters/" />
+        <exclude domain="file" path="Downloads/" />
+        <exclude domain="external" path="Download/NamaPlay/" />
     </device-transfer>
-    -->
 </data-extraction-rules>

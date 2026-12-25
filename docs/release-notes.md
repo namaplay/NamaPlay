@@ -1,15 +1,15 @@
 ### Changelog
-- Compact two-row Favourites redesign.
-- Fixed Persian titles, details layout and similar-title relevance.
-- Fixed followed-series alerts and automatic backup.
-- Added hide-header-on-scroll; fixed Live TV, search and download button.
+- Added in-app Downloads with background progress, pause and resume.
+- Redesigned the player with quality, audio, subtitle and playback controls.
+- Fixed app lock, backup restore, subtitle delay and episode playback.
+- Improved Settings order, notifications, search and overall stability.
 
 ---
 
 ## نما‌پلی
 
 ### تغییرات
-- بازطراحی جمع‌وجور علاقه‌مندی‌ها در دو ردیف.
-- رفع عنوان‌های فارسی، چیدمان جزئیات و دقت عناوین مشابه.
-- رفع هشدار سریال‌های دنبال‌شده و پشتیبان‌گیری خودکار.
-- افزودن پنهان شدن هدر هنگام اسکرول؛ رفع تلویزیون زنده، جستجو و دکمهٔ دانلود.
+- افزودن دانلود داخل برنامه با پیشرفت پس‌زمینه، توقف و ادامه.
+- بازطراحی پخش‌کننده با کنترل کیفیت، صدا، زیرنویس و پخش.
+- رفع قفل برنامه، بازیابی پشتیبان، تأخیر زیرنویس و پخش قسمت‌ها.
+- بهبود ترتیب تنظیمات، اعلان‌ها، جستجو و پایداری کلی.

@@ -5989,7 +5989,13 @@ private val DURATION_SPAN_REGEX = cachedRegex(
         """|هر\s+قسمت\s+میانگین\s*[0-9۰-۹٠-٩]+\s*دقیقه""" +
         """|[0-9۰-۹٠-٩]+\s*دقیقه""" +
         """|[0-9۰-۹٠-٩]+\s*ساعت""" +
-        """|(یک|دو|سه|چهار)\s*ساعت(?:\s*و\s*نیم)?"""
+        """|(یک|دو|سه|چهار)\s*ساعت(?:\s*و\s*نیم)?""" +
+        // Round 110: Latin forms ("100min", "100 min",
+        // "2h 15m") — the مدت card kept them raw / dropped
+        // them as junk while the header normalised them.
+        """|[0-9]+\s*h\s*[0-9]+\s*(?:mins?|minutes?|m)\b""" +
+        """|[0-9]+\s*(?:mins?|minutes?)\b|[0-9]+\s*h\b""",
+    RegexOption.IGNORE_CASE
 )
 
 /** Awards vocabulary — a fragment carrying one of these words is
@@ -6303,6 +6309,19 @@ private fun normalizeDurationValue(value: String): String? {
     // "۱۰۷ دقیقه" must stay Persian-digit; the display localises
     // digits anyway). A glued "99دقیقه" is not clean — it still goes
     // through the fragment extraction below and gains its space.
+    // Round 110: a whole Latin duration ("100min", "100 min",
+    // "2h15m", "1h") normalises to "N دقیقه" like every
+    // other shape, instead of staying raw Latin in the card.
+    cachedRegex(
+        """^(?:([0-9]+)\s*h\s*(?:([0-9]+)\s*(?:mins?|minutes?|m))?|([0-9]+)\s*(?:mins?|minutes?))$""",
+        RegexOption.IGNORE_CASE
+    ).find(asciiDigits(trimmed))?.let { match ->
+        val hours = match.groupValues[1].toIntOrNull() ?: 0
+        val minutes = match.groupValues[2].toIntOrNull()
+            ?: match.groupValues[3].toIntOrNull() ?: 0
+        val total = hours * 60 + minutes
+        if (total > 0) return "$total دقیقه"
+    }
     if (cachedRegex("""^[0-9۰-۹٠-٩]+\s+دقیقه$""").matches(trimmed)) return null
     if ("هر قسمت" in trimmed.replace('\u200C', ' ')) return null
     // Round 43: a kind-qualified duration ("دوبله 45 دقیقه",

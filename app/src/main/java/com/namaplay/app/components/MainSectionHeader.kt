@@ -3,8 +3,6 @@ package com.namaplay.app.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -26,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +83,7 @@ import com.namaplay.app.utils.HeaderOrderSettings
 import com.namaplay.app.utils.LocalHeaderVisible
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import com.namaplay.app.ui.theme.AppDropdownMenu
 
 /** Shared main-page header pill: four reorderable elements
  * (title, logo, language, theme) resting in the ORIGINAL
@@ -234,15 +232,27 @@ fun MainSectionHeader(
     // so the text is measured up front (same style the
     // Text below renders with) instead of read back from
     // layout a frame later.
+    // Round 103: measured fresh on EVERY composition, never
+    // remembered. A remembered measurement goes stale when
+    // the app font finishes loading / the font setting or
+    // font scale changes under an equal-looking style: the
+    // rendered Text re-measures itself with the real font,
+    // the cached width does not, and the fit maths then
+    // shrinks against a width the glyphs no longer have —
+    // one way «دانلودها» kept ellipsising after rounds
+    // 100/102. One short string per composition is cheap.
+    // Layout direction is passed explicitly so Persian
+    // shaping is measured exactly as it renders.
     val textMeasurer = rememberTextMeasurer()
     val titleStyle = MaterialTheme.typography.titleLarge
         .copy(fontWeight = FontWeight.Bold)
-    val measuredTitlePx = remember(title, titleStyle, textMeasurer) {
-        textMeasurer.measure(
-            AnnotatedString(title), titleStyle,
-            maxLines = 1, softWrap = false
-        ).size.width.toFloat()
-    }
+    val titleLayoutDirection =
+        if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val measuredTitlePx = textMeasurer.measure(
+        AnnotatedString(title), titleStyle,
+        maxLines = 1, softWrap = false,
+        layoutDirection = titleLayoutDirection
+    ).size.width.toFloat()
     // Extra-action widths, kept at their measured maximum so a
     // help button reappearing (Live TV tab) is at its final x
     // on the first frame instead of jumping in from an
@@ -260,7 +270,14 @@ fun MainSectionHeader(
         )
     }
 
-    AnimatedVisibility(visible = LocalHeaderVisible.current, enter = slideInVertically { -it } + expandVertically(), exit = slideOutVertically { -it } + shrinkVertically()) {
+    // Round 111: expand/shrink ONLY, no slide leg. Slide +
+        // expand moved the pill twice (its own slide plus the
+        // growing layout space), which read as header shake
+        // when auto-hide revealed it again on a section switch
+        // (MainActivity show() on route change). Now the pill's
+        // top edge stays put while its space opens/closes;
+        // arrangement, slots and drag inside are untouched.
+        AnimatedVisibility(visible = LocalHeaderVisible.current, enter = expandVertically(), exit = shrinkVertically()) {
     Surface(
         modifier = modifier.fillMaxWidth()
             // Round 84, item 1: counter-translate the section
@@ -339,21 +356,86 @@ fun MainSectionHeader(
             // Original resting geometry (round 90): content
             // widths in the fixed original slots. The title
             // box is the measured text (+ the 24dp icon and
-            // its 6dp spacer when present), capped at 38%
-            // of the pill interior, 180dp, and whatever
-            // leaves the logo, both buttons and three 8dp
-            // minimum gaps their room — past the cap the
-            // text ellipsizes inside its box, as before.
+            // its 6dp spacer when present), capped so it can
+            // never reach the centred logo.
+            // Round 103 root causes of «دانلودها» still
+            // truncating to «دانلود...» after rounds 100/102:
+            //  1. The box was EXACTLY the measured width
+            //     (measured + icon) whenever the title fit
+            //     under the cap, and the fit check compared
+            //     against the CAP, not the box — so a title
+            //     under the cap rendered into a zero-slack
+            //     constraint and any measurer-vs-layout
+            //     rounding (glyph bearings, px→dp→px in the
+            //     element box) ellipsised the last glyphs.
+            //  2. The 40% cap was narrower than the space
+            //     actually free before the centred logo.
+            //  3. The 0.55 fit floor could stop the shrink
+            //     while the text was still wider than its
+            //     box (wide app font + large font scale).
+            // Fix: wider cap (up to 4dp before the logo's
+            // edge, arrangement/anchors untouched — slot
+            // starts do not depend on the title width in the
+            // default order), 6dp of slack inside the box,
+            // fit verified iteratively against the ACTUAL
+            // text constraint (box − icon − 2dp safety) with
+            // the actual app font, floor lowered to 0.40,
+            // and no ellipsis at all below.
             val titleIconPx = if (titleIcon != null)
                 with(density) { 30.dp.toPx() } else 0f
-            val titleCapPx = minOf(
-                widthPx * 0.38f,
-                with(density) { 180.dp.toPx() },
-                widthPx - logoPx - buttonPx * 2f -
-                    with(density) { 24.dp.toPx() }
-            ).coerceAtLeast(1f)
-            val titlePx = (measuredTitlePx + titleIconPx)
-                .coerceIn(1f, titleCapPx)
+            val titleSlackPx = with(density) { 6.dp.toPx() }
+            val titleCapPx = headerTitleCapPx(
+                widthPx = widthPx,
+                logoPx = logoPx,
+                buttonPx = buttonPx,
+                dpPx = { with(density) { it.dp.toPx() } }
+            )
+            val titlePx = (measuredTitlePx + titleIconPx +
+                titleSlackPx).coerceIn(1f, titleCapPx)
+            // Round 100: long titles auto-fit their slot by
+            // scaling the font down instead of ellipsizing
+            // («آخرین تماشاها» truncated to «آخرین تماش..»).
+            // Round 102: re-measure at the fitted style and
+            // shrink iteratively — Persian shaping/hinting
+            // does not scale linearly. Round 103: the target
+            // is the real rendered constraint minus safety,
+            // and the loop may shrink below the old 0.55
+            // floor (see headerTitleNextFitScale).
+            val titleTargetPx = (titlePx - titleIconPx -
+                with(density) { 2.dp.toPx() }).coerceAtLeast(1f)
+            // Full size whenever the title fits its box with
+            // the safety margin to spare (the common case —
+            // section titles must not shrink); the round-100
+            // ratio only seeds the shrink when it does not.
+            var titleFitScale = if (measuredTitlePx <= titleTargetPx) 1f
+                else HeaderOrderLogic.titleFitScale(
+                    measuredPx = measuredTitlePx,
+                    availablePx = titleTargetPx
+                )
+            // Breaks on the first fit (the common case is one
+            // verification measure) so a header drag, which
+            // recomposes per pointer move, stays cheap.
+            for (attempt in 0 until 16) {
+                val styleAtScale = titleStyle.copy(
+                    fontSize = titleStyle.fontSize * titleFitScale,
+                    lineHeight = titleStyle.lineHeight * titleFitScale
+                )
+                val fittedPx = textMeasurer.measure(
+                    AnnotatedString(title), styleAtScale,
+                    maxLines = 1, softWrap = false,
+                    layoutDirection = titleLayoutDirection
+                ).size.width.toFloat()
+                if (fittedPx <= titleTargetPx) break
+                titleFitScale = headerTitleNextFitScale(
+                    scale = titleFitScale,
+                    fittedPx = fittedPx,
+                    targetPx = titleTargetPx
+                )
+            }
+            val fittedTitleStyle = titleStyle.copy(
+                fontSize = titleStyle.fontSize * titleFitScale,
+                lineHeight = titleStyle.lineHeight * titleFitScale
+            )
             val elementWidths = HeaderOrderLogic.elementWidths(
                 titlePx, logoPx, buttonPx)
             val clusterGapPx = with(density) {
@@ -479,10 +561,22 @@ fun MainSectionHeader(
                                     // header must be pixel-stable as
                                     // a whole. Same text, style and
                                     // box — only the fade is gone.
+                                    // Round 103: NO ellipsis
+                                    // for section titles, fa
+                                    // or en — the fit above
+                                    // guarantees the glyphs
+                                    // fit the box, and
+                                    // Visible + no soft wrap
+                                    // means even a pathological
+                                    // title at the fit floor
+                                    // draws whole instead of
+                                    // truncating to «...».
                                     Text(title,
-                                        style = titleStyle, color = accent,
+                                        style = fittedTitleStyle,
+                                        color = accent,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
+                                        softWrap = false,
+                                        overflow = TextOverflow.Visible)
                                 }
                                 HeaderOrderLogic.LOGO -> NetworkLogoButton(
                                     modifier = (if (logoFocusRequester != null)
@@ -671,6 +765,7 @@ private fun BoxScope.HeaderDraggableElement(
             else -> animatedX.snapTo(targetPhysicalX)
         }
     }
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Box(
         modifier = Modifier
             .align(AbsoluteAlignment.CenterLeft)
@@ -736,12 +831,19 @@ private fun BoxScope.HeaderDraggableElement(
             }
     ) {
         Box(
-            // Absolute, like the outer box: the content box
-            // is the element width, and its content must
-            // start at the physical left of that box in
-            // both languages (CenterStart would flip to
-            // the physical right in RTL).
-            modifier = Modifier.align(AbsoluteAlignment.CenterLeft)
+            // Absolute alignment to the START edge: LTR
+            // physical left, RTL physical right. Logo and
+            // buttons exactly fill their boxes, so this is
+            // identical for them; the title box carries 6dp
+            // of fit slack (round 103) and the slack must
+            // fall toward the pill centre, keeping the
+            // title flush at its original start edge in
+            // both languages instead of shifted by the
+            // slack in RTL.
+            modifier = Modifier.align(
+                if (isRtl) AbsoluteAlignment.CenterRight
+                else AbsoluteAlignment.CenterLeft
+            )
                 .graphicsLayer {
                     // The bottom bar's 1.04 pickup scale, no
                     // shadow (round 77); translation is the
@@ -773,7 +875,7 @@ private fun BoxScope.HeaderDraggableElement(
             }
             content()
             if (isTv) {
-                DropdownMenu(
+                AppDropdownMenu(
                     expanded = showMoveMenu,
                     onDismissRequest = { showMoveMenu = false }
                 ) {
@@ -810,6 +912,59 @@ private fun BoxScope.HeaderDraggableElement(
             }
         }
     }
+}
+
+/**
+ * Round 103 — widest the title box may grow: 46% of the pill
+ * interior, ending 4dp before the centred logo's edge,
+ * 220dp absolute, and whatever leaves the logo, both buttons
+ * and three 8dp gaps their room. Wider than round 101's 40%
+ * (which still truncated «دانلودها» with its icon) while the
+ * default arrangement is untouched: slot anchors
+ * (HeaderOrderLogic.slotStarts) do not depend on the title
+ * width in the default order, so logo/language/theme stay
+ * pixel-identical and only a title that needs the room uses
+ * it. Pure math, unit tested.
+ */
+internal fun headerTitleCapPx(
+    widthPx: Float,
+    logoPx: Float,
+    buttonPx: Float,
+    dpPx: (Float) -> Float
+): Float = minOf(
+    widthPx * 0.46f,
+    widthPx / 2f - logoPx / 2f - dpPx(4f),
+    dpPx(220f),
+    widthPx - logoPx - buttonPx * 2f - dpPx(24f)
+).coerceAtLeast(1f)
+
+/** Round 103 fit floor: below round 100's 0.55, so a wide app
+ * font at a large font scale still shrinks to fit whole
+ * instead of stopping wide and truncating. 0.40 of 22sp is
+ * 8.8sp — small, but a whole section title beats «دانلود...»;
+ * no real fa/en section title gets near it. */
+internal const val HEADER_TITLE_MIN_FIT_SCALE = 0.40f
+
+/**
+ * Round 103 — one iterative fit step: [scale] unchanged when
+ * the text measured at that scale ([fittedPx], measured with
+ * the actual app font) fits [targetPx]; otherwise shrunk by
+ * the measured ratio with a 3% safety step, never below
+ * [HEADER_TITLE_MIN_FIT_SCALE]. Iterating this against fresh
+ * measurements is what guarantees the rendered glyphs fit
+ * the box despite non-linear Persian shaping/hinting.
+ */
+internal fun headerTitleNextFitScale(
+    scale: Float,
+    fittedPx: Float,
+    targetPx: Float
+): Float {
+    if (fittedPx <= targetPx || fittedPx <= 0f || targetPx <= 0f) {
+        return scale
+    }
+    return (scale * targetPx / fittedPx * 0.97f)
+        .coerceAtLeast(HEADER_TITLE_MIN_FIT_SCALE)
+        .coerceAtMost(scale)
 }
 
 /** Round 24 — the header fill is chromePillColor() (GlassSurfaces.kt):

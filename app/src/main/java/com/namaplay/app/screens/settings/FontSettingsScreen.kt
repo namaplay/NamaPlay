@@ -28,7 +28,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -85,6 +84,7 @@ import com.namaplay.app.utils.rememberAppFontSize
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Visibility
+import com.namaplay.app.ui.theme.AppModalBottomSheet
 
 /**
  * Round 30 — Font settings redesigned to the same modern pattern as
@@ -664,7 +664,7 @@ private fun FontPickerSheet(
     // The selected entry is derived from the same live state the rows
     // write (fontSettings), so this panel recomposes on every tap.
     val selectedEntry = entries.firstOrNull { it.isSelected }
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = glassDialogColor(),

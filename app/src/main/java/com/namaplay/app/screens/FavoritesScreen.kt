@@ -329,7 +329,7 @@ fun FavoritesScreen(navController: NavController) {
         if (favoritesSearchOpen && !DeviceUtils.isTv(context)) {
             withFrameNanos { }
             try { favoritesSearchFocus.requestFocus() }
-            catch (_: IllegalStateException) { }
+            catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
     }
     // Display order: the manual (drag) order is the file order; date sorts
@@ -425,14 +425,17 @@ fun FavoritesScreen(navController: NavController) {
     val phoneFavGridState = rememberLazyGridState()
     val phoneFavListState = rememberLazyListState()
 
-    // Round 93 (item 5): the segmented tabs collapse while
-    // scrolling down and restore on scroll up / at the top;
-    // the chips row (with search / sort / overflow) stays
-    // pinned under the header pill, which never moves.
-    // Hysteresis lives in FavoritesHeaderLogic.onScroll so
-    // small wobbles cannot flap the tabs. Phone only in
-    // effect (TV has its own content); the history tab and
-    // the empty states always show the tabs.
+    // Round 93 (item 5) + round 105: the segmented tabs
+    // AND the chips row (with search / sort / overflow, and
+    // the open search field) collapse together while
+    // scrolling down and restore on scroll up / at the
+    // top, like Downloads' tabs + search; only the header
+    // pill stays pinned and never moves. Hysteresis lives
+    // in FavoritesHeaderLogic.onScroll so small wobbles
+    // cannot flap the header, and headerCollapsed is the
+    // one decision both rows read. Phone only in effect
+    // (TV has its own content); the history tab and the
+    // empty states always show the whole header.
     var tabsCollapse by remember {
         mutableStateOf(FavoritesHeaderLogic.CollapseState())
     }
@@ -1030,16 +1033,23 @@ fun FavoritesScreen(navController: NavController) {
                     )
                 }
                 // Segmented pill switcher (round 59, item 4).
-                // Round 93 (items 1+5): low tabs (34dp in a
-                // 2dp-padded pill, active tab filled as before)
-                // that collapse on scroll down and restore on
-                // scroll up / at the top — the chips row below
-                // stays pinned, the header pill never moves.
-                // Side padding matches the header pill's halved
-                // 8dp margin so the rows align. History and the
-                // empty states always show the tabs.
-                val tabsCollapsed = tabsCollapse.collapsed && !showHistory &&
-                    favorites.isNotEmpty() && displayedFavorites.isNotEmpty()
+                // Round 93 (items 1+5) + round 105: low tabs
+                // (34dp in a 2dp-padded pill, active tab
+                // filled as before) that collapse on scroll
+                // down and restore on scroll up / at the top
+                // TOGETHER with the chips row below (same
+                // headerCollapsed decision, same animation);
+                // the header pill never moves. Side padding
+                // matches the header pill's halved 8dp margin
+                // so the rows align. History and the empty
+                // states always show the whole header.
+                val tabsCollapsed = FavoritesHeaderLogic
+                    .headerCollapsed(
+                        collapseStateCollapsed = tabsCollapse.collapsed,
+                        showHistory = showHistory,
+                        hasFavorites = favorites.isNotEmpty(),
+                        hasDisplayed = displayedFavorites.isNotEmpty()
+                    )
                 val tabsReducedMotion = rememberReducedMotion()
                 AnimatedVisibility(
                     visible = !tabsCollapsed,
@@ -1391,6 +1401,31 @@ fun FavoritesScreen(navController: NavController) {
                         }
                     }
                 }
+                // Round 105: the chips row (search / sort /
+                // overflow discs beside it) and the open
+                // search field collapse TOGETHER with the
+                // tabs above — one headerCollapsed decision,
+                // the same expand/shrink + fade — and restore
+                // on scroll up / at the top, like Downloads'
+                // tabs + search. Only the header pill stays.
+                // (Round 93 collapsed the tabs alone and left
+                // the chips pinned; Jason sent that back.)
+                val chipsCollapsed = FavoritesHeaderLogic
+                    .headerCollapsed(
+                        collapseStateCollapsed = tabsCollapse.collapsed,
+                        showHistory = showHistory,
+                        hasFavorites = favorites.isNotEmpty(),
+                        hasDisplayed = displayedFavorites.isNotEmpty()
+                    )
+                val chipsReducedMotion = rememberReducedMotion()
+                AnimatedVisibility(
+                    visible = !chipsCollapsed,
+                    enter = if (chipsReducedMotion) EnterTransition.None
+                        else expandVertically(tween(220)) + fadeIn(tween(220)),
+                    exit = if (chipsReducedMotion) ExitTransition.None
+                        else shrinkVertically(tween(220)) + fadeOut(tween(180))
+                ) {
+                Column {
                 // Round 93 (items 2+4): ONE chips row under the
                 // tabs — playlists-count badge (including «همه»,
                 // so never ۰, behaviour preserved), lower chips
@@ -1975,6 +2010,8 @@ fun FavoritesScreen(navController: NavController) {
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
+                }
+                }
             }
         }
         if (showHistory) {
@@ -2114,14 +2151,30 @@ fun FavoritesScreen(navController: NavController) {
                     if (selectionMode) {
                         toggleSelect(favorite)
                     } else {
-                        StorageUtils.saveFavoriteToDatabase(context, favorite)
-                        when (favorite.type) {
-                            "movie" -> {
-                                navController.navigate("${AppScreens.SingleMovie.route.replace("{movieId}", favorite.id.toString())}")
+                        // Round 106: a stale stored link (the
+                        // HTTP 404 download) is refreshed at the
+                        // download entry, never here — opening a
+                        // favourite must not wait on, or fail
+                        // with, the network. The save + navigate
+                        // are guarded so any error in them leaves
+                        // the Favourites tab itself (list,
+                        // selection, scroll) intact instead of
+                        // crashing the section; the user simply
+                        // stays on Favourites and can tap again.
+                        try {
+                            StorageUtils.saveFavoriteToDatabase(
+                                context, favorite
+                            )
+                            when (favorite.type) {
+                                "movie" -> {
+                                    navController.navigate("${AppScreens.SingleMovie.route.replace("{movieId}", favorite.id.toString())}")
+                                }
+                                "series" -> {
+                                    navController.navigate("${AppScreens.SingleSeries.route.replace("{seriesId}", favorite.id.toString())}")
+                                }
                             }
-                            "series" -> {
-                                navController.navigate("${AppScreens.SingleSeries.route.replace("{seriesId}", favorite.id.toString())}")
-                            }
+                        } catch (_: Exception) {
+                            // Stay on Favourites (see above).
                         }
                     }
                 }
@@ -2615,7 +2668,7 @@ fun FavoriteItemCard(
         if (!showMenu) consumedLongPress = false
         if (!showMenu && restoreAfterMenu && cardFocusRequester != null) {
             withFrameNanos { }
-            try { cardFocusRequester.requestFocus() } catch (_: IllegalStateException) { }
+            try { cardFocusRequester.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             restoreAfterMenu = false
         }
     }

@@ -17,16 +17,48 @@ import android.content.Context
  * synchronously on the same call stack right after finishAffinity() /
  * finishAndRemoveTask(), so the process died before ActivityManager had
  * processed the task removal, and the system preserved the recents
- * entry for the dead process. panicClose() now removes the task as a
- * task (ActivityManager.getAppTasks() -> AppTask.finishAndRemoveTask())
- * and only kills the process after a short main-looper delay
- * (PANIC_KILL_DELAY_MS), once the removal has been processed.
+ * entry for the dead process. panicClose() therefore removes the
+ * task as a task (ActivityManager.getAppTasks() ->
+ * AppTask.finishAndRemoveTask()).
+ *
+ * Round 112: the delayed killProcess() backstop is gone entirely.
+ * With in-app downloads it interrupted active transfers mid-write,
+ * and the START_STICKY download service was restarted by the system
+ * in a fresh process — the app resurrected itself after a panic
+ * close.
+ *
+ * Round 113: panic must not stop downloads either. Round 112
+ * parked them as PAUSED, stopped the service and cleared its
+ * notifications; Jason reported the notification gone and the
+ * download stopped/paused after panic. panicClose() now
+ * re-asserts the foreground download service + notification
+ * before finishing/removing the task, and onTaskRemoved keeps
+ * active work running (stopWithTask=false) exactly like a
+ * Recents swipe: transfers continue, notification stays, state
+ * is never parked as PAUSED by panic. No process kill.
  *
  * Own SharedPreferences file on purpose: StorageUtils.kt must not be
  * edited by this round, and the toggle is a single boolean that does not
  * belong with the playback-history/favorites stores.
  */
 object PanicButton {
+    /**
+     * Round 112: the panic (quick-exit) button must not read as
+     * just another black-circle neighbour (back/lock/settings):
+     * it sits apart from that group and carries its own
+     * red-to-orange gradient disc with a white X, so it is
+     * recognisable at a glance in an emergency and never
+     * mistaken for a plain close/back button. ARGB longs so
+     * the palette is unit-testable without Compose.
+     */
+    val GRADIENT_COLORS_ARGB: List<Long> = listOf(
+        0xFFB71C1CL, // deep red
+        0xFFD84315L  // deep orange (dark enough for white X)
+    )
+
+    /** Extra gap (dp) between the panic button and its neighbours. */
+    const val EXTRA_SEPARATION_DP: Int = 8
+
     private const val PREFS_NAME = "panic_button_prefs"
     private const val KEY_ENABLED = "panic_button_enabled"
 

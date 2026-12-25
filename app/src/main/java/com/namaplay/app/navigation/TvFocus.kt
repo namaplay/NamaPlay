@@ -64,7 +64,7 @@ fun Modifier.tvDialogInitialFocus(): Modifier {
     val requester = remember { FocusRequester() }
     LaunchedEffect(requester) {
         withFrameNanos { }
-        try { requester.requestFocus() } catch (_: IllegalStateException) { }
+        try { requester.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
     }
     return this.focusRequester(requester)
 }

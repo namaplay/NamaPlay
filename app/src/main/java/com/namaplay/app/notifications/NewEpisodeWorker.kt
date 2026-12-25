@@ -45,11 +45,25 @@ class NewEpisodeWorker(
                     snapshot
                 )) {
                     is NewEpisodeDetector.Result.NewEpisodes -> {
-                        NewEpisodeNotifications.postNewEpisode(
+                        // Round 112: advance the baseline only
+                        // when the alert really posted. If
+                        // notifications are off/revoked/blocked,
+                        // keep the old baseline (stamp the check
+                        // only) so the episode is announced once
+                        // alerts can appear again, instead of
+                        // being swallowed for good.
+                        val posted = NewEpisodeNotifications.postNewEpisode(
                             applicationContext, series, result.newCount, result.snapshot
                         )
                         FollowedSeriesStore.updateIfFollowed(
-                            applicationContext, series.withSnapshot(result.snapshot)
+                            applicationContext,
+                            if (posted) {
+                                series.withSnapshot(result.snapshot)
+                            } else {
+                                series.copy(
+                                    lastCheckedAt = System.currentTimeMillis()
+                                )
+                            }
                         )
                     }
                     is NewEpisodeDetector.Result.Baseline ->
@@ -61,10 +75,18 @@ class NewEpisodeWorker(
                             applicationContext, series.withSnapshot(result.snapshot)
                         )
                     is NewEpisodeDetector.Result.Decreased ->
-                        // Episodes removed / season re-cut: re-baseline
-                        // silently, never notify about a decrease.
+                        // Round 110: episodes removed / season
+                        // re-cut / a transient partial catalogue
+                        // answer. The baseline never moves
+                        // backwards (re-baselining down made the
+                        // next full answer report known episodes
+                        // as new); keep it and only stamp the
+                        // check, like Unavailable. A genuine new
+                        // episode still notifies once the total
+                        // passes the kept baseline.
                         FollowedSeriesStore.updateIfFollowed(
-                            applicationContext, series.withSnapshot(result.snapshot)
+                            applicationContext,
+                            series.copy(lastCheckedAt = System.currentTimeMillis())
                         )
                     NewEpisodeDetector.Result.Unavailable ->
                         // Series gone or empty response: keep the old

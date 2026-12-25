@@ -4,12 +4,16 @@ import android.app.Activity
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -290,4 +294,77 @@ object AppLock {
             Log.e(TAG, "Error applying FLAG_SECURE", e)
         }
     }
+}
+
+/**
+ * Round 112: what a hardware key may do while the app lock is
+ * engaged. The lock overlay alone was not a barrier for keys:
+ * touches fell through it (it only painted a background), TV
+ * D-pad focus stayed on the covered content, and the player's
+ * dispatchKeyEvent/onKeyDown kept acting on media/D-pad keys
+ * behind it (play/pause, seek, settings dialog) — a full
+ * bypass with a remote. Activities consult this policy first
+ * while [AppLock.isLocked].
+ */
+enum class AppLockKeyAction {
+    /** Let the key reach the lock screen (focus + activate its buttons). */
+    LOCK_UI,
+
+    /** Consume the key; nothing behind the lock may react to it. */
+    SWALLOW,
+
+    /** System keys (volume etc.) keep their normal behaviour. */
+    PASS_THROUGH
+}
+
+/** Pure key policy for the locked state (round 112, unit-tested). */
+fun appLockKeyAction(keyCode: Int): AppLockKeyAction = when (keyCode) {
+    // Focus movement between Unlock / Exit and activating them.
+    // Content focus is disabled by AppLockGate while locked, so
+    // these can only land on the lock screen's own buttons.
+    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+    KeyEvent.KEYCODE_DPAD_CENTER,
+    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+    KeyEvent.KEYCODE_BUTTON_A -> AppLockKeyAction.LOCK_UI
+    // Back must not navigate/exit behind the lock (the Exit
+    // button is the way out); media/menu keys must not resume
+    // playback, seek or open player dialogs behind it.
+    KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE,
+    KeyEvent.KEYCODE_MENU,
+    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
+    KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP,
+    KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+    KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+    KeyEvent.KEYCODE_MEDIA_RECORD,
+    KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_START,
+    KeyEvent.KEYCODE_BUTTON_SELECT -> AppLockKeyAction.SWALLOW
+    // Volume and everything else: the system's business, not
+    // the covered content's (content focus is disabled and
+    // the player checks this policy before its own handling).
+    else -> AppLockKeyAction.PASS_THROUGH
+}
+
+/**
+ * Round 112: dialogs, menus and sheets live in their own
+ * windows, which Compose stacks ABOVE the lock overlay — a
+ * dialog left open when the lock engaged (returning from the
+ * background) stayed visible and tappable over the lock
+ * screen, and a menu/sheet likewise. Every shared window
+ * surface (GlassAlertDialog / GlassDropdownMenu,
+ * AppAlertDialog / AppDialog / AppModalBottomSheet /
+ * AppDropdownMenu, and PlayerAlertDialog through
+ * GlassAlertDialog) calls this first: while locked it fires
+ * the surface's own onDismissRequest — so the caller's state
+ * really closes, not just hides until unlock — and returns
+ * true so the wrapper composes no window at all.
+ */
+@Composable
+fun dismissWindowWhenAppLocked(onDismissRequest: () -> Unit): Boolean {
+    val locked = AppLock.isLocked
+    val dismiss by rememberUpdatedState(onDismissRequest)
+    LaunchedEffect(locked) {
+        if (locked) dismiss()
+    }
+    return locked
 }

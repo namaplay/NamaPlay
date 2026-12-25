@@ -3,6 +3,7 @@ package com.namaplay.app.navigation
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FormatColorFill
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.navigation.NavController
 import com.namaplay.app.R
 
 sealed class AppScreens(
@@ -79,6 +81,17 @@ sealed class AppScreens(
         route = "live_tv",
         resourceId = R.string.live_tv,
         icon = Icons.Default.LiveTv,
+        showBottomBar = true
+    )
+
+    // Round 100: in-app downloads. Phone: bottom-bar tab directly
+    // before Settings in the default order; TV: sidebar item in the
+    // same place (both follow the one stored BottomBarSettings order,
+    // so the user can still move it — see BottomBarLogic).
+    data object Downloads : AppScreens(
+        route = "downloads",
+        resourceId = R.string.downloads,
+        icon = Icons.Default.Download,
         showBottomBar = true
     )
 
@@ -173,19 +186,20 @@ sealed class AppScreens(
     )
 
     companion object {
-        // Bottom bar (phone) and sidebar (TV) share the same four sections:
-        // Home, Discover, Favorites, Settings. The old Movies / Series /
+        // Bottom bar (phone) and sidebar (TV) share the same five
+        // sections: Home, Discover, Favorites, Downloads (round 100,
+        // before Settings), Settings. The old Movies / Series /
         // Live TV / Search tabs live inside Home + Discover now.
         // Lazy: a nested object (e.g. Home) can trigger this
         // companion's init while that object is still initialising;
         // an eager list would capture it as null (round 66 test
         // caught forRoute NPE-ing on exactly that).
-        val screens by lazy { listOf(Home, Discover, Favorites, Settings) }
+        val screens by lazy { listOf(Home, Discover, Favorites, Downloads, Settings) }
         val sidebarScreens get() = screens
 
         private val all by lazy { listOf(
             Splash, Home, Discover, Movies, Series, Search, LiveTv,
-            Settings, SingleMovie, SingleSeries, Favorites,
+            Downloads, Settings, SingleMovie, SingleSeries, Favorites,
             ThemeSettings, PlayerSettings, ServerSettings, FontSettings,
             FollowedSeries, Country, GenreResults
         ) }
@@ -200,7 +214,7 @@ sealed class AppScreens(
             all.firstOrNull { it.route == route }
 
         /**
-         * Section-level routes: the four tabs plus the full lists,
+         * Section-level routes: the five tabs plus the full lists,
          * Search and genre results, which keep the floating bar /
          * TV sidebar selection. Moving between any two of these is a
          * same-level switch and must be an instant cut (round 66,
@@ -213,7 +227,8 @@ sealed class AppScreens(
          * keep the sequenced fade-through.
          */
         fun isSectionLevelRoute(route: String?): Boolean = when (route) {
-            Home.route, Discover.route, Favorites.route, Settings.route,
+            Home.route, Discover.route, Favorites.route, Downloads.route,
+            Settings.route,
             Movies.route, Series.route, LiveTv.route, Search.route,
             GenreResults.route -> true
             else -> false
@@ -347,9 +362,90 @@ sealed class AppScreens(
                 else -> sectionForRoute(originRoute)
             }
             route == Favorites.route -> Favorites
+            route == Downloads.route -> Downloads
             route == Settings.route || route?.startsWith("settings/") == true -> Settings
             // Details and country results are reached from Home (rows, search bar).
             else -> Home
+        }
+
+        /**
+         * Round 111 (Worker A) — a bottom-bar / sidebar tap must
+         * always land on the tapped section's ROOT.
+         *
+         * The old selectTab always ran navigate(target,
+         * restoreState = target != Home, popUpTo(Home) {
+         * saveState = true }). From a bar-visible sub-route
+         * (Search, the full Movies/Series/Live TV lists, genre
+         * results, Followed series) that saved the whole
+         * sub-stack under its section root, so a later tap on
+         * that section restored the sub-page instead of the
+         * section — Explore (etc.) looked like a dead click,
+         * and tapping Explore while already over it in Search
+         * restored Search over itself.
+         *
+         * Plan: same route = no-op; tab root to tab root keeps
+         * the exact old save/restore behaviour (scroll and
+         * filters survive); from a sub-route, first pop back
+         * to the nearest tab-root ancestor (discarding only
+         * the sub-route), then navigate as a normal tab switch
+         * so only the ancestor root is saved. If the tapped
+         * section IS that ancestor, the pop alone lands on its
+         * root with its state intact. With no tab ancestor
+         * (cold/deep entry) navigate fresh with no save/restore,
+         * so no sub-stack can ever be resurrected.
+         */
+        data class SectionNavigationPlan(
+            val popToRoute: String? = null,
+            val navigateRoute: String? = null,
+            val restoreState: Boolean = false,
+            val saveState: Boolean = false
+        )
+
+        fun sectionNavigationPlan(
+            backStackRoutes: List<String?>,
+            currentRoute: String?,
+            targetRoute: String
+        ): SectionNavigationPlan {
+            if (currentRoute == targetRoute) return SectionNavigationPlan()
+            val tabRoutes = screens.map { it.route }.toSet()
+            if (currentRoute in tabRoutes || currentRoute == null) {
+                return SectionNavigationPlan(
+                    navigateRoute = targetRoute,
+                    restoreState = targetRoute != Home.route,
+                    saveState = true
+                )
+            }
+            val ancestor = backStackRoutes.dropLast(1)
+                .lastOrNull { it in tabRoutes }
+            return when {
+                ancestor == targetRoute ->
+                    SectionNavigationPlan(popToRoute = targetRoute)
+                ancestor != null -> SectionNavigationPlan(
+                    popToRoute = ancestor,
+                    navigateRoute = targetRoute,
+                    restoreState = targetRoute != Home.route,
+                    saveState = true
+                )
+                else -> SectionNavigationPlan(navigateRoute = targetRoute)
+            }
+        }
+
+        /** Execute [sectionNavigationPlan] against [navController]. */
+        fun navigateToSection(navController: NavController, targetRoute: String) {
+            val plan = sectionNavigationPlan(
+                backStackRoutes = navController.currentBackStack.value
+                    .map { it.destination.route },
+                currentRoute = navController.currentDestination?.route,
+                targetRoute = targetRoute
+            )
+            plan.popToRoute?.let { navController.popBackStack(it, false) }
+            plan.navigateRoute?.let { route ->
+                navController.navigate(route) {
+                    launchSingleTop = true
+                    restoreState = plan.restoreState
+                    popUpTo(Home.route) { saveState = plan.saveState }
+                }
+            }
         }
     }
 }

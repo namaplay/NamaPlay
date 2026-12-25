@@ -46,23 +46,39 @@ data class ServerSettings(
 
     companion object {
         const val DEFAULT_SERVER_1 = "https://server-hi-speed-iran.info"
-        const val DEFAULT_SERVER_2 = "http://server-majazi-iran.info"
-        const val DEFAULT_SERVER_3 = "http://server-win-iran.info"
+        // Round 110: servers 2/3 were plain HTTP. Both hosts
+        // serve the same origin over HTTPS (verified 2026-12-23:
+        // valid TLS, root redirects stay on https, same as
+        // server 1), so the defaults are HTTPS now and no
+        // catalogue request needs cleartext.
+        const val DEFAULT_SERVER_2 = "https://server-majazi-iran.info"
+        const val DEFAULT_SERVER_3 = "https://server-win-iran.info"
+
+        /** Built-in catalogue hosts (for the HTTP→HTTPS upgrade). */
+        private val BUILTIN_HOSTS = setOf(
+            "server-hi-speed-iran.info",
+            "server-majazi-iran.info",
+            "server-win-iran.info"
+        )
 
         /**
-         * A server is an origin, not an arbitrary URL/path. Android permits cleartext only
-         * for the two built-in HTTP hosts; user-supplied hosts must use HTTPS.
+         * A server is an origin, not an arbitrary URL/path.
+         * User-supplied hosts must use HTTPS. The built-in hosts
+         * typed/stored as HTTP (every install before round 110
+         * persisted the old HTTP defaults) are upgraded to their
+         * HTTPS origin instead of being kept on cleartext or
+         * rejected.
          */
         fun normalizeEditableUrl(input: String): String? {
             val url = input.trim().toHttpUrlOrNull() ?: return null
             if (url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.encodedPath != "/" || url.encodedQuery != null || url.fragment != null
             ) return null
-            if (url.scheme != "https" &&
-                !(url.scheme == "http" && url.host in setOf(
-                    "server-majazi-iran.info", "server-win-iran.info"
-                ))
-            ) return null
+            if (url.scheme == "http" && url.host in BUILTIN_HOSTS) {
+                return "https://${url.host}" +
+                    if (url.port != 80) ":${url.port}" else ""
+            }
+            if (url.scheme != "https") return null
             return url.toString().removeSuffix("/")
         }
     }

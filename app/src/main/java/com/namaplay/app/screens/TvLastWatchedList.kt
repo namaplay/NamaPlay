@@ -95,7 +95,7 @@ internal fun TvLastWatchedList(
         if (order.isEmpty()) {
             state.scrollToItem(2) // Header, Unfinished label, empty browse action.
             withFrameNanos { }
-            try { emptyFocus.requestFocus() } catch (_: IllegalStateException) { }
+            try { emptyFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             onEmptyFocused()
         } else {
             val removedIndex = removed?.index ?: 0
@@ -122,11 +122,11 @@ internal fun TvLastWatchedList(
                         removed = null
                         onEmptyFocused()
                         return@LaunchedEffect
-                    } catch (_: IllegalStateException) { }
+                    } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
                 }
             }
             // Never strand the D-pad if a row was detached during a second reload.
-            try { clearFocus.requestFocus() } catch (_: IllegalStateException) { }
+            try { clearFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
         removed = null
     }
@@ -148,7 +148,7 @@ internal fun TvLastWatchedList(
                 else finishedStart + index - unfinished.size)
         }
         withFrameNanos { }
-        try { rowFocus[key]?.first?.requestFocus() } catch (_: IllegalStateException) { }
+        try { rowFocus[key]?.first?.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
     }
 
     LazyColumn(

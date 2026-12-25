@@ -30,7 +30,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -56,6 +55,7 @@ import com.namaplay.app.ui.theme.glassBorder
 import com.namaplay.app.ui.theme.glassDialogColor
 import com.namaplay.app.ui.theme.glassFill
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.namaplay.app.ui.theme.AppModalBottomSheet
 
 // Round 25: the watch/download links no longer occupy a big inline
 // block on the details screens. They live behind two actions above
@@ -224,7 +224,7 @@ fun MovieLinksBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = glassDialogColor(),
@@ -306,7 +306,7 @@ fun SeriesLinksBottomSheet(
     // dark Glass worst case). Faint poster/title shapes showing
     // through is the glass look Jason asked for. DEFAULT is unchanged
     // (glassDialogColor returns its opaque surface there).
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = glassDialogColor(),

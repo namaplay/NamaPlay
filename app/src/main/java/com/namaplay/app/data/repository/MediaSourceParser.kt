@@ -9,11 +9,46 @@ import org.json.JSONObject
 object MediaSourceParser {
     fun parse(obj: JSONObject): Source = Source(
         id = obj.optInt("id", 0),
-        quality = obj.optString("quality", "Unknown"),
-        type = obj.optString("type", "Unknown"),
-        url = obj.optString("url", ""),
+        quality = cleanQuality(obj),
+        type = cleanType(obj),
+        url = if (obj.isNull("url")) "" else obj.optString("url", ""),
         size = parseSize(obj)
     )
+
+    /**
+     * Round 113, item 2: `optString` returns the literal "null"
+     * for a JSON null (never the fallback), and the provider also
+     * embeds it in longer labels («720 (سرور سریع) null»). Normalise
+     * at ingestion — every catalogue path shares this parser — so
+     * stored/grouped/played quality never carries the word; the
+     * display sanitizer (sanitizeSourceQuality) strips it too for
+     * records saved before this. Only the null token is removed:
+     * size prefixes etc. stay, the description-size machinery
+     * reads the raw label.
+     */
+    private fun cleanQuality(obj: JSONObject): String {
+        if (obj.isNull("quality")) return ""
+        return stripNullTokens(obj.optString("quality", ""))
+    }
+
+    private fun cleanType(obj: JSONObject): String {
+        if (obj.isNull("type")) return "Unknown"
+        val type = obj.optString("type", "Unknown").trim()
+        return if (type.isEmpty() || type.equals("null", ignoreCase = true)) {
+            "Unknown"
+        } else {
+            type
+        }
+    }
+
+    internal fun stripNullTokens(raw: String): String =
+        cachedRegex(
+            """(?<![\p{L}\p{N}])(?:null|undefined)(?![\p{L}\p{N}])""",
+            RegexOption.IGNORE_CASE
+        ).replace(raw, " ")
+            .replace(cachedRegex("""\(\s*\)"""), " ")
+            .replace(cachedRegex("""\s+"""), " ")
+            .trim().trim('·', '•', '-', ' ').trim()
 
     /**
      * Optional file size in bytes (round 12).

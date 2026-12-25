@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import com.namaplay.app.downloads.DownloadCatalogueRef
+import com.namaplay.app.downloads.MEDIA_TYPE_MOVIE
 import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import com.namaplay.app.ui.theme.GlassCard as Card
@@ -132,7 +134,13 @@ import com.namaplay.app.utils.SimilarTitlesPool
 import com.namaplay.app.utils.SimilarTitlesRanking
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.data.model.detailsSearchQueries
+import com.namaplay.app.data.model.isDetailsStub
+import com.namaplay.app.data.model.matchDetailsPoster
+import com.namaplay.app.data.model.toMovieDetails
+import com.namaplay.app.data.model.toMovieStub
 import com.namaplay.app.data.repository.MovieRepository
+import com.namaplay.app.data.repository.SearchRepository
 import com.namaplay.app.data.repository.embeddedQualitySizePairs
 import com.namaplay.app.data.repository.formatFromSources
 import com.namaplay.app.utils.LanguageUtils
@@ -173,9 +181,51 @@ fun SingleMovieScreen(
     val context = LocalContext.current
 
     LaunchedEffect(movieId) {
-        if (movie == null) {
-            movie = withContext(Dispatchers.IO) {
-                StorageUtils.loadMovieFromFile(context, movieId)
+        // Round 113, item 1: id-only entries (Continue Watching /
+        // Last Watched poster tap, downloads, deep links) publish
+        // nothing before navigating, and the details cache/file is
+        // bounded (~20, pruned) — a pruned or backup-restored title
+        // landed on "movie not found" while its card knew the
+        // title/poster/link. Fall back generally: file, then the
+        // favourite (full record), then the playback record as a
+        // stub shown at once, then a catalogue search by title
+        // that replaces a stub with the full record and re-seeds
+        // the cache. Only a title unknown everywhere (and not
+        // findable in the catalogue) is "not found".
+        var loaded = movie ?: withContext(Dispatchers.IO) {
+            StorageUtils.loadMovieFromFile(context, movieId)
+                ?: StorageUtils.loadAllFavorites(context)
+                    .firstOrNull { it.id == movieId && it.type == "movie" }
+                    ?.toMovieDetails()
+                    ?.also { StorageUtils.saveMovieToFile(context, it) }
+                ?: StorageUtils.loadPlaybackHistory(context)
+                    .filter { it.type == "movie" && it.contentId == movieId }
+                    .maxByOrNull { it.updatedAt }
+                    ?.toMovieStub()
+        }
+        if (loaded != null) {
+            movie = loaded
+            isLoading = false
+        }
+        if (loaded == null || loaded.isDetailsStub()) {
+            val queries = detailsSearchQueries(loaded?.title, loaded?.faTitle)
+            // No local record at all means no title to search by;
+            // that stays the honest not-found below.
+            for (query in queries) {
+                val found = try {
+                    matchDetailsPoster(
+                        SearchRepository(context).search(query).posters,
+                        movieId, "movie"
+                    )?.toMovie()
+                } catch (_: Exception) {
+                    null // Offline / server down: keep the stub.
+                }
+                if (found != null) {
+                    StorageUtils.saveMovieToFile(context, found)
+                    loaded = found
+                    movie = found
+                    break
+                }
             }
         }
         isLoading = false
@@ -275,17 +325,67 @@ fun MovieDetailsContent(
                 onPlayClick(source)
             },
             showDownloadAndCopy = false,
-            showPlayOptions = true
+            showPlayOptions = true,
+            // Round 100: title/poster for the Downloads section.
+            downloadTitle = TitleLanguage.displayTitle(
+                TitleLanguage.usePersianTitles(), movie.title, movie.faTitle
+            ),
+            downloadPosterUrl = movie.image,
+            downloadCatalogueRef = DownloadCatalogueRef(
+                mediaType = MEDIA_TYPE_MOVIE,
+                contentId = movie.id,
+                title = movie.title,
+                faTitle = movie.faTitle
+            ),
+            onOpenDownloads = {
+                navController?.navigate("downloads") {
+                    launchSingleTop = true
+                }
+            }
         )
     }
     downloadSource?.let { source ->
-        SourceDownloadOptions(source) {
+        SourceDownloadOptions(
+            source = source,
+            title = TitleLanguage.displayTitle(
+                TitleLanguage.usePersianTitles(), movie.title, movie.faTitle
+            ),
+            posterUrl = movie.image,
+            catalogueRef = DownloadCatalogueRef(
+                mediaType = MEDIA_TYPE_MOVIE,
+                contentId = movie.id,
+                title = movie.title,
+                faTitle = movie.faTitle
+            ),
+            onOpenDownloads = {
+                navController?.navigate("downloads") {
+                    launchSingleTop = true
+                }
+            }
+        ) {
             downloadSource = null
         }
     }
     if (downloadSources.isNotEmpty()) {
-        DownloadMenu(sources = downloadSources,
-            onDismiss = { downloadSources = emptyList() })
+        DownloadMenu(
+            sources = downloadSources,
+            title = TitleLanguage.displayTitle(
+                TitleLanguage.usePersianTitles(), movie.title, movie.faTitle
+            ),
+            posterUrl = movie.image,
+            catalogueRef = DownloadCatalogueRef(
+                mediaType = MEDIA_TYPE_MOVIE,
+                contentId = movie.id,
+                title = movie.title,
+                faTitle = movie.faTitle
+            ),
+            onOpenDownloads = {
+                navController?.navigate("downloads") {
+                    launchSingleTop = true
+                }
+            },
+            onDismiss = { downloadSources = emptyList() }
+        )
     }
 
     // Round 25: the watch/download links live in a bottom sheet
@@ -962,7 +1062,17 @@ fun SourceOptionsDialog(
     onDismiss: () -> Unit,
     onPlay: (Source) -> Unit,
     showDownloadAndCopy: Boolean = true,
-    showPlayOptions: Boolean = false
+    showPlayOptions: Boolean = false,
+    // Round 100: title/poster threaded to the download options so
+    // «دانلود در نما‌پلی» lands in Downloads identified (movie title,
+    // or series + season/episode from the series caller).
+    downloadTitle: String = "",
+    downloadPosterUrl: String? = null,
+    // Round 100 (addition): catalogue identity for the
+    // Downloads tabs + View details (the series episode dialog
+    // reuses this overload and passes the episode ref).
+    downloadCatalogueRef: DownloadCatalogueRef? = null,
+    onOpenDownloads: () -> Unit = {}
 ) {
     var showDownloadOptions by remember(source.url) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -971,7 +1081,14 @@ fun SourceOptionsDialog(
     val sizeSuffix = CacheUtils.formatSourceSize(source, language)
         ?.let { " · $it" }.orEmpty()
     if (showDownloadOptions) {
-        SourceDownloadOptions(source, onDismiss)
+        SourceDownloadOptions(
+            source = source,
+            title = downloadTitle,
+            posterUrl = downloadPosterUrl,
+            catalogueRef = downloadCatalogueRef,
+            onOpenDownloads = onOpenDownloads,
+            onDismiss = onDismiss
+        )
         return
     }
 

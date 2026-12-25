@@ -45,6 +45,20 @@ object NewEpisodeNotifications {
     const val EXTRA_OPEN_SERIES_ID = "open_series_id"
 
     /**
+     * Round 110: notification ids live in their own range.
+     * The raw series id was used before, which collides with
+     * the download notifications (progress pool 41980-41999,
+     * paused/finished 42000-107535) whenever a series id
+     * falls in those ranges — one post silently replaced the
+     * other. Base + series id stays unique per series and
+     * disjoint from every download id.
+     */
+    internal const val NOTIFICATION_ID_BASE = 500_000
+
+    internal fun notificationIdFor(seriesId: Int): Int =
+        NOTIFICATION_ID_BASE + seriesId
+
+    /**
      * Enqueues the periodic check when at least one series is followed,
      * cancels it when none is. Called on app start, after follow and
      * after unfollow, so the schedule always matches the followed list.
@@ -77,30 +91,91 @@ object NewEpisodeNotifications {
         )
     }
 
-    /** True when a notification may actually be shown right now. */
-    fun canPostNotifications(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            context, Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
+    /** What the follow action should do about notifications. */
+    enum class PermissionAction {
+        /** Alerts can be posted; nothing to ask. */
+        NONE,
+
+        /** API 33+ grant missing: ask for POST_NOTIFICATIONS. */
+        REQUEST_PERMISSION,
+
+        /**
+         * The grant is held (or not needed pre-33) but alerts
+         * still cannot post — app switch off or channel
+         * blocked. Only system settings can fix this; asking
+         * for the permission again returns "granted" at once
+         * and used to report success while alerts stayed off.
+         */
+        OPEN_SETTINGS
     }
 
     /**
-     * Posts the "new episode" notification for one series. Re-checks
-     * the permission at post time: if the user revoked it after
-     * following, this silently does nothing (following still works;
-     * the baseline has already advanced, so no stale burst appears if
-     * permission is granted again later).
+     * Round 112: pure decision behind [permissionAction], so
+     * every gate combination is unit-testable. A missing
+     * grant is asked for first even if the switch is also
+     * off; the launcher callback re-checks and then points
+     * at system settings if alerts still cannot post.
+     */
+    internal fun permissionAction(
+        sdkInt: Int,
+        permissionGranted: Boolean,
+        notificationsEnabled: Boolean,
+        channelBlocked: Boolean
+    ): PermissionAction = when {
+        (sdkInt < Build.VERSION_CODES.TIRAMISU || permissionGranted) &&
+            notificationsEnabled && !channelBlocked ->
+            PermissionAction.NONE
+        sdkInt >= Build.VERSION_CODES.TIRAMISU && !permissionGranted ->
+            PermissionAction.REQUEST_PERMISSION
+        else -> PermissionAction.OPEN_SETTINGS
+    }
+
+    fun permissionAction(context: Context): PermissionAction =
+        permissionAction(
+            sdkInt = Build.VERSION.SDK_INT,
+            permissionGranted = Build.VERSION.SDK_INT <
+                Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED,
+            notificationsEnabled = NotificationManagerCompat
+                .from(context).areNotificationsEnabled(),
+            channelBlocked = Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.O &&
+                context.getSystemService(NotificationManager::class.java)
+                    ?.getNotificationChannel(CHANNEL_ID)
+                    ?.importance == NotificationManager.IMPORTANCE_NONE
+        )
+
+    /**
+     * True when a notification may actually be shown right
+     * now: grant (API 33+), app switch and channel all open
+     * (round 110 gates, round 112 decision in
+     * [permissionAction]).
+     */
+    fun canPostNotifications(context: Context): Boolean =
+        permissionAction(context) == PermissionAction.NONE
+
+    /**
+     * Posts the "new episode" notification for one series and
+     * reports whether it was actually posted. Round 112: the
+     * worker advances the baseline ONLY on true — before, a
+     * revoked permission / off switch / blocked channel
+     * silently swallowed the alert while the baseline moved
+     * past it, so that episode was never announced even
+     * after notifications were turned back on. On false the
+     * next check re-detects (with a growing count) and posts
+     * once alerts can appear again.
      */
     fun postNewEpisode(
         context: Context,
         followed: FollowedSeries,
         newCount: Int,
         snapshot: NewEpisodeDetector.EpisodeSnapshot
-    ) {
+    ): Boolean {
         val appContext = context.applicationContext
-        if (DeviceUtils.isTv(appContext)) return
-        if (!canPostNotifications(appContext)) return
+        if (DeviceUtils.isTv(appContext)) return false
+        if (!canPostNotifications(appContext)) return false
         // Residual of the round-54 "Poster downloaded" fix:
         // this runs from WorkManager with the applicationContext, which
         // is never locale-wrapped (only activities are), so the body
@@ -132,11 +207,19 @@ object NewEpisodeNotifications {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // Round 110: PendingIntent identity ignores extras,
+            // so a unique data URI names this series; without
+            // it, this tap could alias another MainActivity
+            // pending intent (e.g. open-Downloads) that shares
+            // the request code.
+            data = android.net.Uri.parse(
+                "namaplay://series/${followed.seriesId}"
+            )
             putExtra(EXTRA_OPEN_SERIES_ID, followed.seriesId)
         }
         val pendingIntent = PendingIntent.getActivity(
             appContext,
-            followed.seriesId,
+            notificationIdFor(followed.seriesId),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -151,13 +234,15 @@ object NewEpisodeNotifications {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        try {
+        return try {
             // One notification per series: a later episode replaces the
             // earlier unread one instead of stacking.
             NotificationManagerCompat.from(appContext)
-                .notify(followed.seriesId, notification)
+                .notify(notificationIdFor(followed.seriesId), notification)
+            true
         } catch (_: SecurityException) {
             // Permission revoked between the check and the post.
+            false
         }
     }
 

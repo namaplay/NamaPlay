@@ -1,7 +1,6 @@
 package com.namaplay.app.notifications
 
 import android.Manifest
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -123,10 +122,17 @@ fun rememberSeriesFollowToggle(): SeriesFollowToggle {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        // Round 112: "granted" alone is not success — the app
+        // switch or the channel may still block alerts. Only
+        // promise notifications when they can really post;
+        // otherwise point at system settings (the Followed
+        // series screen carries the button for it).
+        val canPost = granted &&
+            NewEpisodeNotifications.canPostNotifications(context)
         Toast.makeText(
             context,
             context.getString(
-                if (granted) R.string.following_started
+                if (canPost) R.string.following_started
                 else R.string.notifications_permission_denied
             ),
             Toast.LENGTH_LONG
@@ -173,16 +179,31 @@ fun rememberSeriesFollowToggle(): SeriesFollowToggle {
                 // since the series was last opened.
                 target.cacheSeries?.let { StorageUtils.saveSeriesToFile(context, it()) }
                 NewEpisodeNotifications.syncSchedule(context)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    !NewEpisodeNotifications.canPostNotifications(context)
-                ) {
-                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.following_started),
-                        Toast.LENGTH_LONG
-                    ).show()
+                // Round 112: ask only when the grant itself is
+                // missing. When it is held but the app switch /
+                // channel blocks alerts (or pre-33 with the
+                // switch off), re-asking returned "granted"
+                // instantly and claimed success; say plainly
+                // that system settings must allow alerts.
+                when (NewEpisodeNotifications.permissionAction(context)) {
+                    NewEpisodeNotifications.PermissionAction.REQUEST_PERMISSION ->
+                        permissionLauncher.launch(
+                            Manifest.permission.POST_NOTIFICATIONS
+                        )
+                    NewEpisodeNotifications.PermissionAction.OPEN_SETTINGS ->
+                        Toast.makeText(
+                            context,
+                            context.getString(
+                                R.string.notifications_permission_denied
+                            ),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    NewEpisodeNotifications.PermissionAction.NONE ->
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.following_started),
+                            Toast.LENGTH_LONG
+                        ).show()
                 }
                 true
             }

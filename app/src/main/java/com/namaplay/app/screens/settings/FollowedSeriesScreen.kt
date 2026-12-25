@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.namaplay.app.R
@@ -72,6 +76,27 @@ import com.namaplay.app.utils.localizeDigits
 fun FollowedSeriesScreen(navController: NavController?) {
     val context = LocalContext.current
     var followed by remember { mutableStateOf(FollowedSeriesStore.loadAll(context)) }
+    // Round 112: re-read on resume — returning from the
+    // system notification settings (the button below) must
+    // clear/raise the warning at once, and a follow/unfollow
+    // made elsewhere must show. Before, both were read once
+    // on entry, so fixing notifications in settings still
+    // showed "notifications are off" here.
+    var canPost by remember {
+        mutableStateOf(NewEpisodeNotifications.canPostNotifications(context))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                followed = FollowedSeriesStore.loadAll(context)
+                canPost = NewEpisodeNotifications
+                    .canPostNotifications(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     SettingsSubPage(
         title = stringResource(R.string.followed_series_title),
@@ -98,9 +123,7 @@ fun FollowedSeriesScreen(navController: NavController?) {
                 // fail silently — following worked, baselines
                 // advanced, no alert could ever appear. Say so,
                 // with the way to fix it. Re-read on every entry.
-                if (followed.isNotEmpty() &&
-                    !NewEpisodeNotifications.canPostNotifications(context)
-                ) {
+                if (followed.isNotEmpty() && !canPost) {
                     Column(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))

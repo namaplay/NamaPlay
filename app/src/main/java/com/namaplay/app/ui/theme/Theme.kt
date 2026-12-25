@@ -39,7 +39,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -47,9 +46,13 @@ import com.namaplay.app.data.model.FontSettings
 import com.namaplay.app.utils.CustomBackgroundSettings
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
-import com.namaplay.app.utils.rememberAppFontSize
 
 // Set of Material typography styles to start with.
+// Round 110: letterSpacing is 0 in EVERY style. Material's
+// default tracking (0.5sp body/label, 0.1-0.4sp elsewhere)
+// breaks Persian/Arabic letter joining, and any style here
+// may render Persian text (fa UI, or Persian titles inside
+// the en UI), so no style may carry tracking.
 // Round 55: [familiesByWeight] holds combined primary+fallback families
 // (other script's selected font chained behind the app-language font);
 // each style uses the chain built at its own weight so real
@@ -61,26 +64,47 @@ fun appTypography(
     fun family(weight: Int): FontFamily =
         familiesByWeight?.get(weight) ?: fontFamily ?: FontFamily.Default
     return androidx.compose.material3.Typography(
+        displayLarge = TextStyle(
+            fontFamily = family(400),
+            fontWeight = FontWeight.Normal,
+            fontSize = 57.sp,
+            lineHeight = 64.sp,
+            letterSpacing = 0.sp
+        ),
+        displayMedium = TextStyle(
+            fontFamily = family(400),
+            fontWeight = FontWeight.Normal,
+            fontSize = 45.sp,
+            lineHeight = 52.sp,
+            letterSpacing = 0.sp
+        ),
+        displaySmall = TextStyle(
+            fontFamily = family(400),
+            fontWeight = FontWeight.Normal,
+            fontSize = 36.sp,
+            lineHeight = 44.sp,
+            letterSpacing = 0.sp
+        ),
         bodyLarge = TextStyle(
             fontFamily = family(400),
             fontWeight = FontWeight.Normal,
             fontSize = 16.sp,
             lineHeight = 24.sp,
-            letterSpacing = 0.5.sp
+            letterSpacing = 0.sp
         ),
         bodyMedium = TextStyle(
             fontFamily = family(400),
             fontWeight = FontWeight.Normal,
             fontSize = 14.sp,
             lineHeight = 20.sp,
-            letterSpacing = 0.25.sp
+            letterSpacing = 0.sp
         ),
         bodySmall = TextStyle(
             fontFamily = family(400),
             fontWeight = FontWeight.Normal,
             fontSize = 12.sp,
             lineHeight = 16.sp,
-            letterSpacing = 0.4.sp
+            letterSpacing = 0.sp
         ),
         headlineLarge = TextStyle(
             fontFamily = family(600),
@@ -115,35 +139,35 @@ fun appTypography(
             fontWeight = FontWeight.SemiBold,
             fontSize = 16.sp,
             lineHeight = 24.sp,
-            letterSpacing = 0.15.sp
+            letterSpacing = 0.sp
         ),
         titleSmall = TextStyle(
             fontFamily = family(500),
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
             lineHeight = 20.sp,
-            letterSpacing = 0.1.sp
+            letterSpacing = 0.sp
         ),
         labelLarge = TextStyle(
             fontFamily = family(500),
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
             lineHeight = 20.sp,
-            letterSpacing = 0.1.sp
+            letterSpacing = 0.sp
         ),
         labelMedium = TextStyle(
             fontFamily = family(500),
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
             lineHeight = 16.sp,
-            letterSpacing = 0.5.sp
+            letterSpacing = 0.sp
         ),
         labelSmall = TextStyle(
             fontFamily = family(500),
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             lineHeight = 16.sp,
-            letterSpacing = 0.5.sp
+            letterSpacing = 0.sp
         )
     )
 }
@@ -246,11 +270,10 @@ fun NamaPlayTheme(
     // recomposes the whole tree with no restart. Subtitles are unaffected:
     // media3 SubtitleView uses a fixed px size from SubtitleSettings
     // (PlayerView.applySubtitleSettings), not Compose density.
-    val appFontSize by rememberAppFontSize()
-    val scaledDensity = Density(
-        density = LocalDensity.current.density,
-        fontScale = context.resources.configuration.fontScale * appFontSize.scale
-    )
+    // Round 110: shared with the window-surface wrappers
+    // (ScaledWindowSurfaces), which re-apply this density
+    // inside dialog/menu/sheet windows.
+    val scaledDensity = rememberAppScaledDensity()
     
     // The colour scheme is always derived from the user's selected primary
     // colour (including the first, default swatch).

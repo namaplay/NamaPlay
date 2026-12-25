@@ -27,11 +27,14 @@ import java.util.Locale
  * instead of a frame, and DRM / FLAG_SECURE content copies as black or
  * fails, so every failure path just reports false to the caller.
  *
- * Saving uses MediaStore (scoped storage, no storage permission needed):
- * RELATIVE_PATH + IS_PENDING on API 29+, the legacy insertImage() on
- * API 24-28, where it may fail without the storage permission — again
- * reported as a plain failure, never a crash. The result callback always
- * runs on the main thread so callers can show a Toast directly.
+ * Saving uses MediaStore: RELATIVE_PATH + IS_PENDING on API 29+
+ * (scoped storage, no permission), the legacy insertImage() on
+ * API 24-28, which needs WRITE_EXTERNAL_STORAGE (declared with
+ * maxSdkVersion 28; the player requests it in context before
+ * capturing on those versions — round 119). Any failure is
+ * reported as a plain false, never a crash. The result callback
+ * always runs on the main thread so callers can show a Toast
+ * directly.
  */
 fun capturePlayerFrame(context: Context, playerView: PlayerView, onResult: (Boolean) -> Unit) {
     val mainHandler = Handler(Looper.getMainLooper())
@@ -120,7 +123,7 @@ private fun saveBitmapToPictures(context: Context, bitmap: Bitmap): Boolean {
                 false
             }
             if (!saved) {
-                try { resolver.delete(uri, null, null) } catch (_: Exception) { }
+                try { resolver.delete(uri, null, null) } catch (_: Exception) { /* Best-effort cleanup of the failed screenshot row. */ }
                 return false
             }
             values.clear()

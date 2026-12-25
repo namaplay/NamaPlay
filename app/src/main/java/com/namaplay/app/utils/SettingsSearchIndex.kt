@@ -69,51 +69,55 @@ object SettingsSearchIndex {
      * hide-bottom-bar, hide-system-bars) are absent on TV, exactly
      * as composed. Keep in sync with SettingsScreen.
      */
-    fun itemOrder(isTv: Boolean, advancedExpanded: Boolean): List<String> {
+    fun itemOrder(
+        isTv: Boolean,
+        advancedExpanded: Boolean,
+        // Round 105 (Worker B): the user's long-press drag order
+        // of the front cards and the Advanced cards. Defaults are
+        // the pre-round-105 composition order, so existing calls
+        // (and a fresh install) are unchanged; SettingsScreen
+        // passes the live orders so a search result still scrolls
+        // to its card wherever the user moved it.
+        mainOrder: List<String> =
+            SettingsSectionOrderLogic.DEFAULT_MAIN_ORDER,
+        advancedOrder: List<String> =
+            SettingsSectionOrderLogic.DEFAULT_ADVANCED_ORDER
+    ): List<String> {
         // Round 76, item 3: font + followed series are front-list
         // cards again; card personalisation lives in Advanced.
+        // Phone-only cards are absent on TV, exactly as composed
+        // (SettingsSectionOrderLogic.visibleOrder gates them).
         val keys = mutableListOf(
             "settings-header",
-            "settings-search",
-            "settings-theme",
-            "settings-player",
-            "settings-font"
+            "settings-search"
         )
-        if (!isTv) keys += "settings-followed-series"
-        if (!isTv) keys += "settings-backup"
+        keys += SettingsSectionOrderLogic.visibleOrder(
+            mainOrder, SettingsSectionOrderLogic.Group.MAIN, isTv
+        ).map { SettingsSectionOrderLogic.itemKey(it) }
         keys += "settings-advanced-header"
         if (advancedExpanded) {
-            keys += "settings-server"
-            keys += "settings-card-display"
-            keys += "settings-episodes"
-            keys += "settings-app-cache"
-            keys += "settings-auto-cache-clear"
-            keys += "settings-search-history"
-            keys += "settings-title-language"
-            if (!isTv) keys += "settings-hide-bottom-bar-on-scroll"
-            // Round 77, item 2: scroll-to-top toggle, phone-only
-            // like hide-bottom-bar (the button never shows on TV).
-            if (!isTv) keys += "settings-hide-header-on-scroll"
-            if (!isTv) keys += "settings-scroll-to-top"
-            keys += "settings-bottom-bar-custom"
-            keys += "settings-section-visibility"
-            if (!isTv) keys += "settings-hide-system-bars"
-            keys += "settings-app-lock"
-            keys += "settings-hide-in-recents"
-            keys += "settings-panic-button"
-            keys += "settings-reset"
-            keys += "settings-wipe-all-data"
-            // Round 85, item 4: About card (version + update),
-            // replacing the round-82 read-only version card.
-            keys += "settings-about"
+            keys += SettingsSectionOrderLogic.visibleOrder(
+                advancedOrder,
+                SettingsSectionOrderLogic.Group.ADVANCED,
+                isTv
+            ).map { SettingsSectionOrderLogic.itemKey(it) }
         }
         keys += "settings-bottom-space"
         return keys
     }
 
     /** Index of [itemKey] in the composed list, or -1 when absent. */
-    fun itemIndex(itemKey: String, isTv: Boolean, advancedExpanded: Boolean): Int =
-        itemOrder(isTv, advancedExpanded).indexOf(itemKey)
+    fun itemIndex(
+        itemKey: String,
+        isTv: Boolean,
+        advancedExpanded: Boolean,
+        mainOrder: List<String> =
+            SettingsSectionOrderLogic.DEFAULT_MAIN_ORDER,
+        advancedOrder: List<String> =
+            SettingsSectionOrderLogic.DEFAULT_ADVANCED_ORDER
+    ): Int = itemOrder(
+        isTv, advancedExpanded, mainOrder, advancedOrder
+    ).indexOf(itemKey)
 
     /**
      * Normalises text for matching: lower-case, Arabic-script
@@ -309,6 +313,12 @@ object SettingsSearchIndex {
             "بازگشت بالا دکمه اسکرول scroll top button up"
         ),
         SettingsSearchEntry(
+            "haptic-feedback", R.string.haptic_feedback_title,
+            R.string.haptic_feedback_hint,
+            SettingsDestination.ADVANCED, "settings-haptic-feedback",
+            "بازخورد لمسی لرزش ویبره haptic feedback vibration vibrate touch"
+        ),
+        SettingsSearchEntry(
             "bottom-bar", R.string.bottom_bar_custom_title, null,
             SettingsDestination.ADVANCED, "settings-bottom-bar-custom",
             "نوار پایین برچسب شکل ارتفاع پهنا bottom bar label shape height width"
@@ -318,6 +328,59 @@ object SettingsSearchIndex {
             R.string.section_display_hint,
             SettingsDestination.ADVANCED, "settings-section-visibility",
             "نمایش بخش مشابه چرخ‌وفلک دسته‌بندی section similar carousel categories"
+        ),
+        SettingsSearchEntry(
+            "downloads", R.string.settings_downloads_title,
+            R.string.settings_downloads_summary,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "دانلود پوشه وای‌فای هم‌زمان اتصال سرعت اعلان ادامه خودکار حذف downloads folder wifi concurrent connections speed notifications auto resume delete"
+        ),
+        SettingsSearchEntry(
+            "downloads-folder", R.string.settings_downloads_folder_title,
+            R.string.settings_downloads_folder_hint,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "پوشه دانلود مسیر ذخیره folder path destination save"
+        ),
+        SettingsSearchEntry(
+            "downloads-concurrent",
+            R.string.settings_downloads_concurrent_title,
+            R.string.settings_downloads_concurrent_hint,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "هم‌زمان تعداد دانلود concurrent simultaneous limit"
+        ),
+        SettingsSearchEntry(
+            "downloads-connections",
+            R.string.settings_downloads_connections_title,
+            R.string.settings_downloads_connections_hint,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "اتصال سرعت دانلود تکه‌ای چنداتصاله connections speed segmented parallel range"
+        ),
+        SettingsSearchEntry(
+            "downloads-wifi", R.string.settings_downloads_wifi_title,
+            R.string.settings_downloads_wifi_hint,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "فقط وای‌فای اینترنت همراه wifi only mobile data"
+        ),
+        SettingsSearchEntry(
+            "downloads-notifications",
+            R.string.settings_downloads_notifications_title,
+            R.string.settings_downloads_notifications_hint,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "اعلان دانلود پیشرفت پایان notifications progress finished"
+        ),
+        SettingsSearchEntry(
+            "downloads-auto-resume",
+            R.string.settings_downloads_auto_resume_title,
+            R.string.settings_downloads_auto_resume_hint,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "ادامه خودکار شبکه باز شدن auto resume network launch"
+        ),
+        SettingsSearchEntry(
+            "downloads-confirm-delete",
+            R.string.settings_downloads_confirm_delete_title,
+            R.string.settings_downloads_confirm_delete_hint,
+            SettingsDestination.ADVANCED, "settings-downloads",
+            "تأیید حذف دانلود confirm delete"
         ),
         SettingsSearchEntry(
             "hide-system-bars", R.string.hide_system_bars_title,
@@ -344,7 +407,7 @@ object SettingsSearchIndex {
         SettingsSearchEntry(
             "reset", R.string.reset_defaults, R.string.reset_defaults_hint,
             SettingsDestination.ADVANCED, "settings-reset",
-            "بازنشانی پیش‌فرض reset defaults"
+            "بازنشانی پیش‌فرض تم فونت پخش‌کننده سرور reset defaults theme font player server"
         ),
         SettingsSearchEntry(
             "wipe", R.string.wipe_all_data, R.string.wipe_all_data_hint,
@@ -448,6 +511,12 @@ object SettingsSearchIndex {
             "فونت زیرنویس font subtitle"
         ),
         SettingsSearchEntry(
+            "autoplay-next", R.string.autoplay_next_episode,
+            R.string.autoplay_next_episode_desc,
+            SettingsDestination.PLAYER, null,
+            "پخش خودکار قسمت بعدی autoplay next episode"
+        ),
+        SettingsSearchEntry(
             "buffer", R.string.buffer_preset_section, R.string.buffer_preset_hint,
             SettingsDestination.PLAYER, null,
             "بافر شبکه اینترنت buffer network سرعت"
@@ -456,6 +525,69 @@ object SettingsSearchIndex {
             "progress-color", R.string.progress_color, null,
             SettingsDestination.PLAYER, null,
             "رنگ نوار پیشرفت progress bar color"
+        ),
+        // Round 113, item 5: panel settings mirrored into app
+        // Player settings are searchable like the rest.
+        SettingsSearchEntry(
+            "quick-seek", R.string.player_quick_seek,
+            R.string.player_quick_seek_desc,
+            SettingsDestination.PLAYER, null,
+            "پرش سریع دوبار ضربه quick seek double tap"
+        ),
+        SettingsSearchEntry(
+            "controls-opacity", R.string.player_controls_opacity, null,
+            SettingsDestination.PLAYER, null,
+            "شفافیت کنترل‌ها opacity controls"
+        ),
+        SettingsSearchEntry(
+            "long-press-speed", R.string.player_long_press_speed, null,
+            SettingsDestination.PLAYER, null,
+            "سرعت نگه داشتن long press speed"
+        ),
+        SettingsSearchEntry(
+            "subtitle-rise", R.string.player_subtitle_rise,
+            R.string.player_subtitle_rise_desc,
+            SettingsDestination.PLAYER, null,
+            "بالا آمدن زیرنویس subtitle rise controls"
+        ),
+        SettingsSearchEntry(
+            "pip-lock", R.string.player_pip_lock,
+            R.string.player_pip_lock_desc,
+            SettingsDestination.PLAYER, null,
+            "قفل تصویر در تصویر pip picture in picture lock"
+        ),
+        SettingsSearchEntry(
+            "volume-boost", R.string.player_volume_boost, null,
+            SettingsDestination.PLAYER, null,
+            "تقویت صدا volume boost loudness"
+        ),
+        SettingsSearchEntry(
+            "night-mode", R.string.player_night_mode,
+            R.string.player_night_mode_desc,
+            SettingsDestination.PLAYER, null,
+            "حالت شب صدا night mode audio"
+        ),
+        SettingsSearchEntry(
+            "subtitle-preset", R.string.player_subtitle_preset, null,
+            SettingsDestination.PLAYER, null,
+            "ظاهر زیرنویس subtitle look preset classic cinema"
+        ),
+        SettingsSearchEntry(
+            "subtitle-delay", R.string.player_subtitle_delay,
+            R.string.player_subtitle_delay_hint,
+            SettingsDestination.PLAYER, null,
+            "تأخیر همگام‌سازی زیرنویس subtitle delay sync"
+        ),
+        SettingsSearchEntry(
+            "subtitle-encoding", R.string.player_subtitle_encoding, null,
+            SettingsDestination.PLAYER, null,
+            "رمزگذاری زیرنویس encoding windows-1256 utf-8"
+        ),
+        SettingsSearchEntry(
+            "subtitle-lock", R.string.player_subtitle_lock,
+            R.string.player_subtitle_lock_desc,
+            SettingsDestination.PLAYER, null,
+            "قفل زیرنویس subtitle lock"
         ),
 
         // ---- Font sub-page ----

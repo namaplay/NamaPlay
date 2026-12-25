@@ -36,7 +36,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -48,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -70,9 +70,15 @@ import com.namaplay.app.R
 import com.namaplay.app.components.ColorPickerDialog
 import com.namaplay.app.components.ColorPickerSheet
 import com.namaplay.app.components.PlayerSeekBar
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VolumeUp
 import com.namaplay.app.components.SettingsCardShape
+import com.namaplay.app.components.SettingsChoiceChip
 import com.namaplay.app.components.SettingsRowShape
 import com.namaplay.app.components.SettingsSectionTitle
+import com.namaplay.app.components.SettingsToggleCard
 import com.namaplay.app.components.SettingsStepperRow
 import com.namaplay.app.components.SettingsSubPage
 import com.namaplay.app.components.SubtitleColorChoice
@@ -83,6 +89,8 @@ import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.data.model.BufferPreset
 import com.namaplay.app.data.model.EnglishFontType
 import com.namaplay.app.data.model.FontType
+import com.namaplay.app.data.model.SubtitleEncoding
+import com.namaplay.app.data.model.SubtitlePreset
 import com.namaplay.app.data.model.SubtitleSettings
 import com.namaplay.app.data.model.VideoPlayerSettings
 import com.namaplay.app.ui.settings.PlayerSettingsViewModel
@@ -97,13 +105,17 @@ import com.namaplay.app.ui.theme.glassFill
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.PlayerSettingsUiState
 import com.namaplay.app.utils.StorageUtils
+import com.namaplay.app.utils.formatPlaybackSpeed
+import com.namaplay.app.utils.formatSubtitleDelaySeconds
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.rememberAppFontSize
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Visibility
+import com.namaplay.app.ui.theme.AppModalBottomSheet
 
 /** Subtitle text size bounds shared with the in-player settings dialog. */
 const val SUBTITLE_TEXT_SIZE_MIN = 10f
@@ -230,7 +242,17 @@ fun PlayerSettingsScreen(navController: NavController?) {
         }
     }
 
+    // Round 119: the subtitle-controls lock works in app
+    // settings too, not only in the player panel. While locked,
+    // every subtitle control below is disabled (preset, size,
+    // offset, colours, outline, delay, encoding, fonts) and
+    // this guard refuses the write itself, so a sheet opened
+    // before locking can never sneak a change through. Only
+    // the lock toggle itself stays usable.
+    val subtitleLocked = playerSettings.subtitleControlsLocked
+
     fun updateSubtitle(newSettings: SubtitleSettings) {
+        if (subtitleLocked) return
         subtitleSettings = newSettings
         StorageUtils.saveSubtitleSettings(context, newSettings)
     }
@@ -253,6 +275,19 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 // the scroll (see bottomBarClearance).
                 .padding(start = 16.dp, end = 16.dp, bottom = bottomBarClearance())
         ) {
+            SettingsToggleCard(
+                icon = Icons.Default.SkipNext,
+                title = stringResource(R.string.autoplay_next_episode),
+                summary = stringResource(R.string.autoplay_next_episode_desc),
+                checked = playerSettings.autoplayNextEpisode,
+                focusKey = "player-autoplay-next",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        autoplayNextEpisode = !playerSettings.autoplayNextEpisode))
+                }
+            )
+            Spacer(modifier = Modifier.height(28.dp))
+
             // ---------- Buffer & network (round 24, cards in round 30) ----------
             // One selectable card per buffer preset: name + short
             // description, with the advantage and drawback as two small
@@ -392,6 +427,8 @@ fun PlayerSettingsScreen(navController: NavController?) {
                     updatePlayer(
                         playerSettings.copy(
                             seekTimeSeconds = (playerSettings.seekTimeSeconds - SEEK_STEP)
+                                .coerceIn(SEEK_MIN, SEEK_MAX),
+                            quickSeekSeconds = (playerSettings.seekTimeSeconds - SEEK_STEP)
                                 .coerceIn(SEEK_MIN, SEEK_MAX)
                         )
                     )
@@ -400,9 +437,157 @@ fun PlayerSettingsScreen(navController: NavController?) {
                     updatePlayer(
                         playerSettings.copy(
                             seekTimeSeconds = (playerSettings.seekTimeSeconds + SEEK_STEP)
+                                .coerceIn(SEEK_MIN, SEEK_MAX),
+                            quickSeekSeconds = (playerSettings.seekTimeSeconds + SEEK_STEP)
                                 .coerceIn(SEEK_MIN, SEEK_MAX)
                         )
                     )
+                }
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // ---------- Player controls (round 113, item 5) ----------
+            // Mirrored from the in-player panel: same
+            // VideoPlayerSettings fields, same ranges/steps, so a
+            // change here and a change in the player are one
+            // setting. Session-only panel items (speed, sleep
+            // timer, track/episode choice, uploaded subtitle) have
+            // no persisted pref and stay in the player.
+            SettingsSectionTitle(
+                stringResource(R.string.player_controls_section),
+                Icons.Default.Tune
+            )
+            SettingsToggleCard(
+                icon = Icons.Default.FastForward,
+                title = stringResource(R.string.player_quick_seek),
+                summary = stringResource(R.string.player_quick_seek_desc),
+                checked = playerSettings.quickSeekEnabled,
+                focusKey = "player-quick-seek",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        quickSeekEnabled = !playerSettings.quickSeekEnabled))
+                }
+            )
+            // Round 119: no duplicate "quick seek time" stepper
+            // here either — the seek-time stepper above is the
+            // one amount (it writes both stored fields).
+            Spacer(modifier = Modifier.height(20.dp))
+            SettingsStepperRow(
+                label = stringResource(R.string.player_controls_opacity),
+                valueText = "${(playerSettings.controlsOpacity * 100).roundToInt()}%"
+                    .localizeDigits(language),
+                focusKey = "player-controls-opacity-step",
+                canDecrease = playerSettings.controlsOpacity >
+                    VideoPlayerSettings.CONTROLS_OPACITY_MIN,
+                canIncrease = playerSettings.controlsOpacity < 1f,
+                onDecrease = {
+                    updatePlayer(playerSettings.copy(
+                        controlsOpacity = (playerSettings.controlsOpacity - 0.1f)
+                            .coerceAtLeast(
+                                VideoPlayerSettings.CONTROLS_OPACITY_MIN)))
+                },
+                onIncrease = {
+                    updatePlayer(playerSettings.copy(
+                        controlsOpacity = (playerSettings.controlsOpacity + 0.1f)
+                            .coerceAtMost(1f)))
+                }
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            SettingsStepperRow(
+                label = stringResource(R.string.player_long_press_speed),
+                valueText = formatPlaybackSpeed(
+                    playerSettings.longPressSpeed, language
+                ),
+                focusKey = "player-long-press-speed-step",
+                canDecrease = playerSettings.longPressSpeed >
+                    VideoPlayerSettings.LONG_PRESS_SPEED_MIN,
+                canIncrease = playerSettings.longPressSpeed <
+                    VideoPlayerSettings.LONG_PRESS_SPEED_MAX,
+                onDecrease = {
+                    updatePlayer(playerSettings.copy(
+                        longPressSpeed = (playerSettings.longPressSpeed - 0.25f)
+                            .coerceAtLeast(
+                                VideoPlayerSettings.LONG_PRESS_SPEED_MIN)))
+                },
+                onIncrease = {
+                    updatePlayer(playerSettings.copy(
+                        longPressSpeed = (playerSettings.longPressSpeed + 0.25f)
+                            .coerceAtMost(
+                                VideoPlayerSettings.LONG_PRESS_SPEED_MAX)))
+                }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingsToggleCard(
+                icon = Icons.Default.Subtitles,
+                title = stringResource(R.string.player_subtitle_rise),
+                summary = stringResource(R.string.player_subtitle_rise_desc),
+                checked = playerSettings.subtitleRiseWithControls,
+                focusKey = "player-subtitle-rise",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        subtitleRiseWithControls =
+                            !playerSettings.subtitleRiseWithControls))
+                }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingsToggleCard(
+                icon = Icons.Default.Lock,
+                title = stringResource(R.string.player_pip_lock),
+                summary = stringResource(R.string.player_pip_lock_desc),
+                checked = playerSettings.pipLockEnabled,
+                focusKey = "player-pip-lock",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        pipLockEnabled = !playerSettings.pipLockEnabled))
+                }
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // ---------- Audio (round 113, item 5) ----------
+            // Volume boost + night mode, mirrored from the panel's
+            // audio tab (same VideoPlayerSettings fields).
+            SettingsSectionTitle(
+                stringResource(R.string.player_audio_section),
+                Icons.Default.VolumeUp
+            )
+            SettingsStepperRow(
+                label = stringResource(R.string.player_volume_boost),
+                valueText = if (playerSettings.volumeBoostDb <= 0) {
+                    stringResource(R.string.player_volume_boost_off)
+                } else {
+                    stringResource(
+                        R.string.player_volume_boost_value,
+                        playerSettings.volumeBoostDb
+                    ).localizeDigits(language)
+                },
+                focusKey = "player-volume-boost-step",
+                canDecrease = playerSettings.volumeBoostDb > 0,
+                canIncrease = playerSettings.volumeBoostDb <
+                    VideoPlayerSettings.VOLUME_BOOST_MAX_DB,
+                onDecrease = {
+                    updatePlayer(playerSettings.copy(
+                        volumeBoostDb = (playerSettings.volumeBoostDb - 1)
+                            .coerceAtLeast(0)))
+                },
+                onIncrease = {
+                    updatePlayer(playerSettings.copy(
+                        volumeBoostDb = (playerSettings.volumeBoostDb + 1)
+                            .coerceAtMost(
+                                VideoPlayerSettings.VOLUME_BOOST_MAX_DB)))
+                }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingsToggleCard(
+                icon = Icons.Default.DarkMode,
+                title = stringResource(R.string.player_night_mode),
+                summary = stringResource(R.string.player_night_mode_desc),
+                checked = playerSettings.nightMode,
+                focusKey = "player-night-mode",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        nightMode = !playerSettings.nightMode))
                 }
             )
 
@@ -526,6 +711,51 @@ fun PlayerSettingsScreen(navController: NavController?) {
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            // ---------- Subtitle look preset (round 113, item 5) ----------
+            // Mirrored from the panel: applying a preset writes the
+            // ordinary SubtitleSettings style fields (preview above
+            // updates at once); the chip stays lit while the current
+            // style still matches that preset.
+            Text(
+                text = stringResource(R.string.player_subtitle_preset),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SubtitlePreset.entries.forEach { preset ->
+                    SettingsChoiceChip(
+                        label = stringResource(
+                            when (preset) {
+                                SubtitlePreset.CLASSIC ->
+                                    R.string.player_preset_classic
+                                SubtitlePreset.CINEMA ->
+                                    R.string.player_preset_cinema
+                                SubtitlePreset.LARGE ->
+                                    R.string.player_preset_large
+                                SubtitlePreset.MINIMAL ->
+                                    R.string.player_preset_minimal
+                                SubtitlePreset.HIGH_CONTRAST ->
+                                    R.string.player_preset_high_contrast
+                            }
+                        ),
+                        selected = preset.matches(subtitleSettings),
+                        enabled = !subtitleLocked,
+                        modifier = Modifier.weight(1f).tvFocusItem(
+                            "subtitle-preset-${preset.name}"
+                        )
+                    ) {
+                        updateSubtitle(preset.applyTo(subtitleSettings))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
             // ---------- Subtitle size ----------
             SettingsStepperRow(
                 // Round 71, item 4: plain label — the value lives
@@ -533,8 +763,10 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 label = stringResource(R.string.subtitle_text_size),
                 valueText = "${subtitleSettings.textSize.toInt()} sp".localizeDigits(language),
                 focusKey = "subtitle-size-step",
-                canDecrease = subtitleSettings.textSize > SUBTITLE_TEXT_SIZE_MIN,
-                canIncrease = subtitleSettings.textSize < SUBTITLE_TEXT_SIZE_MAX,
+                canDecrease = !subtitleLocked &&
+                    subtitleSettings.textSize > SUBTITLE_TEXT_SIZE_MIN,
+                canIncrease = !subtitleLocked &&
+                    subtitleSettings.textSize < SUBTITLE_TEXT_SIZE_MAX,
                 onDecrease = {
                     updateSubtitle(
                         subtitleSettings.copy(
@@ -566,8 +798,10 @@ fun PlayerSettingsScreen(navController: NavController?) {
                     subtitleSettings.verticalOffsetDp
                 ).localizeDigits(language),
                 focusKey = "subtitle-offset-step",
-                canDecrease = subtitleSettings.verticalOffsetDp > SUBTITLE_VERTICAL_OFFSET_MIN,
-                canIncrease = subtitleSettings.verticalOffsetDp < SUBTITLE_VERTICAL_OFFSET_MAX,
+                canDecrease = !subtitleLocked &&
+                    subtitleSettings.verticalOffsetDp > SUBTITLE_VERTICAL_OFFSET_MIN,
+                canIncrease = !subtitleLocked &&
+                    subtitleSettings.verticalOffsetDp < SUBTITLE_VERTICAL_OFFSET_MAX,
                 onDecrease = {
                     updateSubtitle(
                         subtitleSettings.copy(
@@ -596,6 +830,7 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 label = stringResource(R.string.subtitle_text_color),
                 colorArgb = subtitleSettings.textColor,
                 onClick = { showTextColorSheet = true },
+                enabled = !subtitleLocked,
                 focusKey = "subtitle-text-color-row"
             )
 
@@ -606,6 +841,7 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 label = stringResource(R.string.subtitle_background_color),
                 colorArgb = subtitleSettings.borderColor,
                 onClick = { showBackgroundColorSheet = true },
+                enabled = !subtitleLocked,
                 focusKey = "subtitle-background-color-row"
             )
 
@@ -616,6 +852,7 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 label = stringResource(R.string.subtitle_outline_color),
                 colorArgb = subtitleSettings.outlineColor,
                 onClick = { showOutlineColorSheet = true },
+                enabled = !subtitleLocked,
                 focusKey = "subtitle-outline-color-row"
             )
 
@@ -632,8 +869,10 @@ fun PlayerSettingsScreen(navController: NavController?) {
                     subtitleSettings.outlineThicknessDp.roundToInt()
                 ).localizeDigits(language),
                 focusKey = "subtitle-outline-thickness-step",
-                canDecrease = subtitleSettings.outlineThicknessDp > SUBTITLE_OUTLINE_THICKNESS_MIN,
-                canIncrease = subtitleSettings.outlineThicknessDp < SUBTITLE_OUTLINE_THICKNESS_MAX,
+                canDecrease = !subtitleLocked &&
+                    subtitleSettings.outlineThicknessDp > SUBTITLE_OUTLINE_THICKNESS_MIN,
+                canIncrease = !subtitleLocked &&
+                    subtitleSettings.outlineThicknessDp < SUBTITLE_OUTLINE_THICKNESS_MAX,
                 onDecrease = {
                     updateSubtitle(
                         subtitleSettings.copy(
@@ -655,6 +894,115 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 text = stringResource(R.string.subtitle_outline_thickness_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // ---------- Subtitle delay / encoding / lock ----------
+            // Round 113, item 5: mirrored from the panel's subtitle
+            // tab — same SubtitleSettings.delayMs / encoding and
+            // VideoPlayerSettings.subtitleControlsLocked, same
+            // step and bounds.
+            SettingsStepperRow(
+                label = stringResource(R.string.player_subtitle_delay),
+                valueText = stringResource(
+                    R.string.player_subtitle_delay_value,
+                    formatSubtitleDelaySeconds(subtitleSettings.delayMs)
+                ).localizeDigits(language),
+                focusKey = "subtitle-delay-step",
+                canDecrease = !subtitleLocked &&
+                    subtitleSettings.delayMs >
+                    SubtitleSettings.DELAY_MIN_MS,
+                canIncrease = !subtitleLocked &&
+                    subtitleSettings.delayMs <
+                    SubtitleSettings.DELAY_MAX_MS,
+                onDecrease = {
+                    updateSubtitle(subtitleSettings.copy(
+                        delayMs = (subtitleSettings.delayMs -
+                            SubtitleSettings.DELAY_STEP_MS)
+                            .coerceAtLeast(SubtitleSettings.DELAY_MIN_MS)))
+                },
+                onIncrease = {
+                    updateSubtitle(subtitleSettings.copy(
+                        delayMs = (subtitleSettings.delayMs +
+                            SubtitleSettings.DELAY_STEP_MS)
+                            .coerceAtMost(SubtitleSettings.DELAY_MAX_MS)))
+                }
+            )
+            Text(
+                text = stringResource(R.string.player_subtitle_delay_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (subtitleSettings.delayMs != 0) {
+                TextButton(
+                    onClick = {
+                        updateSubtitle(subtitleSettings.copy(delayMs = 0))
+                    },
+                    enabled = !subtitleLocked,
+                    modifier = Modifier.tvFocusItem("subtitle-delay-reset")
+                        .tvFocusBorder(CircleShape)
+                ) {
+                    Text(stringResource(R.string.player_subtitle_sync_reset))
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text(
+                text = stringResource(R.string.player_subtitle_encoding),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            SubtitleEncoding.entries.chunked(2).forEach { rowEncodings ->
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                rowEncodings.forEach { encoding ->
+                    SettingsChoiceChip(
+                        label = stringResource(
+                            when (encoding) {
+                                SubtitleEncoding.AUTO ->
+                                    R.string.player_encoding_auto
+                                SubtitleEncoding.UTF_8 ->
+                                    R.string.player_encoding_utf8
+                                SubtitleEncoding.WINDOWS_1256 ->
+                                    R.string.player_encoding_1256
+                                SubtitleEncoding.WINDOWS_1252 ->
+                                    R.string.player_encoding_1252
+                            }
+                        ),
+                        selected = subtitleSettings.encoding == encoding,
+                        enabled = !subtitleLocked,
+                        modifier = Modifier.weight(1f).tvFocusItem(
+                            "subtitle-encoding-${encoding.name}"
+                        )
+                    ) {
+                        updateSubtitle(
+                            subtitleSettings.copy(encoding = encoding)
+                        )
+                    }
+                }
+            }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsToggleCard(
+                icon = Icons.Default.Lock,
+                title = stringResource(R.string.player_subtitle_lock),
+                summary = stringResource(R.string.player_subtitle_lock_desc),
+                checked = playerSettings.subtitleControlsLocked,
+                focusKey = "player-subtitle-lock",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        subtitleControlsLocked =
+                            !playerSettings.subtitleControlsLocked))
+                }
             )
 
             // The three opacities (text / background / outline) now live in
@@ -690,6 +1038,7 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 currentFontFamily = FontManager.loadFontFamily(context, subtitleSettings.subtitleFontType),
                 sampleText = subtitlePersianSample,
                 onClick = { showPersianFontSheet = true },
+                enabled = !subtitleLocked,
                 focusKey = "subtitle-font-fa-row"
             )
 
@@ -708,6 +1057,7 @@ fun PlayerSettingsScreen(navController: NavController?) {
                 currentFontFamily = FontManager.loadFontFamily(context, subtitleSettings.subtitleEnglishFontType),
                 sampleText = subtitleEnglishSample,
                 onClick = { showEnglishFontSheet = true },
+                enabled = !subtitleLocked,
                 focusKey = "subtitle-font-en-row"
             )
 
@@ -868,17 +1218,19 @@ private fun SubtitleColorRow(
     colorArgb: Int,
     onClick: () -> Unit,
     focusKey: String? = null,
-    valueText: String? = null
+    valueText: String? = null,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(SettingsRowShape)
             .background(chromePillColor())
             .then(if (focusKey != null) Modifier.tvFocusItem(focusKey) else Modifier)
             .tvFocusBorder(SettingsRowShape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1028,17 +1380,19 @@ private fun SubtitleFontRow(
     currentFontFamily: FontFamily?,
     sampleText: String,
     onClick: () -> Unit,
-    focusKey: String? = null
+    focusKey: String? = null,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(SettingsRowShape)
             .background(chromePillColor())
             .then(if (focusKey != null) Modifier.tvFocusItem(focusKey) else Modifier)
             .tvFocusBorder(SettingsRowShape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1131,7 +1485,7 @@ private fun SubtitleFontSheet(
     // The selected option is derived from the same live state the rows
     // write (subtitleSettings), so this panel recomposes on every tap.
     val selectedOption = options.firstOrNull { it.isSelected }
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = glassDialogColor(),

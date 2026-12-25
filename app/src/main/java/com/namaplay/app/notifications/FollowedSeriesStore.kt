@@ -66,6 +66,51 @@ object FollowedSeriesStore {
         }
     }
 
+    /**
+     * Round 110: the new-episode baseline never moves backwards.
+     * A transient partial catalogue answer (fewer episodes than
+     * the baseline), a same-total swap to an older latest
+     * episode, a re-follow from a surface holding an older
+     * snapshot, or a worker write-back built from a stale copy
+     * used to lower the baseline — and the next full check then
+     * reported already-known episodes as new. [incoming] wins
+     * for identity fields; the baseline fields merge
+     * monotonically against [existing]. Pure.
+     */
+    internal fun monotonicBaseline(
+        existing: FollowedSeries,
+        incoming: FollowedSeries
+    ): FollowedSeries {
+        val total = listOfNotNull(
+            existing.lastSeenTotalEpisodes,
+            incoming.lastSeenTotalEpisodes
+        ).maxOrNull()
+        // Latest (season, episode) pair: lexicographic max, a
+        // known pair always beats an unknown one.
+        val existingPair = existing.lastSeenSeason?.let {
+            it to (existing.lastSeenEpisode ?: 0)
+        }
+        val incomingPair = incoming.lastSeenSeason?.let {
+            it to (incoming.lastSeenEpisode ?: 0)
+        }
+        val latestPair = listOfNotNull(existingPair, incomingPair)
+            .maxWithOrNull(
+                compareBy<Pair<Int, Int>> { it.first }
+                    .thenBy { it.second }
+            )
+        return incoming.copy(
+            faTitle = incoming.faTitle ?: existing.faTitle,
+            followedAt = minOf(existing.followedAt, incoming.followedAt),
+            lastSeenTotalEpisodes = total,
+            lastSeenSeason = latestPair?.first,
+            lastSeenEpisode = latestPair?.second?.takeIf { it > 0 }
+                ?: incoming.lastSeenEpisode ?: existing.lastSeenEpisode,
+            lastCheckedAt = maxOf(
+                existing.lastCheckedAt, incoming.lastCheckedAt
+            )
+        )
+    }
+
     fun isFollowed(context: Context, seriesId: Int): Boolean =
         loadAll(context).any { it.seriesId == seriesId }
 
@@ -75,18 +120,10 @@ object FollowedSeriesStore {
             val current = loadAllLocked(context)
             val existing = current.firstOrNull { it.seriesId == followed.seriesId }
             val merged = if (existing != null) {
-                // Re-following must not reset an established baseline.
-                followed.copy(
-                    // Round 94 (item 2): re-following from a surface
-                    // without the Persian title must not erase it.
-                    faTitle = followed.faTitle ?: existing.faTitle,
-                    followedAt = existing.followedAt,
-                    lastSeenTotalEpisodes = followed.lastSeenTotalEpisodes
-                        ?: existing.lastSeenTotalEpisodes,
-                    lastSeenSeason = followed.lastSeenSeason ?: existing.lastSeenSeason,
-                    lastSeenEpisode = followed.lastSeenEpisode ?: existing.lastSeenEpisode,
-                    lastCheckedAt = maxOf(followed.lastCheckedAt, existing.lastCheckedAt)
-                )
+                // Re-following must not reset (or lower, round
+                // 110) an established baseline, nor erase a known
+                // Persian title (round 94, item 2).
+                monotonicBaseline(existing, followed)
             } else followed
             saveAllLocked(
                 context,
@@ -116,8 +153,8 @@ object FollowedSeriesStore {
                 ?: return
             // Round 94 (item 2): a worker write-back built from a
             // stale copy must not erase a known Persian title.
-            val merged = if (updated.faTitle == null && existing.faTitle != null)
-                updated.copy(faTitle = existing.faTitle) else updated
+            // Round 110: nor lower the baseline (monotonic merge).
+            val merged = monotonicBaseline(existing, updated)
             saveAllLocked(
                 context,
                 current.map { if (it.seriesId == merged.seriesId) merged else it }

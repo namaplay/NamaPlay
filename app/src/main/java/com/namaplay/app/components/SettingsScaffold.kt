@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -431,10 +432,14 @@ fun SettingsChoiceChip(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Box(
         modifier = modifier.height(38.dp)
+            // Round 119: disabled chips (subtitle lock in app
+            // settings) dim and take no tap/focus action.
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(CircleShape)
             .background(
                 if (selected) MaterialTheme.colorScheme.primary
@@ -448,6 +453,7 @@ fun SettingsChoiceChip(
             )
             .selectable(
                 selected = selected,
+                enabled = enabled,
                 role = Role.RadioButton,
                 onClick = onClick
             )

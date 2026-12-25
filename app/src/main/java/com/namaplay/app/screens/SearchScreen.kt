@@ -181,7 +181,7 @@ fun SearchScreen(
             // The search field is now a lazy header and may not be attached
             // until the first layout frame.
             androidx.compose.runtime.withFrameNanos { }
-            try { focusRequester.requestFocus() } catch (_: IllegalStateException) { }
+            try { focusRequester.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
     }
     

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +48,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.namaplay.app.R
+import com.namaplay.app.components.AutoFitSingleLineText
 import com.namaplay.app.components.FilterPillOrder
 import com.namaplay.app.components.tvFocusBorder
 import com.namaplay.app.utils.BottomBarSettings
@@ -67,6 +69,7 @@ import com.namaplay.app.ui.theme.glassChrome
 import com.namaplay.app.components.MenuActionIcon
 import com.namaplay.app.components.MoveEarlierIcon
 import com.namaplay.app.components.MoveLaterIcon
+import com.namaplay.app.ui.theme.AppDropdownMenu
 
 /** D-pad edge navigation enters this rail; pressing toward content returns to the last control. */
 @Composable
@@ -178,16 +181,10 @@ fun SidebarNavigation(
                         if (navController.currentDestination?.route == screen.route) {
                             onEnterContent()
                         } else {
-                            navController.navigate(screen.route) {
-                                launchSingleTop = true
-                                // Round 57, item 8 (same fix as the
-                                // phone bar): Home is the root and
-                                // must never restore a saved stack
-                                // over itself.
-                                restoreState = screen.route != AppScreens.Home.route
-                                // Home is the TV root; splash was removed from the stack.
-                                popUpTo(AppScreens.Home.route) { saveState = true }
-                            }
+                            // Round 111: same land-on-root rule
+                            // as the phone bar (see AppScreens).
+                            AppScreens.navigateToSection(
+                                navController, screen.route)
                         }
                     },
                     icon = {
@@ -212,7 +209,7 @@ fun SidebarNavigation(
                                     contentDescription = null,
                                     tint = if (selected && !glassStyle) MaterialTheme.colorScheme.onSurface else tint,
                                     modifier = Modifier.size(28.dp))
-                                DropdownMenu(
+                                AppDropdownMenu(
                                     expanded = showMoveMenu,
                                     onDismissRequest = { showMoveMenu = false }
                                 ) {
@@ -251,9 +248,22 @@ fun SidebarNavigation(
                                     }
                                 }
                             }
-                            Text(stringResource(screen.resourceId), color = tint,
-                                fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1, textAlign = TextAlign.Center)
+                            // Auto-fit (round 100): the five
+                            // sections include Downloads; a long
+                            // label («علاقه‌مندی‌ها») shrinks just
+                            // enough instead of clipping in the
+                            // 100dp rail slot.
+                            AutoFitSingleLineText(
+                                text = stringResource(screen.resourceId),
+                                style = TextStyle(fontSize = 14.sp),
+                                color = tint,
+                                fontWeight = if (selected) FontWeight.Bold
+                                    else FontWeight.Medium,
+                                minFontSizeSp = 11f,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(horizontal = 2.dp)
+                            )
                         }
                     },
                     label = null,

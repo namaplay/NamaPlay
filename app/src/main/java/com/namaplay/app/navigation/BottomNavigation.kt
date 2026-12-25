@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -74,9 +74,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
+import com.namaplay.app.components.AutoFitSingleLineText
 import com.namaplay.app.components.FilterPillOrder
 import com.namaplay.app.components.pinScrollPositionForReorder
 import com.namaplay.app.components.settingsFocusBorder
@@ -299,6 +300,21 @@ internal fun scrubTargetIndex(
 }
 
 /**
+ * Round 103 — bottom-bar label style: the theme's label style
+ * (which carries the user's app font family, per-weight chain
+ * included — see appTypography) at the bar's exact historical
+ * 11sp/13sp metrics. Deriving from [base] instead of building a
+ * bare TextStyle is the whole point: a bare style has no
+ * fontFamily, so the labels rendered in the system font and
+ * ignored the app font setting. letterSpacing is pinned to 0:
+ * labelSmall's 0.5sp tracking would disconnect Persian letters
+ * and widen every label. Weight is applied by the caller
+ * (SemiBold selected / Normal otherwise, as before).
+ */
+internal fun bottomBarLabelStyle(base: TextStyle): TextStyle =
+    base.copy(fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.sp)
+
+/**
  * Round 58, item 4 — bar outline for [preset] at [heightDp].
  * PILL/ROUNDED/SQUARER keep their uniform corner radius; SQUARE is
  * sharp; CUT chamfers all four corners (octagon-ish); LEAF rounds
@@ -451,30 +467,17 @@ fun BottomNavigationBar(
     // target is the full bar height, and the pressed/selected disc
     // shows the tap registered. Sibling tabs share the same path.
     fun selectTab(route: String) {
-        // Round 60, item 2: guard on the controller's CURRENT
-        // destination, read synchronously — not the captured
-        // [currentRoute] state. During a fast scrub (or repeated
-        // taps) pointer events can arrive before the recomposition
-        // that refreshes currentRoute, so the old guard compared
-        // against a stale route and re-navigated to the tab already
-        // showing: popUpTo(Home, saveState) + navigate(Home) ran a
-        // full transition to a fresh Home entry and the content
-        // flashed blank (Jason's recording). Already there = no-op,
-        // always, however fast the taps/drag arrive.
-        if (navController.currentDestination?.route == route) return
-        navController.navigate(route) {
-            launchSingleTop = true
-            // Other tabs restore their saved stack (scroll, filters);
-            // Home is the root and must never restore one over itself.
-            restoreState = route != AppScreens.Home.route
-            // Splash (the graph start destination) is popped
-            // inclusively on entry, so popUpTo(start) would match
-            // nothing and tab destinations would stack up. Home is
-            // the real root, as in the sidebar.
-            popUpTo(AppScreens.Home.route) {
-                saveState = true
-            }
-        }
+        // Round 111: always land on the tapped section root.
+        // From a bar-visible sub-route (Search / full lists /
+        // genre / Followed series) the old save/restore
+        // navigate resurrected that sub-page on a later tap of
+        // its section, so Explore etc. read as dead clicks.
+        // AppScreens.navigateToSection keeps tab-to-tab
+        // save/restore (and this synchronous already-there
+        // guard) exactly, and pops only the sub-route first.
+        // Gesture, scrub, reorder and lens paths are untouched:
+        // they all funnel through here as before.
+        AppScreens.navigateToSection(navController, route)
     }
     // The gesture below runs in one pointerInput(Unit); it reads the
     // latest values through these so a route/order change mid-scrub
@@ -626,10 +629,15 @@ fun BottomNavigationBar(
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // Inner row geometry: 6dp side padding, 2dp between tabs,
-            // four equal tabs. Computed (not weight) so the scrub /
-            // reorder math and the LazyRow agree on exact widths.
+            // five equal tabs (round 100: Downloads before Settings).
+            // Computed (not weight) so the scrub /
+            // reorder math and the LazyRow agree on exact widths:
+            // tabWidthDp takes the (count - 1) gaps off first, so
+            // the row fills the inner width exactly at any count.
             val innerWidth = maxWidth - 12.dp
-            val tabWidth = (innerWidth - 6.dp) / tabs.size.coerceAtLeast(1)
+            val tabWidth = BottomBarLogic.tabWidthDp(
+                innerWidth.value, tabs.size
+            ).dp
             val density = LocalDensity.current
             val tabWidthPx = with(density) { tabWidth.toPx() }
             val spacingPx = with(density) { 2.dp.toPx() }
@@ -1184,7 +1192,16 @@ fun BottomNavigationBar(
                                 // its slot; clipping would cut the
                                 // enlarged label at the slot edges.
                                 .then(
-                                    if (isLensCandidate) Modifier
+                                    // Lens candidate and a lone
+                                    // selected label on a narrow
+                                    // bar draw past the slot;
+                                    // clipping would cut them.
+                                    if (isLensCandidate ||
+                                        (showLabel &&
+                                            effectiveLabels ==
+                                            BottomBarEffectiveLabels
+                                                .SELECTED_ONLY)
+                                    ) Modifier
                                     else Modifier.clip(discShape)
                                 )
                                 // Semantics + focus + keyboard/D-pad
@@ -1301,20 +1318,71 @@ fun BottomNavigationBar(
                                             Alignment.CenterHorizontally
                                     ) {
                                         Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            label,
-                                            modifier = Modifier.fillMaxWidth(),
+                                        // Round 100: five tabs make
+                                        // each slot ~65dp on a phone,
+                                        // so a fixed 11sp label
+                                        // ellipsised («Downloads» /
+                                        // «علاقه‌مندی‌ها»). Auto-fit
+                                        // shrinks just enough instead
+                                        // of truncating, fa and en
+                                        // alike.
+                                        // Round 103: the style is
+                                        // derived from the theme's
+                                        // labelSmall, NOT a bare
+                                        // TextStyle — a bare style
+                                        // has no fontFamily, so the
+                                        // labels alone rendered in
+                                        // the system font and ignored
+                                        // the app font setting while
+                                        // every other text followed
+                                        // it. Size/line-height stay
+                                        // the exact 11/13sp as
+                                        // before; letterSpacing is
+                                        // pinned to 0 (labelSmall's
+                                        // 0.5sp would disconnect
+                                        // Persian letters).
+                                        AutoFitSingleLineText(
+                                            text = label,
+                                            style = bottomBarLabelStyle(
+                                                MaterialTheme.typography
+                                                    .labelSmall
+                                            ),
                                             color = foreground,
-                                            fontSize = 11.sp,
-                                            lineHeight = 13.sp,
                                             fontWeight = if (selected ||
                                                 isLensCandidate)
                                                 FontWeight.SemiBold
                                             else FontWeight.Normal,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
+                                            // Round 103: floor
+                                            // 9sp → 8sp — the app
+                                            // font can be wider
+                                            // than the system font
+                                            // the 9sp floor was
+                                            // tuned against, and a
+                                            // label must shrink
+                                            // rather than clip.
+                                            minFontSizeSp = 8f,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .requiredWidth(
+                                                    if (effectiveLabels ==
+                                                        BottomBarEffectiveLabels
+                                                            .ALL
+                                                    ) {
+                                                        tabWidth
+                                                    } else {
+                                                        // Lone label may
+                                                        // use up to 96dp
+                                                        // centred over
+                                                        // its slot, so
+                                                        // it fits whole
+                                                        // at 50% width.
+                                                        minOf(
+                                                            96.dp,
+                                                            innerWidth
+                                                        )
+                                                    }
+                                                )
+                                                .padding(horizontal = 2.dp)
                                         )
                                     }
                                 }
@@ -1338,8 +1406,9 @@ fun BottomNavigationBar(
         Modifier.fillMaxWidth(widthPercent / 100f).height(barHeight)
     ) {
         val lensInnerWidth = maxWidth - 12.dp
-        val lensTabWidthDp =
-            ((lensInnerWidth - 6.dp) / tabs.size.coerceAtLeast(1)).value
+        val lensTabWidthDp = BottomBarLogic.tabWidthDp(
+            lensInnerWidth.value, tabs.size
+        )
         val lensDiameter = BottomBarLogic.lensDiameterDp(
             barHeightDp, lensTabWidthDp
         ).dp

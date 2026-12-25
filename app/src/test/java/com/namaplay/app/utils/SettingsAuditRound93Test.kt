@@ -83,11 +83,29 @@ class SettingsAuditRound93Test {
 
     @Test
     fun `imported app lock only enables when this device can authenticate`() {
-        assertTrue(BackupUtils.appLockToApply(imported = true, canAuthenticate = true))
+        // Round 112 signature: (current, imported, canAuthenticate,
+        // authenticated). Enabling from off still needs a usable
+        // device lock; disabling now needs authentication (the
+        // full matrix is in BackupPrivacyRound112Test).
+        assertTrue(
+            BackupUtils.appLockToApply(
+                current = false, imported = true,
+                canAuthenticate = true, authenticated = false
+            )
+        )
         // No PIN/biometric on this phone: never a fake lock.
-        assertFalse(BackupUtils.appLockToApply(imported = true, canAuthenticate = false))
-        assertFalse(BackupUtils.appLockToApply(imported = false, canAuthenticate = true))
-        assertFalse(BackupUtils.appLockToApply(imported = false, canAuthenticate = false))
+        assertFalse(
+            BackupUtils.appLockToApply(
+                current = false, imported = true,
+                canAuthenticate = false, authenticated = false
+            )
+        )
+        assertFalse(
+            BackupUtils.appLockToApply(
+                current = false, imported = false,
+                canAuthenticate = true, authenticated = false
+            )
+        )
     }
 
     // ---- backup round-trip (plain + encrypted + wrong password) ----

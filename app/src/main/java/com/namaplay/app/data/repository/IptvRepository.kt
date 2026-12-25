@@ -1,6 +1,8 @@
 package com.namaplay.app.data.repository
 
 import com.namaplay.app.data.model.TvChannel
+import com.namaplay.app.utils.appUserAgent
+import com.namaplay.app.data.model.isSupportedLiveStreamUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -27,7 +29,19 @@ class IptvRepository {
         // Simple in-memory cache so switching tabs doesn't re-download
         // playlists. Concurrent: playlist fetches run on IO threads and
         // can race (country + category pickers, tab switches).
-        private val cache = ConcurrentHashMap<String, List<TvChannel>>()
+        // Round 110: entries expire — before, a playlist was
+        // cached for the whole process lifetime, so channel /
+        // stream-URL changes never arrived until the app was
+        // killed. [forceRefresh] still bypasses at once.
+        private val cache =
+            ConcurrentHashMap<String, Pair<Long, List<TvChannel>>>()
+
+        internal const val CACHE_TTL_MS = 6L * 60 * 60 * 1000
+
+        internal fun cacheFresh(
+            storedAtMs: Long,
+            nowMs: Long
+        ): Boolean = nowMs - storedAtMs in 0 until CACHE_TTL_MS
 
         /**
          * Emoji flag for a country name used by iptv-org group-titles.
@@ -212,12 +226,14 @@ class IptvRepository {
      */
     suspend fun getChannels(playlistUrl: String, forceRefresh: Boolean = false): List<TvChannel> {
         if (!forceRefresh) {
-            cache[playlistUrl]?.let { return it }
+            cache[playlistUrl]
+                ?.takeIf { cacheFresh(it.first, System.currentTimeMillis()) }
+                ?.let { return it.second }
         }
         return withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url(playlistUrl)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) NamaPlay/2.56.0")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 10) $appUserAgent")
                 .build()
             // Round 65, item 2: same shared retry policy as the
             // catalogue (transient timeout/reset/408/429/5xx retry
@@ -232,9 +248,12 @@ class IptvRepository {
                 result.body?.takeIf { it.isNotBlank() }
                     ?: throw java.io.IOException("Empty playlist response")
             }
+            // Parsing stays on IO (this withContext), never
+            // the main thread: index playlists are megabytes.
             val channels = parseM3u(body)
             if (channels.isNotEmpty()) {
-                cache[playlistUrl] = channels
+                cache[playlistUrl] =
+                    System.currentTimeMillis() to channels
             }
             channels
         }
@@ -254,6 +273,7 @@ class IptvRepository {
         var userAgent: String? = null
         var referer: String? = null
         var pendingInfo = false
+        var pendingGroup = ""
         var index = 0
 
         for (rawLine in content.lineSequence()) {
@@ -264,14 +284,33 @@ class IptvRepository {
                 line.startsWith("#EXTINF", ignoreCase = true) -> {
                     tvgId = extractAttr(line, "tvg-id")
                     logo = extractAttr(line, "tvg-logo")
+                    // Round 110: an #EXTGRP before the entry is
+                    // the group when group-title is absent.
                     group = extractAttr(line, "group-title")
+                        .ifEmpty { pendingGroup }
                     userAgent = extractAttr(line, "http-user-agent").ifEmpty { null }
                     referer = extractAttr(line, "http-referrer").ifEmpty { null }
                     name = extInfName(line)
                     pendingInfo = true
                 }
+                line.startsWith("#EXTGRP:", ignoreCase = true) -> {
+                    // Round 110: #EXTGRP was ignored entirely,
+                    // so playlists that group only via EXTGRP
+                    // showed every channel ungrouped. It applies
+                    // to the pending entry (after #EXTINF) or,
+                    // before one, to the next entry.
+                    val extGroup = line.substringAfter(':').trim()
+                    if (pendingInfo) {
+                        if (group.isEmpty()) group = extGroup
+                    } else {
+                        pendingGroup = extGroup
+                    }
+                }
                 line.startsWith("#EXTVLCOPT:", ignoreCase = true) -> {
-                    val opt = line.removePrefix("#EXTVLCOPT:")
+                    // Round 110: removePrefix is case-sensitive;
+                    // a lowercase #extvlcopt: line kept its
+                    // prefix and the option never matched.
+                    val opt = line.substringAfter(':')
                     when {
                         opt.startsWith("http-user-agent=", ignoreCase = true) ->
                             userAgent = opt.substringAfter('=').trim().ifEmpty { null }
@@ -283,8 +322,15 @@ class IptvRepository {
                     // Other directives (#EXTM3U, #EXTGRP etc.) — ignore
                 }
                 else -> {
-                    // Stream URL line
-                    if (pendingInfo && (line.startsWith("http://") || line.startsWith("https://"))) {
+                    // Stream URL line. Round 112: only
+                    // http(s) streams are listed — rtmp/rtmps/
+                    // rtsp/udp/rtp need Media3 modules that are
+                    // not bundled (see isSupportedLiveStreamUrl),
+                    // so showing those channels only produced
+                    // a player error on tap. The entry state
+                    // below still resets, so a filtered channel
+                    // never merges into the next one.
+                    if (pendingInfo && isSupportedLiveStreamUrl(line)) {
                         channels.add(
                             TvChannel(
                                 id = tvgId.ifEmpty { "ch_$index" },
@@ -306,6 +352,7 @@ class IptvRepository {
                     userAgent = null
                     referer = null
                     pendingInfo = false
+                    pendingGroup = ""
                 }
             }
         }
@@ -329,9 +376,28 @@ class IptvRepository {
         return ""
     }
 
+    /**
+     * Stream schemes a playlist entry may carry, supported or
+     * not. Kept for recognising stream lines; [parseM3u] only
+     * lists the supported subset (round 112).
+     */
+    internal fun isStreamUrl(line: String): Boolean {
+        val lower = line.lowercase()
+        return lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.startsWith("rtmp://") ||
+            lower.startsWith("rtmps://") ||
+            lower.startsWith("rtsp://") ||
+            lower.startsWith("udp://") ||
+            lower.startsWith("rtp://")
+    }
+
     private fun extractAttr(line: String, attr: String): String {
+        // Round 110: attribute names are case-insensitive in
+        // the wild (TVG-ID, Group-Title); exact-case lookup
+        // dropped them.
         val key = "$attr=\""
-        val start = line.indexOf(key)
+        val start = line.indexOf(key, ignoreCase = true)
         if (start == -1) return ""
         val valueStart = start + key.length
         val end = line.indexOf('"', valueStart)

@@ -1,5 +1,6 @@
 package com.namaplay.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.PictureInPictureParams
@@ -13,8 +14,6 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -31,6 +30,7 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
 import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,7 +40,10 @@ import androidx.lifecycle.lifecycleScope
 import com.namaplay.app.screens.AppLockGate
 import com.namaplay.app.utils.formatPlaybackSpeed
 import com.namaplay.app.utils.AppLock
+import com.namaplay.app.utils.AppLockKeyAction
+import com.namaplay.app.utils.appLockKeyAction
 import com.namaplay.app.utils.PanicButton
+import com.namaplay.app.utils.ProvideHapticFeedback
 import com.namaplay.app.utils.capturePlayerFrame
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -61,6 +64,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +79,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -101,6 +106,7 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.luminance
@@ -143,6 +149,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -208,6 +215,7 @@ import com.namaplay.app.data.model.PlaybackRecord
 import com.namaplay.app.data.model.decodePlaybackCountries
 import com.namaplay.app.data.model.encodePlaybackCountries
 import com.namaplay.app.data.model.WatchedEpisode
+import com.namaplay.app.downloads.DownloadManager
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.PlaybackSupport
@@ -222,8 +230,47 @@ import com.namaplay.app.utils.rememberAppFontSize
 import com.namaplay.app.ui.theme.FontManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.namaplay.app.data.repository.SeasonsRepository
+import com.namaplay.app.utils.AutoplayNextEpisode
+import com.namaplay.app.components.PlayerPanel
+import com.namaplay.app.utils.EpisodeListEntry
+import com.namaplay.app.utils.PlaybackInfoSnapshot
+import com.namaplay.app.utils.PlayerAudioEffects
+import com.namaplay.app.utils.PlayerMediaSession
+import com.namaplay.app.utils.PlayerSessionCarryover
+import com.namaplay.app.utils.SleepTimerOption
+import com.namaplay.app.utils.SubtitleFileSupport
+import com.namaplay.app.utils.UploadedSubtitleStore
+import com.namaplay.app.utils.episodeListEntries
+import com.namaplay.app.utils.nextPlayableEntry
+import com.namaplay.app.utils.previousPlayableEntry
+import com.namaplay.app.utils.sleepMinutesRemaining
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.namaplay.app.ui.theme.AppModalBottomSheet
+import com.namaplay.app.utils.PLAYER_SPEED_DEFAULT
+import com.namaplay.app.utils.PLAYER_SPEED_MAX
+import com.namaplay.app.utils.PLAYER_SPEED_MIN
+import com.namaplay.app.utils.PLAYER_SPEED_PRESETS
+import com.namaplay.app.utils.clampPlayerSpeed
+import com.namaplay.app.utils.holdDragSpeed
+import com.namaplay.app.utils.longPressHoldBase
+import com.namaplay.app.utils.pipButtonEnabled
+import com.namaplay.app.utils.sameSeasonEntries
+import com.namaplay.app.utils.seekIconSides
+import com.namaplay.app.utils.steppedPlayerSpeed
 
 /**
  * Keeps the PlayerView's built-in SubtitleView styled but hidden.
@@ -313,18 +360,23 @@ class VideoPlayerActivity : FragmentActivity() {
         // Round 69, item 3: production countries for the Continue
         // Watching card (encodePlaybackCountries format).
         const val EXTRA_COUNTRIES = "content_countries"
+        // Round 103: playing a downloaded file passes ONLY the
+        // download id + the resume position stored on its record.
+        // No catalogue ids / history URL travel with it, so
+        // playbackEntry stays null and download playback never
+        // creates or moves a Continue Watching / Home entry.
+        const val EXTRA_DOWNLOAD_ID = "download_id"
+        const val EXTRA_DOWNLOAD_RESUME_MS = "download_resume_ms"
+        // Round 119: session carryover to the next/previous
+        // episode (sleep timer option + deadline, playback
+        // speed, resize/aspect mode) — see
+        // PlayerSessionCarryover. Absent = fresh defaults.
+        const val EXTRA_CARRY_SLEEP_OPTION = "carry_sleep_option"
+        const val EXTRA_CARRY_SLEEP_DEADLINE_MS =
+            "carry_sleep_deadline_ms"
+        const val EXTRA_CARRY_SPEED = "carry_speed"
+        const val EXTRA_CARRY_RESIZE_MODE = "carry_resize_mode"
         const val REQUEST_WRITE_SETTINGS = 1001
-
-        /**
-         * Round 10: delay between asking the system to remove the task and
-         * killing the process (see panicClose). Long enough for
-         * ActivityManager to process the finish + task-removal after the
-         * activities are destroyed (normally well under 200 ms), short
-         * enough that the window in which a relaunch could be caught by
-         * the delayed kill is negligible — and there is no relaunch path
-         * in this app anyway (verified round 10).
-         */
-        private const val PANIC_KILL_DELAY_MS = 750L
 
         fun start(
             context: Context, videoUrl: String, sourceType: String? = null,
@@ -364,7 +416,8 @@ class VideoPlayerActivity : FragmentActivity() {
             sourceType: String? = null, seriesTitle: String? = null, seasonTitle: String? = null,
             episodeTitle: String? = null, image: String? = null, quality: String? = null,
             seriesFaTitle: String? = null,
-            countries: List<Country> = emptyList()
+            countries: List<Country> = emptyList(),
+            carryover: PlayerSessionCarryover? = null
         ) {
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                 putExtra(EXTRA_VIDEO_URL, videoUrl)
@@ -380,6 +433,50 @@ class VideoPlayerActivity : FragmentActivity() {
                 putExtra(EXTRA_QUALITY, quality)
                 if (countries.isNotEmpty())
                     putExtra(EXTRA_COUNTRIES, encodePlaybackCountries(countries))
+                carryover?.let { carry ->
+                    putExtra(
+                        EXTRA_CARRY_SLEEP_OPTION, carry.sleepOption.name
+                    )
+                    putExtra(
+                        EXTRA_CARRY_SLEEP_DEADLINE_MS,
+                        carry.sleepDeadlineMs ?: 0L
+                    )
+                    putExtra(EXTRA_CARRY_SPEED, carry.playbackSpeed)
+                    putExtra(EXTRA_CARRY_RESIZE_MODE, carry.resizeMode)
+                }
+            }
+            context.startActivity(intent)
+        }
+
+        /**
+         * Round 103 — play a downloaded file. [downloadId] +
+         * [resumePositionMs] (null = from the start, incl. a
+         * finished download replaying) are the whole playback
+         * identity: no movie/series ids, so no Continue Watching
+         * record, no watched-episode mark and no streamed next
+         * episode can come out of it. Titles/quality are display
+         * only. Position/finished save back onto the download
+         * record (DownloadManager.updateWatchedProgress).
+         */
+        fun startDownload(
+            context: Context, videoUrl: String, downloadId: String,
+            resumePositionMs: Long? = null,
+            title: String? = null, faTitle: String? = null,
+            seasonTitle: String? = null, episodeTitle: String? = null,
+            image: String? = null, quality: String? = null
+        ) {
+            val intent = Intent(context, VideoPlayerActivity::class.java).apply {
+                putExtra(EXTRA_VIDEO_URL, videoUrl)
+                putExtra(EXTRA_DOWNLOAD_ID, downloadId)
+                resumePositionMs?.takeIf { it > 0L }?.let {
+                    putExtra(EXTRA_DOWNLOAD_RESUME_MS, it)
+                }
+                putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_FA_TITLE, faTitle)
+                putExtra(EXTRA_SEASON_TITLE, seasonTitle)
+                putExtra(EXTRA_EPISODE_TITLE, episodeTitle)
+                putExtra(EXTRA_IMAGE, image)
+                putExtra(EXTRA_QUALITY, quality)
             }
             context.startActivity(intent)
         }
@@ -407,15 +504,30 @@ class VideoPlayerActivity : FragmentActivity() {
     private var streamReferer: String? = null
     private var sourceType: String? = null
     private var playbackEntry: PlaybackRecord? = null
+    // Round 103: non-null only for download playback, which has
+    // no playbackEntry and saves onto the download record only.
+    private var downloadId: String? = null
     private var hasPlayedMedia = false
     private var playerInitialized = false
 
     private fun persistPlayback(player: ExoPlayer?, ended: Boolean = false) {
-        val entry = playbackEntry ?: return
         if (!hasPlayedMedia || player == null) return
+        val isEnded = ended || player.playbackState == Player.STATE_ENDED
         try {
+            val download = downloadId
+            if (download != null) {
+                // Round 103: download playback writes ONLY its
+                // own record — never playback history, so it
+                // cannot appear in Continue Watching / Home.
+                DownloadManager.updateWatchedProgress(
+                    this, download, player.currentPosition,
+                    player.duration, isEnded
+                )
+                return
+            }
+            val entry = playbackEntry ?: return
             StorageUtils.savePlaybackProgress(this, entry, player.currentPosition, player.duration,
-                ended || player.playbackState == Player.STATE_ENDED)
+                isEnded)
         } catch (_: Exception) {
             // History storage must never interrupt playback or closing the activity.
         }
@@ -473,10 +585,12 @@ class VideoPlayerActivity : FragmentActivity() {
      *
      * Exact sequence now:
      *  (1) Pause so audio stops at once, then flush the current position
-     *      through the EXISTING continue-watching path: [persistPlayback]
+     *      through the EXISTING persist path: [persistPlayback]
      *      -> [StorageUtils.savePlaybackProgress], a synchronous file
      *      write to playback_history.json (temp file + atomic rename;
-     *      StorageUtils.kt:858-883, 900-910). It returns only after the
+     *      StorageUtils.kt:858-883, 900-910) — or, for a download
+     *      (round 103), a committed save onto its record only. It
+     *      returns only after the
      *      new position is on disk, so the position is there when the
      *      app is next opened. Nothing else is written: no new store,
      *      no new file. The save completes on this call stack BEFORE
@@ -491,14 +605,33 @@ class VideoPlayerActivity : FragmentActivity() {
      *      AppTask.finishAndRemoveTask() on each (there is only one —
      *      this app's single task), plus this activity's own
      *      [finishAndRemoveTask] as a belt-and-braces repeat.
-     *  (4) Only AFTER the removal has had a chance to be processed,
-     *      kill the process — posted with [PANIC_KILL_DELAY_MS] on the
-     *      main looper (Handler(Looper.getMainLooper()), which is NOT
-     *      tied to the finishing activities, so it still fires after
-     *      they are destroyed while the process is alive as an empty
-     *      process). The kill is now a backstop for a removal that
-     *      somehow did not take, not a race against it. If even posting
-     *      the delayed kill fails, kill immediately as a last resort.
+     *  (4) NO process kill, and downloads are NOT stopped.
+     *      The delayed killProcess() backstop (round 10) had
+     *      two faults once in-app downloads existed: it
+     *      interrupted active transfers mid-write, and
+     *      DownloadService is START_STICKY, so the system
+     *      restarted it in a fresh process. Round 112 then
+     *      parked downloads as PAUSED, stopped the service
+     *      and cleared its notifications on panic — Jason
+     *      reported exactly that as the bug (round 113):
+     *      download started, film watched, panic pressed,
+     *      notification gone, download stopped/paused on
+     *      reopen. Panic now only closes the UI task:
+     *      before finishing, while still foreground,
+     *      DownloadManager.ensureDownloadsKeepRunning
+     *      pumps the queue and force-re-asserts the
+     *      foreground download service + its progress
+     *      notification; then the task is finished/removed
+     *      as in (2)/(3). The service is stopWithTask=false
+     *      and answers onTaskRemoved by keeping active work
+     *      running and re-asserting the notification (same
+     *      as a Recents swipe), so transfers continue in
+     *      their DOWNLOADING/QUEUED state behind the
+     *      removed task, notification up, process alive.
+     *      With no downloads, nothing is raised and the
+     *      empty process may linger or be reaped; the task
+     *      is gone from recents because finishAndRemoveTask
+     *      removed it, not because the process died.
      * A second tap while a close is already in flight is ignored.
      *
      * Deliberately NOT used: android:excludeFromRecents in the manifest
@@ -511,26 +644,33 @@ class VideoPlayerActivity : FragmentActivity() {
     private fun panicClose() {
         if (panicClosing) return
         panicClosing = true
-        try { exoPlayer?.playWhenReady = false } catch (_: Exception) { }
+        try { exoPlayer?.playWhenReady = false } catch (_: Exception) { /* Player may already be released. */ }
         persistPlayback(exoPlayer)
-        try { finishAffinity() } catch (_: Exception) { }
+        // Round 113: downloads keep running through the
+        // panic close. Re-assert their foreground service +
+        // notification BEFORE the task goes, while this
+        // activity is still foreground (exempt FGS start);
+        // onTaskRemoved then keeps/re-asserts them like a
+        // Recents swipe. Never pause/stop/clear downloads
+        // here, and never kill the process (see doc above).
+        try {
+            DownloadManager.ensureDownloadsKeepRunning(
+                this, forceServiceReassert = true
+            )
+        } catch (_: Exception) { /* Panic close must continue regardless. */ }
+        try { finishAffinity() } catch (_: Exception) { /* Panic close must continue regardless. */ }
         try {
             val activityManager =
                 getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             for (appTask in activityManager.appTasks) {
-                try { appTask.finishAndRemoveTask() } catch (_: Exception) { }
+                try { appTask.finishAndRemoveTask() } catch (_: Exception) { /* Panic close must continue regardless. */ }
             }
-        } catch (_: Exception) { }
-        try { finishAndRemoveTask() } catch (_: Exception) { }
-        try {
-            Handler(Looper.getMainLooper()).postDelayed({
-                try {
-                    android.os.Process.killProcess(android.os.Process.myPid())
-                } catch (_: Exception) { }
-            }, PANIC_KILL_DELAY_MS)
-        } catch (_: Exception) {
-            android.os.Process.killProcess(android.os.Process.myPid())
-        }
+        } catch (_: Exception) { /* Panic close must continue regardless. */ }
+        try { finishAndRemoveTask() } catch (_: Exception) { /* Last-resort close; nothing else to try. */ }
+        // Deliberately no killProcess backstop — the task
+        // removal above is the close; killing the process
+        // would interrupt downloads the panic must leave
+        // running (round 113).
     }
     
     // Compose-observable states shared with the composable so that
@@ -547,12 +687,39 @@ class VideoPlayerActivity : FragmentActivity() {
     // Settings toggle hides/shows the icon the next time the player is
     // foregrounded (and immediately on the next player open).
     private val panicEnabledState = mutableStateOf(true)
+    // Round 110: true while the player window is actually in
+    // front of the user — resumed fullscreen or visible in PiP.
+    // False once stopped (PiP dismissed, app backgrounded): the
+    // auto-retry effect must not resurrect audio behind the
+    // window, and onStop pauses playback (see below).
+    private val playerForegroundState = mutableStateOf(true)
+    // Round 119: true while the window is in Picture-in-Picture.
+    // Shared with the composable so a pause / error / sleep
+    // timer firing inside PiP can never raise the full controls
+    // overlay (or the error panel) in the small window.
+    private val isInPictureInPictureState = mutableStateOf(false)
     // A monotonic timestamp, shared with Compose. +1 guarantees that two events
     // in the same clock tick still restart LaunchedEffect(lastInteraction).
     private val lastInteractionState = mutableLongStateOf(SystemClock.elapsedRealtimeNanos())
     private var swallowedRevealKey: Int? = null
     private var swallowedBackKey = false
     private var remoteSeekTimeSeconds = 10
+
+    /**
+     * Round 119: the TV/remote seek amount is read LIVE on
+     * every seek key. It used to be loaded once in onCreate,
+     * so changing the seek amount in the in-player panel (or
+     * app settings) never reached the remote until the player
+     * was reopened.
+     */
+    private fun liveRemoteSeekTimeSeconds(): Int {
+        remoteSeekTimeSeconds = try {
+            StorageUtils.loadVideoPlayerSettings(this).seekTimeSeconds
+        } catch (_: Exception) {
+            remoteSeekTimeSeconds
+        }
+        return remoteSeekTimeSeconds
+    }
     private val isTv by lazy { DeviceUtils.isTv(this) }
     private val holdSeekThrottle = HoldSeekThrottle()
     private var activeRemoteSeekKey: Int? = null
@@ -590,6 +757,21 @@ class VideoPlayerActivity : FragmentActivity() {
         // Called BEFORE focused Compose controls can consume a key, unlike
         // onKeyDown. In particular the first OK from a hidden overlay may not
         // reach onKeyDown if an exiting button still has focus for one frame.
+        // Round 112: while the APP lock is engaged, no key may reach
+        // the player behind it — before, a TV remote could play/pause,
+        // seek and open the settings dialog behind the lock screen,
+        // and D-pad focus stayed on the covered controls. Only the
+        // lock screen's own focus/activate keys pass (content focus
+        // is disabled by AppLockGate, Unlock holds focus); Back and
+        // media/menu keys are swallowed; volume stays the system's.
+        if (AppLock.isLocked) {
+            return when (appLockKeyAction(event.keyCode)) {
+                AppLockKeyAction.LOCK_UI,
+                AppLockKeyAction.PASS_THROUGH ->
+                    super.dispatchKeyEvent(event)
+                AppLockKeyAction.SWALLOW -> true
+            }
+        }
         markPlayerInteraction()
         if (isPlayerLockedState.value) {
             // Only Back unlocks. Media and D-pad keys are swallowed so a TV
@@ -648,7 +830,7 @@ class VideoPlayerActivity : FragmentActivity() {
         lifecycleScope.launch {
             snapshotFlow { AppLock.isLocked }.collect { locked ->
                 if (locked) {
-                    try { exoPlayer?.playWhenReady = false } catch (_: Exception) { }
+                    try { exoPlayer?.playWhenReady = false } catch (_: Exception) { /* Player may already be released. */ }
                 }
             }
         }
@@ -670,22 +852,35 @@ class VideoPlayerActivity : FragmentActivity() {
         }
         
         videoUrl = intent.getStringExtra(EXTRA_VIDEO_URL)
-        seriesId = intent.getIntExtra(EXTRA_SERIES_ID, -1).takeIf { it != -1 }
-        seasonId = intent.getIntExtra(EXTRA_SEASON_ID, -1).takeIf { it != -1 }
-        episodeId = intent.getIntExtra(EXTRA_EPISODE_ID, -1).takeIf { it != -1 }
+        // Round 103: a download id makes this download playback —
+        // catalogue ids are dropped even if somehow present, so
+        // no Continue Watching record, watched-episode mark or
+        // streamed next episode can come out of it.
+        downloadId = intent.getStringExtra(EXTRA_DOWNLOAD_ID)
+            ?.takeIf { it.isNotBlank() }
+        val isDownload = downloadId != null
+        seriesId = if (isDownload) null else
+            intent.getIntExtra(EXTRA_SERIES_ID, -1).takeIf { it != -1 }
+        seasonId = if (isDownload) null else
+            intent.getIntExtra(EXTRA_SEASON_ID, -1).takeIf { it != -1 }
+        episodeId = if (isDownload) null else
+            intent.getIntExtra(EXTRA_EPISODE_ID, -1).takeIf { it != -1 }
         streamUserAgent = intent.getStringExtra(EXTRA_USER_AGENT)
         streamReferer = intent.getStringExtra(EXTRA_REFERER)
         sourceType = intent.getStringExtra(EXTRA_SOURCE_TYPE)
 
-        // A catalogue identity is required: live TV and bare URLs are not history items.
-        val movieId = intent.getIntExtra(EXTRA_MOVIE_ID, -1).takeIf { it > 0 }
+        // A catalogue identity is required: live TV, bare URLs
+        // and downloads (round 103) are not history items.
+        val streamUrl = videoUrl.orEmpty()
+        val movieId = if (isDownload) null else
+            intent.getIntExtra(EXTRA_MOVIE_ID, -1).takeIf { it > 0 }
         playbackEntry = when {
             movieId != null -> PlaybackRecord(
                 type = "movie", contentId = movieId,
                 title = intent.getStringExtra(EXTRA_TITLE).orEmpty(),
                 faTitle = intent.getStringExtra(EXTRA_FA_TITLE),
                 image = intent.getStringExtra(EXTRA_IMAGE).orEmpty(),
-                url = videoUrl.orEmpty(), quality = intent.getStringExtra(EXTRA_QUALITY).orEmpty(),
+                url = streamUrl, quality = intent.getStringExtra(EXTRA_QUALITY).orEmpty(),
                 sourceType = sourceType,
                 countries = decodePlaybackCountries(intent.getStringExtra(EXTRA_COUNTRIES))
             )
@@ -694,7 +889,7 @@ class VideoPlayerActivity : FragmentActivity() {
                 title = intent.getStringExtra(EXTRA_TITLE).orEmpty(),
                 faTitle = intent.getStringExtra(EXTRA_FA_TITLE),
                 image = intent.getStringExtra(EXTRA_IMAGE).orEmpty(),
-                url = videoUrl.orEmpty(), quality = intent.getStringExtra(EXTRA_QUALITY).orEmpty(),
+                url = streamUrl, quality = intent.getStringExtra(EXTRA_QUALITY).orEmpty(),
                 sourceType = sourceType, seasonId = seasonId,
                 seasonTitle = intent.getStringExtra(EXTRA_SEASON_TITLE),
                 episodeId = episodeId, episodeTitle = intent.getStringExtra(EXTRA_EPISODE_TITLE),
@@ -711,6 +906,8 @@ class VideoPlayerActivity : FragmentActivity() {
             val themeSettings = ThemeManager(this).loadThemeSettings()
             val fontSettings = StorageUtils.loadFontSettings(this)
             setContent {
+              // Round 111: same haptic gate as MainActivity.
+              ProvideHapticFeedback {
                 NamaPlayTheme(themeSettings, fontSettings, showStyleBackdrop = false) {
                     // App lock overlay covers the player too: returning from
                     // the background while a video is open must lock as well.
@@ -747,11 +944,44 @@ class VideoPlayerActivity : FragmentActivity() {
                                 referer = streamReferer,
                                 sourceType = sourceType,
                                 playbackEntry = playbackEntry,
+                                downloadPlayback = downloadId != null,
+                                downloadResumeMs = intent.getLongExtra(
+                                    EXTRA_DOWNLOAD_RESUME_MS, 0L
+                                ).takeIf { it > 0L },
+                                displayTitle =
+                                    intent.getStringExtra(EXTRA_TITLE),
+                                displayFaTitle =
+                                    intent.getStringExtra(EXTRA_FA_TITLE),
+                                displaySeasonTitle =
+                                    intent.getStringExtra(EXTRA_SEASON_TITLE),
+                                displayEpisodeTitle =
+                                    intent.getStringExtra(EXTRA_EPISODE_TITLE),
+                                displayQuality =
+                                    intent.getStringExtra(EXTRA_QUALITY),
                                 externalShowControls = showControlsState,
                                 externalShowSettingsDialog = showSettingsDialogState,
                                 externalShowSpeedDialog = showSpeedDialogState,
                                 externalShowPlaybackError = showPlaybackErrorState,
                                 externalIsLocked = isPlayerLockedState,
+                                externalPlayerForeground = playerForegroundState,
+                                externalIsInPictureInPicture =
+                                    isInPictureInPictureState,
+                                carryover = PlayerSessionCarryover
+                                    .fromIntentValues(
+                                        intent.getStringExtra(
+                                            EXTRA_CARRY_SLEEP_OPTION
+                                        ),
+                                        intent.getLongExtra(
+                                            EXTRA_CARRY_SLEEP_DEADLINE_MS,
+                                            0L
+                                        ),
+                                        intent.getFloatExtra(
+                                            EXTRA_CARRY_SPEED, 1.0f
+                                        ),
+                                        intent.getIntExtra(
+                                            EXTRA_CARRY_RESIZE_MODE, 0
+                                        )
+                                    ),
                                 externalLastInteraction = lastInteractionState,
                                 onPlaybackStarted = { hasPlayedMedia = true },
                                 onSavePlayback = { player, ended -> persistPlayback(player, ended) },
@@ -765,6 +995,7 @@ class VideoPlayerActivity : FragmentActivity() {
                         }
                     }
                 }
+              }
             }
         } else {
             finish()
@@ -818,11 +1049,22 @@ class VideoPlayerActivity : FragmentActivity() {
                 }
                 when (keyCode) {
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_DPAD_CENTER -> {
+                        // Round 119: replay from the start when
+                        // ended — playWhenReady alone never
+                        // restarts an ended player.
+                        if (!player.playWhenReady &&
+                            player.playbackState == Player.STATE_ENDED
+                        ) {
+                            player.seekTo(0L)
+                        }
                         player.playWhenReady = !player.playWhenReady
                         showControlsState.value = true
                         return true
                     }
                     KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        if (player.playbackState == Player.STATE_ENDED) {
+                            player.seekTo(0L)
+                        }
                         player.playWhenReady = true
                         showControlsState.value = true
                         return true
@@ -840,7 +1082,7 @@ class VideoPlayerActivity : FragmentActivity() {
                         }
                         if (!isTv) {
                             // Keep the existing phone key behavior unchanged.
-                            val seekMs = remoteSeekTimeSeconds * 1000L
+                            val seekMs = liveRemoteSeekTimeSeconds() * 1000L
                             val position = player.currentPosition.coerceAtLeast(0L)
                             val newPosition = if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
                                 keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
@@ -858,7 +1100,7 @@ class VideoPlayerActivity : FragmentActivity() {
                             val duration = player.duration.takeIf { it > 0L }
                             if (duration != null && holdSeekThrottle.shouldSeek(keyCode, repeatCount,
                                     SystemClock.uptimeMillis())) {
-                                val seekMs = holdSeekStep(remoteSeekTimeSeconds * 1000L, repeatCount)
+                                val seekMs = holdSeekStep(liveRemoteSeekTimeSeconds() * 1000L, repeatCount)
                                 player.seekTo(steppedSeekPosition(player.currentPosition, duration, seekMs, forward))
                             }
                         }
@@ -947,6 +1189,7 @@ class VideoPlayerActivity : FragmentActivity() {
     
     override fun onResume() {
         super.onResume()
+        playerForegroundState.value = true
         // Panic button: re-read the toggle so flipping it in Settings
         // hides/shows the player icon when coming back here.
         panicEnabledState.value = PanicButton.isPanicButtonEnabled(this)
@@ -961,7 +1204,13 @@ class VideoPlayerActivity : FragmentActivity() {
 
     override fun onPause() {
         // Save the real player position before pausing (including when the app backgrounds).
-        showControlsState.value = true
+        // Round 119: entering PiP also calls onPause (with
+        // isInPictureInPictureMode already true) — raising the
+        // controls here flashed the full overlay in the small
+        // window; only a real backgrounding raises them.
+        if (!isInPictureInPictureMode) {
+            showControlsState.value = true
+        }
         swallowedRevealKey = null
         swallowedBackKey = false
         try {
@@ -972,6 +1221,7 @@ class VideoPlayerActivity : FragmentActivity() {
                 // isInPictureInPictureMode is already true here during a
                 // PiP entry (API 24+, same as minSdk).
                 if (!isInPictureInPictureMode) {
+                    playerForegroundState.value = false
                     exoPlayer?.playWhenReady = false
                 }
             }
@@ -979,6 +1229,30 @@ class VideoPlayerActivity : FragmentActivity() {
             // The player may already have been released.
         }
         super.onPause()
+    }
+
+    override fun onStop() {
+        // Round 110: onStop means the window is no longer
+        // visible at all — crucially including PiP being
+        // dismissed/closed, where onPause already ran (and
+        // deliberately did not pause) when PiP was ENTERED.
+        // Without this, dismissing PiP left the audio playing
+        // behind the window indefinitely (live TV forever: it
+        // never ends), because a stopped activity is not
+        // necessarily destroyed, so the player's
+        // DisposableEffect release may never run. Expanding PiP
+        // back to fullscreen does not call onStop, so this
+        // cannot pause a PiP the user is still watching.
+        playerForegroundState.value = false
+        try {
+            if (playerInitialized && exoPlayer != null) {
+                persistPlayback(exoPlayer)
+                exoPlayer?.playWhenReady = false
+            }
+        } catch (_: Exception) {
+            // The player may already have been released.
+        }
+        super.onStop()
     }
 
     // Round 29 — Picture-in-Picture: entering PiP calls onPause() first
@@ -990,7 +1264,16 @@ class VideoPlayerActivity : FragmentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPictureInPictureState.value = isInPictureInPictureMode
         showControlsState.value = !isInPictureInPictureMode
+        // Round 110: visible in PiP counts as foreground (retry
+        // may run, audio is wanted). Leaving PiP does not clear
+        // it here: expanding back resumes (onResume), dismissing
+        // stops (onStop clears + pauses) — this callback alone
+        // cannot tell the two apart.
+        if (isInPictureInPictureMode) {
+            playerForegroundState.value = true
+        }
     }
 }
 
@@ -1088,6 +1371,72 @@ private fun rememberAutoShrinkFontSize(
     }
 }
 
+/**
+ * Round 112: the panic (quick-exit) button, deliberately
+ * separate and distinct from the black-circle back/lock/
+ * settings neighbours — its own gradient disc with a white X
+ * and a brighter edge. Callers add PanicButton.EXTRA_SEPARATION_DP
+ * of extra space between it and the neighbouring group.
+ *
+ * Round 119: the rendered disc is 42dp with a 22dp X, in the
+ * top bar and beside unlock alike (48dp was too big, 36dp read
+ * too small); the touch target stays 48dp.
+ */
+@Composable
+private fun PanicCloseButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    discSize: androidx.compose.ui.unit.Dp = 42.dp
+) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .tvFocusBorder(CircleShape)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+            }
+            .clickable(
+                interactionSource = remember {
+                    MutableInteractionSource()
+                },
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(discSize)
+                // Solid readable disc with a gradient ring, not
+                // gradient-only: white on the orange gradient end
+                // was low-contrast over bright video (round 112
+                // design judgment), while the ring keeps the
+                // quick-exit identity distinct from neighbours.
+                .background(Color(0xFFB71C1C), CircleShape)
+                .border(
+                    BorderStroke(
+                        1.5.dp,
+                        Brush.linearGradient(
+                            PanicButton.GRADIENT_COLORS_ARGB
+                                .map { Color(it) }
+                        )
+                    ),
+                    CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = androidx.compose.ui.res
+                    .stringResource(R.string.panic_button_close_app),
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
 @Composable
 fun VideoPlayerScreen(
     videoUrl: String,
@@ -1098,11 +1447,28 @@ fun VideoPlayerScreen(
     referer: String? = null,
     sourceType: String? = null,
     playbackEntry: PlaybackRecord? = null,
+    // Round 103 download playback: [playbackEntry] is null, the
+    // resume position comes from the download record (null =
+    // from the start / finished replay), periodic saves still
+    // run (they land on the download record), and the header
+    // title comes from the display fields below.
+    downloadPlayback: Boolean = false,
+    downloadResumeMs: Long? = null,
+    displayTitle: String? = null,
+    displayFaTitle: String? = null,
+    displaySeasonTitle: String? = null,
+    displayEpisodeTitle: String? = null,
+    displayQuality: String? = null,
     externalShowControls: androidx.compose.runtime.MutableState<Boolean>? = null,
     externalShowSettingsDialog: androidx.compose.runtime.MutableState<Boolean>? = null,
     externalShowSpeedDialog: androidx.compose.runtime.MutableState<Boolean>? = null,
     externalShowPlaybackError: androidx.compose.runtime.MutableState<Boolean>? = null,
     externalIsLocked: MutableState<Boolean>? = null,
+    externalPlayerForeground: MutableState<Boolean>? = null,
+    externalIsInPictureInPicture: MutableState<Boolean>? = null,
+    // Round 119: sleep timer / speed / resize mode carried
+    // over from the previous episode of this session.
+    carryover: PlayerSessionCarryover = PlayerSessionCarryover.NONE,
     externalLastInteraction: MutableLongState? = null,
     onPlaybackStarted: () -> Unit = {},
     onSavePlayback: (ExoPlayer, Boolean) -> Unit = { _, _ -> },
@@ -1120,10 +1486,19 @@ fun VideoPlayerScreen(
     val settingsFocusRequester = remember { FocusRequester() }
     val speedFocusRequester = remember { FocusRequester() }
     val backFocusRequester = remember { FocusRequester() }
-    // Only unfinished items resume. Finished items replay from the beginning.
-    var pendingResumeMs by remember(playbackEntry?.key, videoUrl) {
-        mutableStateOf(playbackEntry?.let { StorageUtils.playbackFor(context, it.key) }
-            ?.takeUnless { it.isFinished }?.positionMs?.takeIf { it > 0L })
+    // Only unfinished items resume. Finished items replay from
+    // the beginning. A download resumes from its own record's
+    // position (round 103), never from playback history.
+    var pendingResumeMs by remember(
+        playbackEntry?.key, videoUrl, downloadResumeMs
+    ) {
+        mutableStateOf(
+            downloadResumeMs?.takeIf { it > 0L }
+                ?: playbackEntry?.let {
+                    StorageUtils.playbackFor(context, it.key)
+                }?.takeUnless { it.isFinished }
+                    ?.positionMs?.takeIf { it > 0L }
+        )
     }
     var isPlaying by remember { mutableStateOf(true) } // Desired playWhenReady state
     var currentPosition by remember { mutableStateOf(0L) }
@@ -1161,10 +1536,31 @@ fun VideoPlayerScreen(
     // the spinner's own 300ms anti-flicker delay means a fast start
     // never flashes it. Kept in sync by onPlaybackStateChanged below.
     var isBuffering by remember { mutableStateOf(true) }
-    var autoRetryCount by remember { mutableStateOf(0) }
+    // Round 110: a new source starts with a fresh auto-retry
+    // budget; sustained playing earns it back (effect below).
+    var autoRetryCount by remember(videoUrl, sourceType) {
+        mutableStateOf(0)
+    }
+    val playerForegroundHolder = externalPlayerForeground
+        ?: remember { mutableStateOf(true) }
+    val playerForeground by playerForegroundHolder
     val retryFocusRequester = remember { FocusRequester() }
-    var showForwardIndicator by remember { mutableStateOf(false) }
-    var showRewindIndicator by remember { mutableStateOf(false) }
+    // Round 115: back/forward seek icons have their OWN
+    // visibility, independent of the controls overlay — a
+    // double-tap seek shows only the icons, never the progress
+    // bar/buttons/full UI (round 114 raised the whole overlay;
+    // reverted). Neither side is highlighted — no coloured ring
+    // on click. They auto-hide 3s after the last seek tap.
+    var showSeekIcons by remember { mutableStateOf(false) }
+    // Round 117: which side the transient double-tap feedback
+    // belongs to (false = back, true = forward). Null whenever
+    // no transient feedback is up.
+    var transientSeekForward by remember {
+        mutableStateOf<Boolean?>(null)
+    }
+    var seekIconsInteraction by remember { mutableLongStateOf(0L) }
+    // Round 113: episodes bottom-up sheet (same season only).
+    var showEpisodesSheet by remember { mutableStateOf(false) }
     // Round 29 — the three new player buttons. The PlayerView reference is
     // a plain holder (not Compose state): the screenshot action only reads
     // it on tap, so no recomposition is needed when the view attaches.
@@ -1198,11 +1594,19 @@ fun VideoPlayerScreen(
     // starts at Fit. Changing it never seeks or recreates anything,
     // so the playback position is untouched.
     var resizeMode by remember {
-        mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+        // Round 119: the aspect/resize choice carries to the
+        // next episode instead of resetting to Fit.
+        mutableStateOf(carryover.sanitized().resizeMode)
     }
     var wasPlayingBeforeSeek by remember { mutableStateOf(false) }
-    var playbackSpeed by remember { mutableStateOf(1.0f) }
+    var playbackSpeed by remember {
+        // Round 119: speed carries to the next episode too.
+        mutableStateOf(carryover.sanitized().playbackSpeed)
+    }
     var speedBeforeHold by remember { mutableStateOf(1.0f) }
+    // Round 119: the hold's floor — max(current, long-press
+    // target), so holding never slows playback down.
+    var holdSpeedBase by remember { mutableStateOf(1.0f) }
     var isHoldingForSpeed by remember { mutableStateOf(false) }
     // While a long-press hold is speeding playback, a horizontal drag adjusts
     // the hold speed continuously from 2x to 4x. The 2x range is the run from
@@ -1216,11 +1620,6 @@ fun VideoPlayerScreen(
     // Applied by the passive hold observer below, never by a drag detector:
     // a detector that consumes moves cancels the tap detector's press scope,
     // which used to restore the speed mid-gesture (see onPress below).
-    val adjustHoldSpeed by rememberUpdatedState { x: Float, pressX: Float, width: Float ->
-        // Guard against a press exactly on the right edge (run would be 0).
-        val run = (width - pressX).coerceAtLeast(1f)
-        playbackSpeed = (2f + (x - pressX) / run * 2f).coerceIn(2f, 4f)
-    }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -1243,13 +1642,21 @@ fun VideoPlayerScreen(
     val showSpeedDropdownHolder = externalShowSpeedDialog ?: remember { mutableStateOf(false) }
     var showSpeedDropdown by showSpeedDropdownHolder
     var hasMarkedAsWatched by remember { mutableStateOf(false) }
+    var autoplayNextStarted by remember { mutableStateOf(false) }
 
     // Track selection state
     val showTrackSelectionDialogHolder = externalShowSettingsDialog ?: remember { mutableStateOf(false) }
     var showTrackSelectionDialog by showTrackSelectionDialogHolder
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
     var trackSelector by remember { mutableStateOf<DefaultTrackSelector?>(null) }
-    val controlsInteractive = showControls && (!isTv || playerError == null || isRetrying) && !isLocked
+    val isInPictureInPictureHolder = externalIsInPictureInPicture
+        ?: remember { mutableStateOf(false) }
+    val isInPictureInPicture by isInPictureInPictureHolder
+    // Round 119: in PiP the full controls never render, whatever
+    // raised showControls (pause, error, sleep timer, headset).
+    // Leaving PiP restores them via onPictureInPictureModeChanged.
+    val controlsInteractive = showControls && !isInPictureInPicture &&
+        (!isTv || playerError == null || isRetrying) && !isLocked
 
     // On phones and predictive-back devices too: Back hides first, then exits.
     // Dialogs handle their own Back; the error panel retains its Back action.
@@ -1260,7 +1667,7 @@ fun VideoPlayerScreen(
         showControls = true
     }
     BackHandler(enabled = showControls && !isLocked && !showTrackSelectionDialog &&
-        !showSpeedDropdown && playerError == null) {
+        !showSpeedDropdown && !showEpisodesSheet && playerError == null) {
         markInteraction()
         showControls = false
     }
@@ -1273,24 +1680,24 @@ fun VideoPlayerScreen(
     // restore the launching button when a popup is dismissed with Back or OK.
     LaunchedEffect(isTv, showControls, playerError) {
         if (isTv && showControls && playerError == null &&
-            !showTrackSelectionDialog && !showSpeedDropdown) {
+            !showTrackSelectionDialog && !showSpeedDropdown &&
+            !showEpisodesSheet) {
             withFrameNanos { }
-            try { playFocusRequester.requestFocus() } catch (_: IllegalStateException) { }
+            try { playFocusRequester.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
     }
     fun restorePlayerControl(requester: FocusRequester) {
         if (isTv) scope.launch {
             withFrameNanos { }
-            try { requester.requestFocus() } catch (_: IllegalStateException) { }
+            try { requester.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
     }
 
-    // Predefined playback speed options — round 31 adds 2.25x, 2.75x
-    // and 3.25x; 4.0x stays the maximum.
-    val speedOptions = remember {
-        listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f,
-            2.5f, 2.75f, 3.0f, 3.25f, 3.5f, 3.75f, 4.0f)
-    }
+    // Round 115: one preset list (0.25x..4.0x, the original
+    // range) shared by the speed dialog chips and the panel's
+    // speed row; the dialog slider covers the same range in
+    // 0.25x steps. Hold-for-speed keeps its own range.
+    val speedOptions = PLAYER_SPEED_PRESETS
     
     // Load font settings
     val fontSettings = remember(context) {
@@ -1306,13 +1713,41 @@ fun VideoPlayerScreen(
     val appLanguage = LanguageUtils.getSavedLanguage(context)
     val playerFontFamily = FontManager.loadFontFamily(context, fontSettings, appLanguage)
     
-    // Load video player settings (without affecting playback speed)
-    val videoPlayerSettings = remember(context) {
+    // Load video player settings (without affecting playback speed).
+    // Round 112: mutable — the in-player panel edits seek amount,
+    // buffer preset, autoplay, volume boost and night mode, and
+    // every change persists through the same store Settings uses.
+    var videoPlayerSettings by remember(context) {
+        mutableStateOf(
+            try {
+                StorageUtils.loadVideoPlayerSettings(context)
+            } catch (e: Exception) {
+                com.namaplay.app.data.model.VideoPlayerSettings.DEFAULT
+            }
+        )
+    }
+    fun updateVideoPlayerSettings(
+        newSettings: com.namaplay.app.data.model.VideoPlayerSettings
+    ) {
+        markInteraction()
+        val clean = newSettings.sanitized()
+        videoPlayerSettings = clean
         try {
-            StorageUtils.loadVideoPlayerSettings(context)
-        } catch (e: Exception) {
-            com.namaplay.app.data.model.VideoPlayerSettings.DEFAULT
+            StorageUtils.saveVideoPlayerSettings(context, clean)
+        } catch (_: Exception) {
+            // Ignore storage errors; the in-memory value still applies.
         }
+    }
+    // The player listener is remembered once; it must read the
+    // latest autoplay/sleep choices, not the ones from first play.
+    val latestVideoPlayerSettings by rememberUpdatedState(videoPlayerSettings)
+
+    val adjustHoldSpeed by rememberUpdatedState { x: Float, pressX: Float, width: Float ->
+        // Round 112: the hold starts at the persisted long-press
+        // speed and dragging right raises it toward 4x. Round
+        // 119: the floor is holdSpeedBase (never below the
+        // speed playback was already at when the hold began).
+        playbackSpeed = holdDragSpeed(holdSpeedBase, x, pressX, width)
     }
     
     // Load subtitle settings (mutable so they can be changed from the in-player settings dialog)
@@ -1360,8 +1795,15 @@ fun VideoPlayerScreen(
     var uploadedSubtitleConfig by remember { mutableStateOf<MediaItem.SubtitleConfiguration?>(null) }
     
     val uri = remember(videoUrl) { Uri.parse(videoUrl.trim()) }
-    val validUrl = (uri.scheme.equals("https", ignoreCase = true) ||
-        uri.scheme.equals("http", ignoreCase = true)) && !uri.host.isNullOrBlank()
+    // Round 100: downloaded files play from their content/file URI
+    // (DefaultDataSource handles both); online streams keep the
+    // http(s)-with-host rule.
+    val validUrl = ((uri.scheme.equals("https", ignoreCase = true) ||
+        uri.scheme.equals("http", ignoreCase = true)) &&
+        !uri.host.isNullOrBlank()) ||
+        ((uri.scheme.equals("content", ignoreCase = true) ||
+            uri.scheme.equals("file", ignoreCase = true)) &&
+            !uri.path.isNullOrBlank())
     val mediaItem = remember(videoUrl, sourceType) {
         if (validUrl) MediaItem.Builder().setUri(uri).apply {
             PlaybackSupport.mimeType(sourceType)?.let { setMimeType(it) }
@@ -1374,7 +1816,7 @@ fun VideoPlayerScreen(
         return base.buildUpon().setSubtitleConfigurations(listOf(config)).build()
     }
 
-    val exoPlayer = remember(context, videoUrl, sourceType, userAgent, referer, videoPlayerSettings.bufferPreset) {
+    val exoPlayer = remember(context, videoUrl, sourceType, userAgent, referer) {
         if (mediaItem == null) null else try {
             val selector = DefaultTrackSelector(context)
             trackSelector = selector
@@ -1440,6 +1882,343 @@ fun VideoPlayerScreen(
         }
     }
 
+
+    // ---- Round 112: panel state (sleep timer, episodes, info) ----
+    // Subtitle delay for an embedded track: cues are held back by
+    // the delay. An uploaded subtitle is re-timed in its file
+    // instead (both signs), so it must not be held again here.
+    var displayCues by remember(exoPlayer) { mutableStateOf<List<Cue>>(emptyList()) }
+    // Round 119: internal-track delay must not DROP lines. The
+    // old LaunchedEffect(currentCues) was cancelled by the next
+    // cue change, so any line shorter than the delay (or
+    // followed quickly by another) never appeared at all. Each
+    // cue group is now scheduled independently in the screen
+    // scope: it shows after the delay and stays until the next
+    // scheduled group (including the empty clear) lands, in
+    // order. A sequence guard drops only a group that a newer
+    // group has already overtaken (delay changed mid-flight).
+    var cueScheduleSequence by remember(exoPlayer) {
+        mutableLongStateOf(0L)
+    }
+    var cueAppliedSequence by remember(exoPlayer) {
+        mutableLongStateOf(0L)
+    }
+    val latestSubtitleDelayMs by rememberUpdatedState(
+        subtitleSettings.delayMs
+    )
+    val latestUploadedSubtitleConfig by rememberUpdatedState(
+        uploadedSubtitleConfig
+    )
+    LaunchedEffect(currentCues) {
+        val cues = currentCues
+        val holdMs = if (latestUploadedSubtitleConfig != null) 0
+            else latestSubtitleDelayMs.coerceAtLeast(0)
+        val sequence = ++cueScheduleSequence
+        if (holdMs <= 0) {
+            cueAppliedSequence = sequence
+            displayCues = cues
+        } else {
+            scope.launch {
+                delay(holdMs.toLong())
+                if (sequence > cueAppliedSequence) {
+                    cueAppliedSequence = sequence
+                    displayCues = cues
+                }
+            }
+        }
+    }
+
+    // Round 119: a sleep timer set on the previous episode
+    // keeps running here (same absolute deadline; the
+    // end-of-episode option now ends THIS episode).
+    var sleepOption by remember {
+        mutableStateOf(carryover.sanitized().sleepOption)
+    }
+    var sleepDeadlineMs by remember {
+        mutableStateOf(carryover.sanitized().sleepDeadlineMs)
+    }
+    var sleepRemainingMinutes by remember {
+        mutableStateOf(
+            sleepMinutesRemaining(
+                carryover.sanitized().sleepDeadlineMs,
+                System.currentTimeMillis()
+            )
+        )
+    }
+    fun currentCarryover(): PlayerSessionCarryover =
+        PlayerSessionCarryover(
+            sleepOption = sleepOption,
+            sleepDeadlineMs = sleepDeadlineMs,
+            playbackSpeed = if (isHoldingForSpeed) {
+                speedBeforeHold
+            } else {
+                playbackSpeed
+            },
+            resizeMode = resizeMode
+        ).sanitized()
+    val latestSleepOption by rememberUpdatedState(sleepOption)
+    fun updateSleepOption(option: SleepTimerOption) {
+        markInteraction()
+        sleepOption = option
+        sleepDeadlineMs = option.deadlineFrom(System.currentTimeMillis())
+        sleepRemainingMinutes = sleepMinutesRemaining(
+            sleepDeadlineMs, System.currentTimeMillis())
+    }
+    LaunchedEffect(sleepDeadlineMs) {
+        val deadline = sleepDeadlineMs ?: return@LaunchedEffect
+        while (true) {
+            val now = System.currentTimeMillis()
+            sleepRemainingMinutes = sleepMinutesRemaining(deadline, now)
+            if (now >= deadline) {
+                sleepOption = SleepTimerOption.OFF
+                sleepDeadlineMs = null
+                sleepRemainingMinutes = 0
+                isPlaying = false
+                showControls = true
+                Toast.makeText(
+                    context, context.getString(R.string.player_sleep_done),
+                    Toast.LENGTH_SHORT
+                ).show()
+                break
+            }
+            delay(1_000L)
+        }
+    }
+
+    var episodeEntries by remember {
+        mutableStateOf<List<EpisodeListEntry>>(emptyList())
+    }
+    var episodesLoading by remember { mutableStateOf(false) }
+    // The episode list loads with the player (series only) so the
+    // bottom-bar prev/next buttons and the panel list share one
+    // real state; a failed fetch leaves the honest empty state
+    // and opening the panel retries.
+    LaunchedEffect(showTrackSelectionDialog, showEpisodesSheet, seriesId) {
+        if (seriesId == null ||
+            episodeEntries.isNotEmpty() || episodesLoading) {
+            return@LaunchedEffect
+        }
+        episodesLoading = true
+        try {
+            val seasons = withContext(Dispatchers.IO) {
+                SeasonsRepository(context).getSeasons(seriesId)
+            }
+            episodeEntries = episodeListEntries(
+                seasons, seasonId, episodeId,
+                playbackEntry?.quality ?: displayQuality, sourceType
+            )
+        } catch (_: Exception) {
+            // Offline etc.: panel shows "no episode list".
+        } finally {
+            episodesLoading = false
+        }
+    }
+    fun playEpisodeEntry(entry: EpisodeListEntry) {
+        val source = entry.source ?: return
+        val sid = seriesId ?: return
+        markInteraction()
+        exoPlayer?.let { onSavePlayback(it, false) }
+        VideoPlayerActivity.startWithEpisodeInfo(
+            context, source.url, sid, entry.season.id, entry.episode.id,
+            source.type,
+            seriesTitle = playbackEntry?.title ?: displayTitle,
+            seasonTitle = entry.season.title,
+            episodeTitle = entry.episode.title,
+            image = entry.episode.image.ifBlank { playbackEntry?.image },
+            quality = source.quality,
+            seriesFaTitle = playbackEntry?.faTitle ?: displayFaTitle,
+            countries = playbackEntry?.countries ?: emptyList(),
+            // Round 119: sleep timer / speed / aspect survive.
+            carryover = currentCarryover()
+        )
+        (context as? Activity)?.finish()
+    }
+    fun playPreviousEpisode() {
+        markInteraction()
+        val previous = previousPlayableEntry(episodeEntries)
+        if (previous != null) {
+            playEpisodeEntry(previous)
+            return
+        }
+        // Round 119: list not loaded yet (e.g. headset previous
+        // button) — resolve it the same way next/autoplay do,
+        // instead of doing nothing.
+        val sid = seriesId ?: return
+        val season = seasonId ?: return
+        val episode = episodeId ?: return
+        scope.launch {
+            try {
+                val seasons = withContext(Dispatchers.IO) {
+                    SeasonsRepository(context).getSeasons(sid)
+                }
+                val entries = episodeListEntries(
+                    seasons, season, episode,
+                    playbackEntry?.quality ?: displayQuality, sourceType
+                )
+                episodeEntries = entries
+                previousPlayableEntry(entries)?.let {
+                    playEpisodeEntry(it)
+                }
+            } catch (_: Exception) { /* Stay in the player. */ }
+        }
+    }
+    fun playNextEpisode() {
+        markInteraction()
+        val next = nextPlayableEntry(episodeEntries)
+        if (next != null) {
+            playEpisodeEntry(next)
+            return
+        }
+        // List not loaded yet (e.g. headset next button): resolve
+        // the same way autoplay does.
+        val sid = seriesId ?: return
+        val season = seasonId ?: return
+        val episode = episodeId ?: return
+        scope.launch {
+            try {
+                val seasons = withContext(Dispatchers.IO) {
+                    SeasonsRepository(context).getSeasons(sid)
+                }
+                val entries = episodeListEntries(
+                    seasons, season, episode,
+                    playbackEntry?.quality ?: displayQuality, sourceType
+                )
+                episodeEntries = entries
+                nextPlayableEntry(entries)?.let { playEpisodeEntry(it) }
+            } catch (_: Exception) { /* Stay in the player. */ }
+        }
+    }
+
+    var playbackInfo by remember {
+        mutableStateOf(
+            PlaybackInfoSnapshot(
+                sourceQuality = playbackEntry?.quality ?: displayQuality
+            )
+        )
+    }
+    // Refresh the info snapshot while the panel is open.
+    LaunchedEffect(showTrackSelectionDialog, exoPlayer) {
+        if (!showTrackSelectionDialog) return@LaunchedEffect
+        while (true) {
+            val player = exoPlayer
+            if (player != null) {
+                try {
+                    val video = player.videoFormat
+                    val audio = player.audioFormat
+                    playbackInfo = PlaybackInfoSnapshot(
+                        videoWidth = video?.width ?: player.videoSize.width,
+                        videoHeight = video?.height ?: player.videoSize.height,
+                        videoMimeType = video?.sampleMimeType,
+                        videoBitrateBps = video?.bitrate ?: 0,
+                        frameRate = video?.frameRate ?: 0f,
+                        audioMimeType = audio?.sampleMimeType,
+                        audioChannels = audio?.channelCount ?: 0,
+                        audioSampleRateHz = audio?.sampleRate ?: 0,
+                        bufferedPercent = player.bufferedPercentage,
+                        positionMs = player.currentPosition.coerceAtLeast(0L),
+                        durationMs = player.duration.coerceAtLeast(0L),
+                        speed = playbackSpeed,
+                        sourceQuality = playbackEntry?.quality ?: displayQuality
+                    )
+                } catch (_: Exception) { /* Player released mid-read. */ }
+            }
+            delay(500L)
+        }
+    }
+
+    // Volume boost / night mode on the player's audio session.
+    val audioEffects = remember { PlayerAudioEffects() }
+    DisposableEffect(audioEffects) {
+        onDispose { audioEffects.release() }
+    }
+    LaunchedEffect(
+        exoPlayer, videoPlayerSettings.volumeBoostDb, videoPlayerSettings.nightMode
+    ) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        // The session id is only valid once the audio sink exists.
+        var sessionId = 0
+        var attempts = 0
+        while (sessionId == 0 && attempts < 20) {
+            sessionId = try { player.audioSessionId } catch (_: Exception) { 0 }
+            if (sessionId == 0) delay(500L)
+            attempts++
+        }
+        audioEffects.apply(
+            sessionId, videoPlayerSettings.volumeBoostDb,
+            videoPlayerSettings.nightMode
+        )
+        try {
+            player.volume = if (videoPlayerSettings.nightMode &&
+                PlayerAudioEffects.nightModeUsesVolumeCap()
+            ) {
+                PlayerAudioEffects.NIGHT_VOLUME_CAP
+            } else {
+                1f
+            }
+        } catch (_: Exception) { /* Player released. */ }
+    }
+
+    /**
+     * Round 119: pressing play on an ENDED player replays from
+     * 0. playWhenReady alone never restarts ended playback, so
+     * the centre button / headset play looked dead at the end
+     * of a film or the last episode.
+     */
+    fun playFromEndedIfNeeded() {
+        try {
+            if (exoPlayer?.playbackState == Player.STATE_ENDED) {
+                exoPlayer?.seekTo(0L)
+                currentPosition = 0L
+            }
+        } catch (_: Exception) { /* Player may be closing. */ }
+    }
+    fun togglePlayPause() {
+        markInteraction()
+        if (!isPlaying) playFromEndedIfNeeded()
+        isPlaying = !isPlaying
+    }
+
+    // MediaSession: headset/Bluetooth buttons + system media UI.
+    val mediaSession = remember(context, exoPlayer) {
+        PlayerMediaSession(
+            context = context,
+            onPlay = { playFromEndedIfNeeded(); isPlaying = true },
+            onPause = { isPlaying = false },
+            onSeekTo = { pos ->
+                try { exoPlayer?.seekTo(pos.coerceAtLeast(0L)) } catch (_: Exception) { }
+            },
+            onNext = { playNextEpisode() },
+            onPrevious = { playPreviousEpisode() },
+            onStop = { isPlaying = false }
+        )
+    }
+    DisposableEffect(mediaSession) {
+        onDispose { mediaSession.release() }
+    }
+    LaunchedEffect(
+        mediaSession, isPlaying, playbackSpeed, currentPosition, duration,
+        episodeEntries
+    ) {
+        mediaSession.setTitle(
+            displayTitle ?: playbackEntry?.title,
+            listOfNotNull(displaySeasonTitle, displayEpisodeTitle)
+                .joinToString(" · ").ifBlank { null },
+            duration
+        )
+        mediaSession.updateState(
+            playing = isPlaying,
+            positionMs = currentPosition,
+            speed = playbackSpeed,
+            hasNext = seriesId != null &&
+                (episodeEntries.isEmpty() || nextPlayableEntry(episodeEntries) != null),
+            // Round 119: previous is its own gate — enabled on
+            // the last episode (and while the list loads).
+            hasPrevious = seriesId != null &&
+                (episodeEntries.isEmpty() ||
+                    previousPlayableEntry(episodeEntries) != null)
+        )
+    }
+
     // Keep the desired play/pause state in sync (including TV media keys).
     LaunchedEffect(isPlaying, exoPlayer) {
         try {
@@ -1484,7 +2263,8 @@ fun VideoPlayerScreen(
         bufferingControlsDecision(
             playWhenReady = exoPlayer?.playWhenReady ?: isPlaying,
             isLocked = isLocked,
-            isPanelOrDialogOpen = showTrackSelectionDialog || showSpeedDropdown,
+            isPanelOrDialogOpen = showTrackSelectionDialog || showSpeedDropdown ||
+                showEpisodesSheet,
             isScrubbing = isSeeking,
             isDoubleTapSeekActive = doubleTapSeekActive,
             isHoldingForSpeed = isHoldingForSpeed,
@@ -1521,7 +2301,7 @@ fun VideoPlayerScreen(
                             phase = currentPlaybackPhase(),
                             isLocked = isLocked,
                             isPanelOrDialogOpen = showTrackSelectionDialog ||
-                                showSpeedDropdown,
+                                showSpeedDropdown || showEpisodesSheet,
                             isScrubbing = isSeeking,
                             isDoubleTapSeekActive = doubleTapSeekActive,
                             isHoldingForSpeed = isHoldingForSpeed,
@@ -1585,6 +2365,55 @@ fun VideoPlayerScreen(
                         exoPlayer?.let { onSavePlayback(it, true) }
                         isPlaying = false
                         showControls = true
+                        // Round 112: sleep timer "end of episode"
+                        // stops here instead of autoplaying on.
+                        val sleepAtEnd = latestSleepOption.isEndOfEpisode
+                        if (sleepAtEnd) {
+                            sleepOption = SleepTimerOption.OFF
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.player_sleep_done),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        // Round 102: autoplay next episode.
+                        if (!sleepAtEnd && latestVideoPlayerSettings.autoplayNextEpisode &&
+                            seriesId != null && seasonId != null &&
+                            episodeId != null && !autoplayNextStarted) {
+                            autoplayNextStarted = true
+                            scope.launch {
+                                try {
+                                    val seasons = SeasonsRepository(context)
+                                        .getSeasons(seriesId)
+                                    val next = AutoplayNextEpisode.find(
+                                        seasons, seasonId, episodeId,
+                                        playbackEntry?.quality, sourceType)
+                                    if (next != null) {
+                                        VideoPlayerActivity.startWithEpisodeInfo(
+                                            context, next.source.url,
+                                            seriesId, next.season.id,
+                                            next.episode.id,
+                                            next.source.type,
+                                            seriesTitle = playbackEntry?.title,
+                                            seasonTitle = next.season.title,
+                                            episodeTitle = next.episode.title,
+                                            image = next.episode.image.ifBlank {
+                                                playbackEntry?.image },
+                                            quality = next.source.quality,
+                                            seriesFaTitle = playbackEntry?.faTitle,
+                                            countries = playbackEntry?.countries
+                                                ?: emptyList(),
+                                            // Round 119: sleep
+                                            // timer / speed /
+                                            // aspect survive
+                                            // autoplay too.
+                                            carryover =
+                                                currentCarryover())
+                                        (context as? Activity)?.finish()
+                                    }
+                                } catch (_: Exception) { /* Next-episode launch failed; stay in the player. */ }
+                            }
+                        }
                     } else if (playbackState == Player.STATE_BUFFERING) {
                         // Round 88: buffering with playWhenReady true
                         // hides the controls (centre spinner only) —
@@ -1663,7 +2492,12 @@ fun VideoPlayerScreen(
 
     // A failed load is retried at most twice. This effect is canceled on a new error,
     // successful load, source change or when the player screen is closed.
-    LaunchedEffect(playerError, exoPlayer, mediaItem) {
+    LaunchedEffect(playerError, exoPlayer, mediaItem, playerForeground) {
+        // Round 110: never auto-retry (and thereby restart audio)
+        // while the window is stopped behind another app / a
+        // dismissed PiP. Returning to the player re-runs this
+        // effect and the retry proceeds then.
+        if (!playerForeground) return@LaunchedEffect
         val error = playerError ?: return@LaunchedEffect
         val player = exoPlayer ?: return@LaunchedEffect
         val item = mediaItemWithSubtitle() ?: return@LaunchedEffect
@@ -1687,21 +2521,38 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Round 110: earn the auto-retry budget back after sustained
+    // actual playing (see PlaybackSupport.shouldResetAutoRetry).
+    // Keyed on actuallyPlaying, so a pause/stall/error cancels
+    // the countdown — only continuous playing counts.
+    LaunchedEffect(actuallyPlaying, autoRetryCount) {
+        if (actuallyPlaying && autoRetryCount > 0) {
+            delay(PlaybackSupport.AUTO_RETRY_RESET_PLAYING_MS)
+            if (PlaybackSupport.shouldResetAutoRetry(
+                    autoRetryCount,
+                    PlaybackSupport.AUTO_RETRY_RESET_PLAYING_MS
+                )
+            ) {
+                autoRetryCount = 0
+            }
+        }
+    }
+
     // The TV remote must focus a real button when automatic retries are exhausted.
     LaunchedEffect(playerError, isRetrying) {
         val showError = playerError != null && !isRetrying
         externalShowPlaybackError?.value = showError
         if (showError && exoPlayer != null) {
             withFrameNanos { }
-            try { retryFocusRequester.requestFocus() } catch (_: IllegalStateException) { }
+            try { retryFocusRequester.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
     }
 
     // A server that accepts a connection but never supplies playable media must not
     // leave "Retrying" on screen indefinitely either.
-    LaunchedEffect(playerError, isRetrying, exoPlayer) {
+    LaunchedEffect(playerError, isRetrying, exoPlayer, playerForeground) {
         val player = exoPlayer ?: return@LaunchedEffect
-        if (playerError != null && isRetrying) {
+        if (playerError != null && isRetrying && playerForeground) {
             delay(45_000L)
             if (isRetrying && player.playbackState != Player.STATE_READY) {
                 autoRetryCount = PlaybackSupport.MAX_AUTO_RETRIES
@@ -1712,10 +2563,14 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Persist the actual player position periodically; never persist a scrubbing preview.
-    LaunchedEffect(exoPlayer, playbackEntry) {
+    // Persist the actual player position periodically; never
+    // persist a scrubbing preview. Downloads persist too
+    // (round 103) — onto their record, via onSavePlayback.
+    LaunchedEffect(exoPlayer, playbackEntry, downloadPlayback) {
         val player = exoPlayer ?: return@LaunchedEffect
-        if (playbackEntry == null) return@LaunchedEffect
+        if (playbackEntry == null && !downloadPlayback) {
+            return@LaunchedEffect
+        }
         while (true) {
             delay(5_000L)
             if (player.isPlaying) onSavePlayback(player, false)
@@ -1755,12 +2610,13 @@ fun VideoPlayerScreen(
     // blocker here: the lock icon keeps its show/auto-hide cycle.
     LaunchedEffect(exoPlayer, showControls, isPlaying, isSeeking,
         isHoldingForSpeed, showTrackSelectionDialog, showSpeedDropdown,
-        playerError, isRetrying) {
+        showEpisodesSheet, playerError, isRetrying) {
         awaitControlsAutoHide(
             lastInteractionNanos = { lastInteraction },
             isActive = {
                 showControls && isPlaying && !isSeeking && !isHoldingForSpeed &&
                     !showTrackSelectionDialog && !showSpeedDropdown &&
+                    !showEpisodesSheet &&
                     playerError == null && !isRetrying
             },
             // Read straight from the player, not the listener-fed
@@ -1775,46 +2631,38 @@ fun VideoPlayerScreen(
                     isRetrying = isRetrying
                 )
             },
-            hide = { showControls = false },
+            hide = {
+                showControls = false
+                showSeekIcons = false
+                transientSeekForward = null
+            },
             nowNanos = { SystemClock.elapsedRealtimeNanos() }
         )
     }
     
-    // Hide forward/rewind indicators after a delay
-    LaunchedEffect(showForwardIndicator) {
-        try {
-            if (showForwardIndicator) {
-                delay(500) // Hide after 500ms
-                showForwardIndicator = false
-            }
-        } catch (e: Exception) {
-            // Ignore delay errors
-        }
-    }
-    
-    LaunchedEffect(showRewindIndicator) {
-        try {
-            if (showRewindIndicator) {
-                delay(500) // Hide after 500ms
-                showRewindIndicator = false
-            }
-        } catch (e: Exception) {
-            // Ignore delay errors
-        }
-    }
-
     // Each gesture indicator has its own countdown; revealing or fading the
     // playback controls never cancels either brightness or volume feedback.
     LaunchedEffect(brightnessInteraction) {
-        if (showBrightnessIndicator) {
+        if (showBrightnessIndicator && !isInPictureInPicture) {
             delay(1_200L)
             showBrightnessIndicator = false
         }
     }
     LaunchedEffect(volumeInteraction) {
-        if (showVolumeIndicator) {
+        if (showVolumeIndicator && !isInPictureInPicture) {
             delay(1_200L)
             showVolumeIndicator = false
+        }
+    }
+    // Transient seek feedback fades on its own 1.5s countdown,
+    // whether or not the controls are up; each seek tap
+    // restarts it. When it ends, the standing pair returns if
+    // the controls and the icons option are both on.
+    LaunchedEffect(seekIconsInteraction) {
+        if (showSeekIcons) {
+            delay(1_500L)
+            showSeekIcons = false
+            transientSeekForward = null
         }
     }
 
@@ -1845,10 +2693,103 @@ fun VideoPlayerScreen(
         }
     }
 
-    /** Loads an uploaded .srt/.vtt file as an external subtitle track, keeping the position. */
+    // Round 112: the uploaded subtitle is persisted per title
+    // (original bytes in app-private storage), decoded with the
+    // chosen encoding (Windows-1256 Persian files included) and
+    // re-timed by the delay before media3 ever sees it.
+    val uploadedSubtitleKey = remember(
+        seriesId, seasonId, episodeId, playbackEntry?.key?.toString(), videoUrl
+    ) {
+        SubtitleFileSupport.storageKey(
+            seriesId, seasonId, episodeId, playbackEntry?.key?.toString(), videoUrl
+        )
+    }
+
+    /** Applies the stored subtitle (decoded + re-timed) to the player. */
+    fun applyStoredSubtitle(showToast: Boolean) {
+        val player = exoPlayer ?: return
+        scope.launch {
+            val prepared = withContext(Dispatchers.IO) {
+                UploadedSubtitleStore.prepare(
+                    context, uploadedSubtitleKey,
+                    subtitleSettings.encoding, subtitleSettings.delayMs
+                )
+            }
+            if (prepared == null) {
+                if (showToast) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.subtitle_upload_failed),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return@launch
+            }
+            val (stored, readyFile) = prepared
+            try {
+                val mime = if (stored.extension == "vtt") {
+                    MimeTypes.TEXT_VTT
+                } else {
+                    MimeTypes.APPLICATION_SUBRIP
+                }
+                val config = MediaItem.SubtitleConfiguration.Builder(
+                    Uri.fromFile(readyFile)
+                )
+                    .setMimeType(mime)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .build()
+                uploadedSubtitleConfig = config
+                // Round 119: the uploaded subtitle REPLACES the
+                // internal selection. Re-enable the text track
+                // (in case None was picked) AND clear any
+                // internal text override — before, a manually
+                // picked internal track kept winning and the
+                // uploaded file silently never showed.
+                val selector = trackSelector
+                selector?.setParameters(
+                    selector.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                )
+                val item = mediaItem?.buildUpon()
+                    ?.setSubtitleConfigurations(listOf(config))?.build()
+                    ?: return@launch
+                val resumeAt = player.currentPosition.takeIf {
+                    it > 0L && player.isCurrentMediaItemSeekable
+                } ?: C.TIME_UNSET
+                player.setMediaItem(item, resumeAt)
+                player.prepare()
+                player.playWhenReady = isPlaying
+                uploadedSubtitleName = stored.displayName
+                if (showToast) {
+                    Toast.makeText(
+                        context,
+                        context.getString(
+                            R.string.subtitle_upload_loaded, stored.displayName
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (e: Exception) {
+                Log.e(
+                    "VideoPlayerActivity",
+                    "Unable to load subtitle: ${e.javaClass.simpleName}"
+                )
+                if (showToast) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.subtitle_upload_failed),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    /** Loads an uploaded .srt/.vtt file, persists it for this title. */
     fun loadUploadedSubtitle(uri: Uri) {
         markInteraction()
-        val player = exoPlayer ?: return
+        if (exoPlayer == null) return
         val name = subtitleFileName(uri)
         val mime = subtitleMimeFor(uri, name)
         if (mime == null) {
@@ -1856,38 +2797,78 @@ fun VideoPlayerScreen(
                 Toast.LENGTH_SHORT).show()
             return
         }
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (bytes == null || bytes.isEmpty()) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.subtitle_upload_failed),
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                UploadedSubtitleStore.save(
+                    context, uploadedSubtitleKey,
+                    name.ifBlank { "subtitle" },
+                    if (mime == MimeTypes.TEXT_VTT) "vtt" else "srt",
+                    bytes
+                )
+            }
+            applyStoredSubtitle(showToast = true)
+        }
+    }
+
+    fun removeUploadedSubtitle() {
+        markInteraction()
+        scope.launch(Dispatchers.IO) {
+            UploadedSubtitleStore.remove(context, uploadedSubtitleKey)
+        }
+        uploadedSubtitleConfig = null
+        uploadedSubtitleName = null
+        val player = exoPlayer ?: return
+        val item = mediaItem ?: return
         try {
-            val config = MediaItem.SubtitleConfiguration.Builder(uri)
-                .setMimeType(mime)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            uploadedSubtitleConfig = config
-            // Re-enable the text track in case the user had previously picked None.
-            val selector = trackSelector
-            selector?.setParameters(
-                selector.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            )
-            val item = mediaItem?.buildUpon()?.setSubtitleConfigurations(listOf(config))?.build()
-                ?: return
             val resumeAt = player.currentPosition.takeIf {
                 it > 0L && player.isCurrentMediaItemSeekable
             } ?: C.TIME_UNSET
             player.setMediaItem(item, resumeAt)
             player.prepare()
             player.playWhenReady = isPlaying
-            uploadedSubtitleName = name
-            Toast.makeText(context, context.getString(R.string.subtitle_upload_loaded, name),
-                Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            Log.e("VideoPlayerActivity", "Unable to load subtitle: ${e.javaClass.simpleName}")
-            Toast.makeText(context, context.getString(R.string.subtitle_upload_failed),
-                Toast.LENGTH_SHORT).show()
-        }
+        } catch (_: Exception) { /* Player released. */ }
     }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri -> if (uri != null) loadUploadedSubtitle(uri) }
+
+    // Restore this title's saved subtitle on open, and re-prepare
+    // it when delay/encoding changes (from the original bytes, so
+    // shifts never stack). The first run is the restore; later
+    // runs only fire while an uploaded subtitle is active.
+    var subtitleRestoreDone by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        exoPlayer, subtitleSettings.delayMs, subtitleSettings.encoding
+    ) {
+        if (exoPlayer == null) return@LaunchedEffect
+        if (!subtitleRestoreDone) {
+            subtitleRestoreDone = true
+            val stored = withContext(Dispatchers.IO) {
+                UploadedSubtitleStore.load(context, uploadedSubtitleKey)
+            }
+            if (stored != null) applyStoredSubtitle(showToast = false)
+        } else if (uploadedSubtitleConfig != null) {
+            // Debounce stepper taps: one reload, not one per tap.
+            delay(450L)
+            applyStoredSubtitle(showToast = false)
+        }
+    }
 
     fun retryPlayback() {
         markInteraction()
@@ -1908,8 +2889,12 @@ fun VideoPlayerScreen(
     // Round 29 — save the current frame (PixelCopy off the PlayerView's
     // SurfaceView; see utils/PlayerScreenshot.kt). Never crashes: a
     // missing surface or a failed copy/save just shows a toast.
-    fun captureScreenshot() {
-        markInteraction()
+    // Round 119: on Android 9 and below (API <= 28) the legacy
+    // MediaStore save needs WRITE_EXTERNAL_STORAGE (declared
+    // maxSdkVersion 28) — request it in context on the first
+    // screenshot tap and capture right after a grant; a denial
+    // is the same plain failure toast. API 29+ never asks.
+    fun captureScreenshotNow() {
         val view = playerViewHolder.view
         if (view == null) {
             Toast.makeText(
@@ -1931,12 +2916,52 @@ fun VideoPlayerScreen(
         }
     }
 
+    var captureAfterPermissionGrant by remember {
+        mutableStateOf(false)
+    }
+    val screenshotPermissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted && captureAfterPermissionGrant) {
+                captureAfterPermissionGrant = false
+                captureScreenshotNow()
+            } else {
+                captureAfterPermissionGrant = false
+                Toast.makeText(
+                    context,
+                    context.getString(
+                        R.string.player_screenshot_failed
+                    ),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    fun captureScreenshot() {
+        markInteraction()
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            captureAfterPermissionGrant = true
+            screenshotPermissionLauncher.launch(
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            )
+            return
+        }
+        captureScreenshotNow()
+    }
     // Round 29 — Picture-in-Picture. The aspect ratio comes from the
     // playing video; extreme ratios fall back to 16:9 (PiP only accepts
     // roughly 0.42-2.39). Guarded: no PiP on API < 26, on devices without
     // the PiP feature (e.g. TV), or while the activity is finishing.
     fun enterPictureInPicture() {
         markInteraction()
+        // Round 113: PiP lock dims + disables the PiP button; this
+        // guard is the same rule at the entry point, so no path
+        // (remote, stale click) can enter PiP while locked.
+        if (videoPlayerSettings.pipLockEnabled) return
         val activity = context as? Activity
         if (activity == null) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -1976,6 +3001,9 @@ fun VideoPlayerScreen(
                     Toast.LENGTH_SHORT
                 ).show()
             }
+            // Round 113: no lock-on-entry any more — with the PiP
+            // lock on, PiP is never entered (button dimmed/disabled
+            // above); with it off, PiP behaves as before.
         } catch (_: Exception) {
             Toast.makeText(
                 context,
@@ -2040,6 +3068,71 @@ fun VideoPlayerScreen(
         ).show()
     }
 
+    // Round 113: one quick-seek path for the double tap and for the
+    // back/forward icons it raises, so both seek by the same step
+    // and keep the same no-controls-pop / rebuffer rules (round 31/32
+    // comments in the double-tap handler below).
+    fun quickSeekBy(forward: Boolean) {
+        if (isLocked) return
+        val player = exoPlayer ?: return
+        if (!player.isCurrentMediaItemSeekable) {
+            // No seek possible: nothing to show. A double-tap
+            // never opens the full controls UI (round 115).
+            return
+        }
+        wasPlayingBeforeSeek = isPlaying
+        isSeeking = true
+        doubleTapSeekActive = true
+        // Round 119: the one seek amount (both stored fields
+        // are mirrored; seekTimeSeconds is canonical here).
+        val stepMs = videoPlayerSettings.seekTimeSeconds * 1000L
+        val target = if (forward) {
+            val end = player.duration.takeIf { it > 0L }
+            (player.currentPosition.coerceAtLeast(0L) + stepMs)
+                .let { if (end != null) it.coerceAtMost(end) else it }
+        } else {
+            (player.currentPosition - stepMs).coerceAtLeast(0L)
+        }
+        try {
+            player.seekTo(target)
+            currentPosition = target
+            if (wasPlayingBeforeSeek) player.playWhenReady = true
+        } catch (_: Exception) {
+            // Ignore seek errors (stream went unseekable).
+        }
+        // Round 120: with controls hidden ONLY the tapped
+        // side's icon appears as feedback; with controls up
+        // and the icons option on both stay (seekIconSides).
+        // Never the progress bar,
+        // buttons or full controls UI. This holds whether the
+        // standing-icons option is on or off: off removes the
+        // pair that rides with the controls, not the one-icon
+        // double-tap feedback.
+        if (videoPlayerSettings.quickSeekEnabled) {
+            transientSeekForward = forward
+            showSeekIcons = true
+            seekIconsInteraction = maxOf(
+                SystemClock.elapsedRealtimeNanos(),
+                seekIconsInteraction + 1L
+            )
+        }
+        scope.launch {
+            try {
+                delay(500)
+                isSeeking = false
+                doubleTapSeekActive = false
+                try {
+                    exoPlayer?.playWhenReady = wasPlayingBeforeSeek
+                    isPlaying = wasPlayingBeforeSeek
+                } catch (_: Exception) {
+                    // Player may be closing.
+                }
+            } catch (_: Exception) {
+                // Ignore delay errors.
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2069,106 +3162,55 @@ fun VideoPlayerScreen(
                             // restores the user's previous speed, even on cancel.
                             // A horizontal drag while holding adjusts 2x..4x.
                             if (exoPlayer?.isPlaying == true && !isSeeking && !isLocked &&
-                                !showTrackSelectionDialog && !showSpeedDropdown && !isHoldingForSpeed) {
+                                !showTrackSelectionDialog && !showSpeedDropdown &&
+                                !showEpisodesSheet && !isHoldingForSpeed) {
                                 speedBeforeHold = playbackSpeed
                                 isHoldingForSpeed = true
-                                playbackSpeed = 2.0f
+                                // Round 119: never lower than the
+                                // current speed (3x + hold target
+                                // 2x stays 3x, drag raises to 4x).
+                                holdSpeedBase = longPressHoldBase(
+                                    playbackSpeed,
+                                    videoPlayerSettings.longPressSpeed
+                                )
+                                playbackSpeed = holdSpeedBase
                             }
                         },
                         onDoubleTap = { offset ->
                             if (isLocked) return@detectTapGestures
-                            // Round 31: no markInteraction() here (and none
-                            // in the delayed reset below). A double-tap seek
-                            // must not show the controls and must not reset
-                            // the auto-hide timer: hidden stays hidden,
-                            // visible hides on its original schedule. The
-                            // seek discs are the only feedback. The
-                            // non-seekable fallback below still shows the
-                            // controls, because then there is no seek at all.
-                            // Calculate if the tap is on the left or right side
-                            val screenWidth = size.width
-                            val tapX = offset.x
-                            
-                            // Store the playing state before seeking
-                            wasPlayingBeforeSeek = isPlaying
-                            isSeeking = true
-                            // Round 32: the seek below rebuffers on remote
-                            // streams — suppress the listener's show-controls
-                            // paths until playback resumes (Item D).
-                            doubleTapSeekActive = true
-                            
-                            if (tapX < screenWidth / 2) {
-                                // Left side - rewind specified seconds
-                                try {
-                                    exoPlayer?.let { player ->
-                                        val seekTimeMs = videoPlayerSettings.seekTimeSeconds * 1000L
-                                        val newPosition = (player.currentPosition - seekTimeMs).coerceAtLeast(0L)
-                                        if (player.isCurrentMediaItemSeekable) {
-                                            player.seekTo(newPosition)
-                                            currentPosition = newPosition
-                                            showRewindIndicator = true
-                                            // Keep playing if playback was active before seeking.
-                                            if (wasPlayingBeforeSeek) player.playWhenReady = true
-                                        } else {
-                                            showControls = true
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    // Ignore seek errors
-                                }
-                            } else {
-                                // Right side - forward specified seconds
-                                try {
-                                    exoPlayer?.let { player ->
-                                        val seekTimeMs = videoPlayerSettings.seekTimeSeconds * 1000L
-                                        val end = player.duration.takeIf { it > 0L }
-                                        val newPosition = (player.currentPosition.coerceAtLeast(0L) + seekTimeMs)
-                                            .let { if (end != null) it.coerceAtMost(end) else it }
-                                        if (player.isCurrentMediaItemSeekable) {
-                                            player.seekTo(newPosition)
-                                            currentPosition = newPosition
-                                            showForwardIndicator = true
-                                            if (wasPlayingBeforeSeek) player.playWhenReady = true
-                                        } else {
-                                            showControls = true
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    // Ignore seek errors
-                                }
+                            // Round 112: quick seek can be turned off.
+                            if (!videoPlayerSettings.quickSeekEnabled) {
+                                return@detectTapGestures
                             }
-                            
-                            // Reset seeking state after a short delay using a coroutine scope
-                            scope.launch {
-                                try {
-                                    delay(500) // Reset after 500ms
-                                    isSeeking = false
-                                    // Round 32: the seek-triggered buffering
-                                    // has fired by now if it was going to —
-                                    // end the suppression window (Item D).
-                                    doubleTapSeekActive = false
-                                    // Round 31: no markInteraction() here —
-                                    // the double-tap seek must not reset the
-                                    // auto-hide timer (see onDoubleTap above).
-                                    // Restore the playing state after seeking is finished
-                                    try {
-                                        exoPlayer?.playWhenReady = wasPlayingBeforeSeek
-                                        // Update isPlaying state to match the player's actual state
-                                        isPlaying = wasPlayingBeforeSeek
-                                    } catch (e: Exception) {
-                                        // Ignore errors
-                                    }
-                                } catch (e: Exception) {
-                                    // Ignore delay errors
-                                }
-                            }
+                            // Round 31: no markInteraction() here. A
+                            // double-tap seek must not show the controls
+                            // and must not reset the auto-hide timer:
+                            // hidden stays hidden, visible hides on its
+                            // original schedule. Round 113: the
+                            // back/forward seek icons (when their
+                            // setting is on) are the only feedback.
+                            // Physical sides in both languages: left
+                            // rewinds, right forwards.
+                            quickSeekBy(forward = offset.x >= size.width / 2)
                         },
                         onTap = {
-                            // While locked a tap only reveals/hides the controls
-                            // (including the small lock icon). Seeking, dialogs
-                            // and gestures stay disabled by their own guards.
+                            // Single tap keeps its behaviour:
+                            // reveal/hide the controls. The one
+                            // exception (round 113/115): when only
+                            // the seek icons are up, one tap hides
+                            // just them instead of opening the
+                            // full UI over the video.
                             markInteraction()
-                            showControls = !showControls
+                            if (showSeekIcons && !showControls) {
+                                showSeekIcons = false
+                                transientSeekForward = null
+                            } else {
+                                showControls = !showControls
+                                if (!showControls) {
+                                    showSeekIcons = false
+                                    transientSeekForward = null
+                                }
+                            }
                         }
                     )
                 } catch (e: Exception) {
@@ -2198,7 +3240,7 @@ fun VideoPlayerScreen(
                         event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change != null) {
-                            if (isHoldingForSpeed) {
+                            if (isHoldingForSpeed && !isInPictureInPicture) {
                                 // Absolute position anchored at the press point:
                                 // the 2x range is pressX -> right edge, so
                                 // dragging to the edge always reaches 4x.
@@ -2290,7 +3332,7 @@ fun VideoPlayerScreen(
                                                 ?.coerceAtLeast(1) ?: 1
                                             volumeLevel = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)
                                                 ?: 0).toFloat() / max
-                                        } catch (_: Exception) { }
+                                        } catch (_: Exception) { /* Volume read failed; the indicator still shows. */ }
                                         showVolumeIndicator = true
                                         volumeInteraction = lastInteraction
                                     }
@@ -2310,7 +3352,7 @@ fun VideoPlayerScreen(
                                         attributes.screenBrightness = brightnessLevel.coerceAtLeast(0.01f)
                                         window.attributes = attributes
                                     }
-                                } catch (_: Exception) { }
+                                } catch (_: Exception) { /* Brightness write failed; the gesture level still shows. */ }
                                 brightnessInteraction = lastInteraction
                             } else {
                                 volumeLevel = (volumeLevel - step).coerceIn(0f, 1f)
@@ -2320,7 +3362,7 @@ fun VideoPlayerScreen(
                                         manager.setStreamVolume(AudioManager.STREAM_MUSIC,
                                             (volumeLevel * max).roundToInt(), 0)
                                     }
-                                } catch (_: Exception) { }
+                                } catch (_: Exception) { /* Volume write failed; the gesture level still shows. */ }
                                 volumeInteraction = lastInteraction
                             }
                         }
@@ -2333,7 +3375,7 @@ fun VideoPlayerScreen(
             LaunchedEffect(isTv) {
                 if (isTv) {
                     withFrameNanos { }
-                    try { backFocusRequester.requestFocus() } catch (_: IllegalStateException) { }
+                    try { backFocusRequester.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
                 }
             }
             Column(
@@ -2369,8 +3411,8 @@ fun VideoPlayerScreen(
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         // Make the player view fill the entire screen
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        
+                        resizeMode = carryover.sanitized().resizeMode
+
                         // Apply subtitle settings (size + colours + font) to the player view
                         applySubtitleSettings(subtitleSettings, customTypeface)
                         // Round 29: keep the view for frame capture.
@@ -2404,116 +3446,162 @@ fun VideoPlayerScreen(
         // Round 76, item 11: subtitles above the video, below every
         // control/indicator, rendered at the exact outline thickness.
         SubtitleOverlay(
-            cues = currentCues,
+            cues = displayCues,
             settings = subtitleSettings,
-            fontFamily = subtitleFontFamily
+            fontFamily = subtitleFontFamily,
+            // Round 112 census: 8% bottom padding put subtitles
+            // behind the footer whenever controls were visible.
+            extraBottomPadding = if (controlsInteractive &&
+                videoPlayerSettings.subtitleRiseWithControls) {
+                // Round 116: portrait prev/next sit above the
+                // progress bar (one extra 48dp row), so portrait
+                // subtitles rise by that much more.
+                if (isPortrait) 164.dp else 110.dp
+            } else {
+                0.dp
+            }
         )
 
-        // Rewind indicator — modern glass disc + seconds pill.
-        // Round 31, item F: RotateLeft, the exact mirror of the
-        // forward RotateRight below — both circular arrows, same
-        // style. Was Icons.Default.Replay (circular retry-like
-        // arrow) while forward used a plain arrow, so the pair
-        // did not match.
-        if (showRewindIndicator) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.CenterStart
+        // Round 120: with the icons option on and controls
+        // up, both seek icons stay together — tapping one
+        // never hides the other. Controls hidden, a
+        // double-tap shows ONLY the tapped side for 1.5s.
+        // With the option off there is no standing
+        // pair, but a double-tap still shows that one icon.
+        // One tap hides transient feedback shown alone (onTap);
+        // tapping an icon seeks again by the same step.
+        // Physical left = back, right = forward in fa and en
+        // alike (pinned LTR, like the seek bar). Disc centres
+        // sit at 22% / 78% of the width — the reference app's
+        // distance from the centre play button — instead of
+        // hugging the screen edges; at 320dp portrait the
+        // centre offset is ~90dp, clearing the 72dp centre
+        // disc (round 119) by ~16dp at 320dp wide.
+        val seekSides = if (isLocked || isInPictureInPicture) {
+            emptySet()
+        } else {
+            seekIconSides(
+                transientForward = if (showSeekIcons) {
+                    transientSeekForward
+                } else {
+                    null
+                },
+                controlsShown = controlsInteractive,
+                quickSeekEnabled =
+                    videoPlayerSettings.quickSeekEnabled,
+                showIconsEnabled =
+                    videoPlayerSettings.quickSeekShowIcons
+            )
+        }
+        if (seekSides.isNotEmpty() &&
+            !showTrackSelectionDialog &&
+            !showSpeedDropdown && !showEpisodesSheet &&
+            playerError == null
+        ) {
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(96.dp)
-                            .clip(CircleShape)
-                            .background(glassFill(MaterialTheme.colorScheme.surfaceVariant))
-                            .glassBorder(CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RotateLeft,
-                            contentDescription = androidx.compose.ui.res.stringResource(
-                                R.string.player_rewind_seconds, videoPlayerSettings.seekTimeSeconds
-                            ).localizeDigits(appLanguage),
-                            tint = Color.White,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 10.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(glassFill(MaterialTheme.colorScheme.surfaceVariant))
-                            .glassBorder(RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${videoPlayerSettings.seekTimeSeconds}s".localizeDigits(appLanguage),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    listOf(false, true)
+                        .filter { it in seekSides }
+                        .forEach { forward ->
+                        // Round 115: no coloured ring/highlight
+                        // border on click — both discs are
+                        // identical (neutral white edge, same
+                        // fill) and the press indication is off,
+                        // so tapping one never paints a primary-
+                        // coloured ring around it. TV/keyboard
+                        // focus still draws its gold border.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .absoluteOffset(
+                                    x = maxWidth *
+                                        (if (forward) 0.78f else 0.22f) -
+                                        38.dp,
+                                    y = (maxHeight - 76.dp) / 2
+                                )
+                                .size(76.dp)
+                                // Round 119: the seek discs dim
+                                // WITH the controls-opacity
+                                // setting (they live outside the
+                                // controls Box, so they used to
+                                // stay at full opacity while
+                                // everything else dimmed), and
+                                // the disc/border themselves are
+                                // brighter so the icons read
+                                // over bright video.
+                                .alpha(
+                                    videoPlayerSettings.controlsOpacity
+                                )
+                                .tvFocusBorder(CircleShape)
+                                .background(
+                                    Color.Black.copy(alpha = 0.62f),
+                                    CircleShape
+                                )
+                                .border(
+                                    BorderStroke(
+                                        1.5.dp,
+                                        Color.White.copy(alpha = 0.42f)
+                                    ),
+                                    CircleShape
+                                )
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                }
+                                .clickable(
+                                    interactionSource = remember {
+                                        MutableInteractionSource()
+                                    },
+                                    indication = null
+                                ) { quickSeekBy(forward) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment =
+                                    Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = if (forward) {
+                                        Icons.Default.RotateRight
+                                    } else {
+                                        Icons.Default.RotateLeft
+                                    },
+                                    contentDescription =
+                                        androidx.compose.ui.res.stringResource(
+                                            if (forward) {
+                                                R.string.player_forward_seconds
+                                            } else {
+                                                R.string.player_rewind_seconds
+                                            },
+                                            videoPlayerSettings.seekTimeSeconds
+                                        ).localizeDigits(appLanguage),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Text(
+                                    text = "${videoPlayerSettings.seekTimeSeconds}s"
+                                        .localizeDigits(appLanguage),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = playerFontFamily
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        
-        // Forward indicator — modern glass disc + seconds pill.
-        // Round 31, item F: RotateRight, the exact mirror of the
-        // rewind RotateLeft above. Was Icons.Default.Forward (a
-        // plain straight arrow), which did not match the rewind
-        // side's circular arrow.
-        if (showForwardIndicator) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(96.dp)
-                            .clip(CircleShape)
-                            .background(glassFill(MaterialTheme.colorScheme.surfaceVariant))
-                            .glassBorder(CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RotateRight,
-                            contentDescription = androidx.compose.ui.res.stringResource(
-                                R.string.player_forward_seconds, videoPlayerSettings.seekTimeSeconds
-                            ).localizeDigits(appLanguage),
-                            tint = Color.White,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 10.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(glassFill(MaterialTheme.colorScheme.surfaceVariant))
-                            .glassBorder(RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${videoPlayerSettings.seekTimeSeconds}s".localizeDigits(appLanguage),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
-        
+
+        // Round 115: original brightness/volume gesture UI
+        // restored exactly as it was before the round-112
+        // top-centre redesign (Jason: that redesign was not
+        // asked for) — separate 120dp glass side cards at the
+        // start/end edges, icon over percent over level bar.
+        // Gesture behaviour and 1.2s hide timing unchanged.
         // Brightness indicator — modern glass card with level track bar.
         if (showBrightnessIndicator) {
             Column(
@@ -2590,7 +3678,7 @@ fun VideoPlayerScreen(
         }
         if (isHoldingForSpeed) {
             Box(
-                Modifier.align(Alignment.TopCenter).padding(top = 24.dp)
+                Modifier.align(Alignment.TopCenter).padding(top = if (isPortrait) 124.dp else 76.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black.copy(alpha = 0.7f))
                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -2638,7 +3726,11 @@ fun VideoPlayerScreen(
         // handlers are disabled (controlsInteractive is false as
         // soon as showControls flips); after exit each subtree is
         // removed (no invisible touch or focus targets).
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.fillMaxSize()
+                // Round 112: persisted controls opacity.
+                .alpha(videoPlayerSettings.controlsOpacity)
+        ) {
             // Dim — fades on its own.
             AnimatedVisibility(
                 visible = controlsInteractive,
@@ -2702,8 +3794,9 @@ fun VideoPlayerScreen(
                     // 64dp clearance let the centred title run underneath
                     // the panic button in portrait ("Unholy Night" sat
                     // under the X). The clearance on the End side must
-                    // match that group (168dp with panic on, 112dp with
-                    // it off: buttons + 8dp air), while the Start side
+                    // match that group (176dp with panic on, 112dp with
+                    // it off: buttons + spacing + the round-112 extra
+                    // separation + 8dp air), while the Start side
                     // keeps 64dp for the single back button. start/end
                     // are layout-direction aware, so this holds in both
                     // RTL and LTR.
@@ -2726,7 +3819,19 @@ fun VideoPlayerScreen(
                     // with "…" exactly like Stremio's portrait (only
                     // ~128dp is free next to the 3 buttons, no room to
                     // shrink to a readable size).
-                    playbackEntry?.takeIf { it.title.isNotBlank() }?.let { entry ->
+                    // Round 103: a download has no playbackEntry;
+                    // its header title is the display title.
+                    (playbackEntry?.title ?: displayTitle)
+                        ?.takeIf { it.isNotBlank() }?.let { rawTitle ->
+                        val entryFaTitle =
+                            playbackEntry?.faTitle ?: displayFaTitle
+                        val entrySeasonTitle = playbackEntry?.seasonTitle
+                            ?: displaySeasonTitle
+                        val entryEpisodeTitle =
+                            playbackEntry?.episodeTitle
+                                ?: displayEpisodeTitle
+                        val entryQuality =
+                            playbackEntry?.quality ?: displayQuality
                         // Round 36 — the literal string "null" is not a
                         // title and not a detail: a JSON null for the
                         // title, season title, episode title or quality
@@ -2744,15 +3849,15 @@ fun VideoPlayerScreen(
                         // dropped individually, so a real season or
                         // episode still shows next to a real quality.
                         val titleText = TitleLanguage.displayTitle(
-                            TitleLanguage.usePersianTitles(), entry.title, entry.faTitle
+                            TitleLanguage.usePersianTitles(), rawTitle, entryFaTitle
                         ).takeIfMeaningful()
-                            ?: entry.faTitle.takeIfMeaningful()
-                            ?: entry.title.takeIfMeaningful()
+                            ?: entryFaTitle.takeIfMeaningful()
+                            ?: rawTitle.takeIfMeaningful()
                             ?: ""
                         val detail = buildList {
-                            entry.seasonTitle.takeIfMeaningful()?.let { add(it) }
-                            entry.episodeTitle.takeIfMeaningful()?.let { add(it) }
-                            entry.quality.takeIfMeaningful()?.let { add(formatQuality(it, appLanguage)) }
+                            entrySeasonTitle.takeIfMeaningful()?.let { add(it) }
+                            entryEpisodeTitle.takeIfMeaningful()?.let { add(it) }
+                            entryQuality.takeIfMeaningful()?.let { add(formatQuality(it, appLanguage)) }
                             // Round 25: the token-aware pass localises
                             // digits inside codec tokens too
                             // ("1080 x265" -> "۱۰۸۰ x۲۶۵").
@@ -2763,14 +3868,17 @@ fun VideoPlayerScreen(
                             // for Persian); the detail line follows it.
                             val titleAlign = if (isRtlText(titleText)) TextAlign.Right else TextAlign.Left
                             if (isPortrait) {
+                                // Round 112 census: beside the buttons
+                                // only ~80dp was left for the title at
+                                // 360dp (and the 176dp clearance exactly
+                                // touched the button group). Portrait
+                                // title now sits below the button row,
+                                // full width, in both RTL and LTR.
                                 Column(
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
                                         .fillMaxWidth()
-                                        .padding(
-                                            start = 64.dp,
-                                            end = if (panicEnabled) 168.dp else 112.dp
-                                        )
+                                        .padding(top = 56.dp, start = 4.dp, end = 4.dp)
                                 ) {
                                     Text(
                                         text = titleText,
@@ -2816,7 +3924,18 @@ fun VideoPlayerScreen(
                                         .fillMaxWidth()
                                         .padding(
                                             start = 64.dp,
-                                            end = if (panicEnabled) 168.dp else 112.dp
+                                            // Round 115: +56dp when
+                                            // the episodes button
+                                            // joins the top group.
+                                            end = (if (panicEnabled) {
+                                                184.dp
+                                            } else {
+                                                112.dp
+                                            }) + if (seriesId != null) {
+                                                56.dp
+                                            } else {
+                                                0.dp
+                                            }
                                         )
                                 ) {
                                     val titleStyle = MaterialTheme.typography.titleSmall.copy(
@@ -2873,32 +3992,25 @@ fun VideoPlayerScreen(
                         modifier = Modifier.align(Alignment.TopEnd),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Panic button (round 8, item 5): same discreet
-                        // 48dp black-circle style as its neighbours — a
-                        // plain white Close icon, nothing warning-coloured.
-                        // Saves the position and closes the app completely
-                        // (removes it from recents); hidden when the
-                        // Settings toggle is off.
+                        // Panic button (round 8, item 5; round 112:
+                        // separate + distinct): gradient disc, set
+                        // apart from the lock/settings group by extra
+                        // space, so quick-exit is recognisable at a
+                        // glance and never mistaken for close/back.
+                        // Saves the position and closes the app
+                        // completely (removes it from recents);
+                        // hidden when the Settings toggle is off.
                         if (panicEnabled) {
-                            IconButton(
+                            // Round 119: 42dp disc / 22dp X.
+                            PanicCloseButton(
                                 onClick = { markInteraction(); onPanic() },
-                                enabled = controlsInteractive,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .padding(6.dp)
-                                    .tvFocusBorder(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                                    .border(
-                                        BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                                        CircleShape
-                                    )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = androidx.compose.ui.res.stringResource(R.string.panic_button_close_app),
-                                    tint = Color.White
+                                enabled = controlsInteractive
+                            )
+                            Spacer(
+                                modifier = Modifier.width(
+                                    PanicButton.EXTRA_SEPARATION_DP.dp
                                 )
-                            }
+                            )
                         }
                         IconButton(
                             onClick = {
@@ -2925,6 +4037,46 @@ fun VideoPlayerScreen(
                                 contentDescription = androidx.compose.ui.res.stringResource(R.string.player_lock),
                                 tint = Color.White
                             )
+                        }
+                        // Round 116: episodes sits between the
+                        // lock and settings buttons in this top
+                        // group (series only). Same 48dp target /
+                        // 36dp disc as its neighbours; the
+                        // same-season bottom-up sheet it opens
+                        // is unchanged.
+                        if (seriesId != null) {
+                            IconButton(
+                                onClick = {
+                                    markInteraction()
+                                    showEpisodesSheet = true
+                                },
+                                enabled = controlsInteractive,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .padding(6.dp)
+                                    .tvFocusBorder(CircleShape)
+                                    .background(
+                                        Color.Black.copy(alpha = 0.45f),
+                                        CircleShape
+                                    )
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            Color.White.copy(alpha = 0.12f)
+                                        ),
+                                        CircleShape
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.List,
+                                    contentDescription = androidx.compose.ui.res
+                                        .stringResource(
+                                            R.string.player_episode_list
+                                        ),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { markInteraction(); showTrackSelectionDialog = true },
@@ -2953,15 +4105,16 @@ fun VideoPlayerScreen(
             // row moved to the footer (below the time/speed row),
             // so the top area holds only the top bar and the title
             // is never crowded in portrait (Items A + F).
-            // Middle play/pause button — round 30: a larger circular
-            // glass disc behind the icon, so the primary control reads
-            // clearly over video in every style. Round 33: lighter
-            // and smaller — 64dp disc (was 72dp), black 0.45 fill
-            // (was 0.7), 32dp icon (was 36dp). Same tap action,
-            // same show/hide behaviour. It also fades and scales
-            // gently now instead of appearing with the flat fade.
+            // Middle play/pause button — round 119: 72dp disc /
+            // 40dp icon. Safe at the narrowest portrait width:
+            // seek-disc centres sit at 22%/78%, so at 320dp the
+            // seek disc's inner edge is ~52dp from centre and
+            // the 72dp play disc reaches 36dp — a ~16dp gap
+            // remains; landscape has far more room.
             AnimatedVisibility(
-                visible = controlsInteractive,
+                // Round 112: the error panel owns the centre; the
+                // play disc must not sit under it.
+                visible = controlsInteractive && playerError == null,
                 enter = fadeIn(animationSpec = tween(durationMillis = 220)) +
                     scaleIn(animationSpec = tween(durationMillis = 220), initialScale = 0.85f),
                 exit = fadeOut(animationSpec = tween(durationMillis = 200)) +
@@ -2969,11 +4122,11 @@ fun VideoPlayerScreen(
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 IconButton(
-                    onClick = { markInteraction(); isPlaying = !isPlaying },
+                    onClick = { togglePlayPause() },
                     enabled = controlsInteractive,
                     modifier = Modifier
                         .focusRequester(playFocusRequester)
-                        .size(64.dp)
+                        .size(72.dp)
                         .tvFocusBorder(CircleShape)
                         .background(Color.Black.copy(alpha = 0.45f), CircleShape)
                         .border(
@@ -2986,14 +4139,16 @@ fun VideoPlayerScreen(
                         contentDescription = androidx.compose.ui.res.stringResource(
                             if (isPlaying) R.string.player_pause else R.string.player_play),
                         tint = Color.White,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(40.dp)
                     )
                 }
                 }
                 
             // Footer — slides up from the bottom edge and fades.
             AnimatedVisibility(
-                visible = controlsInteractive,
+                // Round 112: footer hides under the error panel
+                // (they touched in landscape); top bar stays.
+                visible = controlsInteractive && playerError == null,
                 enter = fadeIn(animationSpec = tween(durationMillis = 220)) +
                     slideInVertically(animationSpec = tween(durationMillis = 220)) { it / 4 },
                 exit = fadeOut(animationSpec = tween(durationMillis = 200)) +
@@ -3062,6 +4217,25 @@ fun VideoPlayerScreen(
                 // row itself and the duration moved to the seek-bar
                 // row, so the portrait footer is now 104dp (the 12dp
                 // bottom clearance above is kept).
+                val narrowPortrait = isPortrait &&
+                    LocalConfiguration.current.screenWidthDp < 360
+                // Round 115: prev/next are back in this bottom
+                // control row in both orientations. Landscape and
+                // movies keep the 48dp targets untouched; a series
+                // in portrait must fit pill + prev + next + 4
+                // action buttons in one row, so only there the
+                // targets compact (40dp, 36dp under 360dp wide;
+                // discs 30/26dp) instead of overlapping or
+                // pushing a button off-screen. Fit at 360dp:
+                // pill ~76 + 6x40 + gaps ~22 = ~338 of 344dp;
+                // at 320dp: pill ~72 + 6x36 + gaps ~12 = ~300
+                // of 304dp. Same in fa and en (speed text is the
+                // only label and its width is digit-count fixed).
+                // Round 116: portrait prev/next moved above
+                // the progress bar, so the bottom row (pill + 4 action
+                // buttons) keeps full 48dp targets and real
+                // gaps in portrait too — nothing sticks
+                // together. Landscape sizes unchanged.
                 val footerButtonSize = 48.dp
                 val footerButtonPadding = 6.dp
                 val speedPillHeight = if (isPortrait) 40.dp else 48.dp
@@ -3083,8 +4257,26 @@ fun VideoPlayerScreen(
                 // ~106dp + 3×8dp gaps + 4×48dp buttons = ~323dp of
                 // 344dp content): ~21dp slack. Landscape keeps 8dp
                 // gaps and 12dp pill padding, exactly as before.
-                val footerButtonGap = if (isPortrait) 8.dp else footerGap
-                val speedPillHPad = if (isPortrait) 20.dp else 12.dp
+                // Round 112 census: at 320dp portrait the pill +
+                // 4 buttons overflowed the row; narrow screens get
+                // tighter pill padding/gaps.
+                // Round 115: narrow landscape carries prev/next in
+                // this row too, so gaps/pill padding tighten there
+                // (targets stay 48dp) instead of overflowing.
+                val narrowLandscape = !isPortrait &&
+                    LocalConfiguration.current.screenWidthDp < 700
+                val footerButtonGap = when {
+                    narrowPortrait -> 4.dp
+                    narrowLandscape -> 2.dp
+                    isPortrait -> 8.dp
+                    else -> footerGap
+                }
+                val speedPillHPad = when {
+                    narrowPortrait -> 10.dp
+                    narrowLandscape -> 8.dp
+                    isPortrait -> 20.dp
+                    else -> 12.dp
+                }
                 val footerHPad = if (isPortrait) 8.dp else 16.dp
                 // Round 50, item 1: the player times and seek bar are
                 // always left-to-right, matching English in Persian
@@ -3150,14 +4342,26 @@ fun VideoPlayerScreen(
                             )
                         }
                         if (!isTv) {
+                            // Round 113: PiP lock dims AND disables
+                            // this icon (same honest disabled look
+                            // as prev/next at a series end).
+                            val pipEnabled = pipButtonEnabled(
+                                videoPlayerSettings.pipLockEnabled,
+                                controlsInteractive
+                            )
                             IconButton(
                                 onClick = { enterPictureInPicture() },
-                                enabled = controlsInteractive,
+                                enabled = pipEnabled,
                                 modifier = Modifier
                                     .size(footerButtonSize)
                                     .padding(footerButtonPadding)
                                     .tvFocusBorder(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                                    .background(
+                                        Color.Black.copy(
+                                            alpha = if (pipEnabled) 0.45f else 0.20f
+                                        ),
+                                        CircleShape
+                                    )
                                     .border(
                                         BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                                         CircleShape
@@ -3166,7 +4370,9 @@ fun VideoPlayerScreen(
                                 Icon(
                                     imageVector = Icons.Default.PictureInPicture,
                                     contentDescription = androidx.compose.ui.res.stringResource(R.string.player_picture_in_picture),
-                                    tint = Color.White,
+                                    tint = Color.White.copy(
+                                        alpha = if (pipEnabled) 1f else 0.4f
+                                    ),
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -3259,6 +4465,53 @@ fun VideoPlayerScreen(
                         )
                     }
                 }
+                // Round 116: landscape prev/next live in this
+                // bottom control row (after the speed pill);
+                // portrait prev/next sit left/right above the
+                // progress bar. Ends of the series disable
+                // honestly (dimmed).
+                val hasPreviousEpisode =
+                    previousPlayableEntry(episodeEntries) != null
+                val hasNextEpisode =
+                    nextPlayableEntry(episodeEntries) != null
+                val episodeNavButton: @Composable (
+                    Boolean, Boolean, Int, () -> Unit
+                ) -> Unit = { forward, enabled, labelRes, onClick ->
+                    IconButton(
+                        onClick = onClick,
+                        enabled = controlsInteractive && enabled,
+                        modifier = Modifier
+                            .size(footerButtonSize)
+                            .padding(footerButtonPadding)
+                            .tvFocusBorder(CircleShape)
+                            .background(
+                                Color.Black.copy(
+                                    alpha = if (enabled) 0.45f else 0.20f
+                                ),
+                                CircleShape
+                            )
+                            .border(
+                                BorderStroke(
+                                    1.dp, Color.White.copy(alpha = 0.12f)
+                                ),
+                                CircleShape
+                            )
+                    ) {
+                        Icon(
+                            imageVector = if (forward) {
+                                Icons.Default.SkipNext
+                            } else {
+                                Icons.Default.SkipPrevious
+                            },
+                            contentDescription = androidx.compose.ui.res
+                                .stringResource(labelRes),
+                            tint = Color.White.copy(
+                                alpha = if (enabled) 1f else 0.4f
+                            ),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3270,9 +4523,11 @@ fun VideoPlayerScreen(
                         // bubble draw whole.
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.15f),
-                                0.4f to Color.Black.copy(alpha = 0.40f),
-                                1f to Color.Black.copy(alpha = 0.65f)
+                                // Round 114: the bottom bar read too
+                                // faint even at 100% controls opacity.
+                                0f to Color.Black.copy(alpha = 0.35f),
+                                0.4f to Color.Black.copy(alpha = 0.65f),
+                                1f to Color.Black.copy(alpha = 0.88f)
                             ),
                             RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                         )
@@ -3306,6 +4561,39 @@ fun VideoPlayerScreen(
                     // current-left / duration-right in Persian too.
                     // Landscape holds only the bar,
                     // which already drew left-to-right.
+                    // Round 116: portrait prev/next sit above
+                    // this bar (row just above); landscape
+                    // prev/next are in the control row below.
+                    // Round 116: portrait only — prev/next
+                    // episode sit left/right directly above the
+                    // progress bar (prev physically left, next
+                    // right, fa and en alike), not in the bottom
+                    // button row and not at the top of the
+                    // screen. Landscape unchanged: prev/next in
+                    // the bottom control row. Ends disable
+                    // honestly (dimmed).
+                    if (isPortrait && seriesId != null) {
+                        CompositionLocalProvider(
+                            LocalLayoutDirection provides LayoutDirection.Ltr
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement =
+                                    Arrangement.SpaceBetween,
+                                verticalAlignment =
+                                    Alignment.CenterVertically
+                            ) {
+                                episodeNavButton(
+                                    false, hasPreviousEpisode,
+                                    R.string.player_previous_episode
+                                ) { playPreviousEpisode() }
+                                episodeNavButton(
+                                    true, hasNextEpisode,
+                                    R.string.player_next_episode
+                                ) { playNextEpisode() }
+                            }
+                        }
+                    }
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3469,18 +4757,45 @@ fun VideoPlayerScreen(
                             // 1.00x stays selectable in the speed list.
                         }
 
+                        // Round 116: prev/next in this bottom
+                        // control row, right after the speed pill,
+                        // in LANDSCAPE only (series only); portrait
+                        // prev/next sit above the progress bar.
+                        // The pair is pinned LTR so prev is
+                        // physically left of next in fa and en,
+                        // matching the seek bar's direction; the
+                        // cluster itself follows the row (beside
+                        // the pill in both languages).
+                        if (seriesId != null && !isPortrait) {
+                            Spacer(
+                                modifier = Modifier.width(footerButtonGap)
+                            )
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides
+                                    LayoutDirection.Ltr
+                            ) {
+                                Row(
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(
+                                            footerButtonGap
+                                        ),
+                                    verticalAlignment =
+                                        Alignment.CenterVertically
+                                ) {
+                                    episodeNavButton(
+                                        false, hasPreviousEpisode,
+                                        R.string.player_previous_episode
+                                    ) { playPreviousEpisode() }
+                                    episodeNavButton(
+                                        true, hasNextEpisode,
+                                        R.string.player_next_episode
+                                    ) { playNextEpisode() }
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.weight(1f))
 
-                        // Round 36 (item 7): the four action buttons sit
-                        // in this row in BOTH orientations now, level
-                        // with the speed pill (in landscape, with the
-                        // current time too) — the portrait second row
-                        // below is gone. The duration left this row in
-                        // portrait (time + speed + duration + 4x48dp
-                        // buttons cannot fit at ~360dp) and moved to
-                        // the far right end of the seek-bar row above;
-                        // in landscape it stays here, after the buttons
-                        // (item 6).
                         actionButtonsRow()
 
                         if (!isPortrait) {
@@ -3501,7 +4816,8 @@ fun VideoPlayerScreen(
         // with the 2s auto-hide timeout and fades back in on tap. Round 33:
         // same 220ms in / 200ms out fade as the main overlay.
         AnimatedVisibility(
-            visible = isLocked && showControls,
+            visible = isLocked && showControls &&
+                !isInPictureInPicture,
             enter = fadeIn(animationSpec = tween(durationMillis = 220)),
             exit = fadeOut(animationSpec = tween(durationMillis = 200)),
             modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
@@ -3531,37 +4847,36 @@ fun VideoPlayerScreen(
                         modifier = Modifier.size(24.dp)
                     )
                 }
-                // Panic button, next to the small lock icon: same 40dp
-                // black-circle style. It stays clickable while locked
-                // (unlike the main controls, it is NOT gated on
-                // controlsInteractive, which is false here) and uses the
-                // same onPanic handler: save position, close the app.
+                // Panic button next to the small lock icon: same
+                // round-112 gradient disc as the top bar, set
+                // apart by the same extra space. It stays
+                // clickable while locked (unlike the main
+                // controls, it is NOT gated on
+                // controlsInteractive, which is false here) and
+                // uses the same onPanic handler: save position,
+                // close the app.
                 if (panicEnabled) {
-                    IconButton(
-                        onClick = { markInteraction(); onPanic() },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .padding(4.dp)
-                            .tvFocusBorder(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                            .border(
-                                BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                                CircleShape
-                            )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = androidx.compose.ui.res.stringResource(R.string.panic_button_close_app),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
+                    Spacer(
+                        modifier = Modifier.width(
+                            PanicButton.EXTRA_SEPARATION_DP.dp
                         )
-                    }
+                    )
+                    // Round 119: same 42dp disc / 22dp X as
+                    // the top bar (no locked-only 48dp).
+                    PanicCloseButton(
+                        onClick = { markInteraction(); onPanic() }
+                    )
                 }
             }
         }
 
         // Persistent, focusable error panel (also reachable with an Android TV remote).
-        playerError?.takeUnless { isRetrying }?.let { error ->
+        // Round 119: no error panel inside PiP either — the
+        // error (and its retry) is waiting on return to
+        // fullscreen; the small window shows only the video.
+        playerError?.takeUnless {
+            isRetrying || isInPictureInPicture
+        }?.let { error ->
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -3604,18 +4919,15 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Quick playback-speed popup opened from the bottom control bar
-        if (showSpeedDropdown) {
-            OptionPickerDialog(
-                title = androidx.compose.ui.res.stringResource(R.string.playback_speed),
-                icon = Icons.Default.Speed,
-                options = speedOptions.map { speed ->
-                    PickerOption(
-                        label = formatPlaybackSpeed(speed, appLanguage),
-                        isSelected = speed == playbackSpeed,
-                        onSelect = { markInteraction(); playbackSpeed = speed }
-                    )
-                },
+        // Round 113: redesigned speed dialog (reference concept,
+        // NamaPlay design) — big current speed, - slider +, preset
+        // chips 0.5x..3.0x, reset to 1.00x. Changes apply live.
+        if (showSpeedDropdown && !isInPictureInPicture) {
+            PlayerSpeedDialog(
+                speed = playbackSpeed,
+                appLanguage = appLanguage,
+                fontFamily = playerFontFamily,
+                onSpeedChanged = { markInteraction(); playbackSpeed = it },
                 onInteraction = ::markInteraction,
                 onDismiss = {
                     markInteraction()
@@ -3625,18 +4937,50 @@ fun VideoPlayerScreen(
             )
         }
 
-        // Player settings dialog (tracks + subtitle style + speed)
-        if (showTrackSelectionDialog) {
-            TrackSelectionDialog(
+        // Round 113: episodes bottom-up sheet, same season only.
+        if (showEpisodesSheet && !isInPictureInPicture) {
+            EpisodesBottomSheet(
+                entries = sameSeasonEntries(episodeEntries, seasonId),
+                loading = episodesLoading,
+                seasonTitle = displaySeasonTitle
+                    ?: playbackEntry?.seasonTitle
+                    ?: episodeEntries.firstOrNull { it.isCurrent }
+                        ?.season?.title,
+                appLanguage = appLanguage,
+                fontFamily = playerFontFamily,
+                onEpisodeClick = { entry ->
+                    markInteraction()
+                    showEpisodesSheet = false
+                    playEpisodeEntry(entry)
+                },
+                onDismiss = {
+                    markInteraction()
+                    showEpisodesSheet = false
+                }
+            )
+        }
+
+        // Player settings panel (round 112)
+        if (showTrackSelectionDialog && !isInPictureInPicture) {
+            // Round 112: side panel (landscape/TV) / bottom sheet
+            // (portrait) with quality/audio/subtitle/playback tabs.
+            PlayerPanel(
                 tracks = currentTracks,
                 trackSelector = trackSelector,
                 subtitleSettings = subtitleSettings,
                 onSubtitleSettingsChanged = { updateSubtitleSettings(it) },
+                videoPlayerSettings = videoPlayerSettings,
+                onVideoPlayerSettingsChanged = { updateVideoPlayerSettings(it) },
                 playbackSpeed = playbackSpeed,
                 speedOptions = speedOptions,
                 onPlaybackSpeedChanged = { markInteraction(); playbackSpeed = it },
                 onUploadSubtitleClick = { subtitlePickerLauncher.launch("*/*") },
                 uploadedSubtitleName = uploadedSubtitleName,
+                onRemoveUploadedSubtitle = { removeUploadedSubtitle() },
+                sleepOption = sleepOption,
+                sleepRemainingMinutes = sleepRemainingMinutes,
+                onSleepOptionChanged = { updateSleepOption(it) },
+                playbackInfo = playbackInfo,
                 onInteraction = ::markInteraction,
                 onDismiss = {
                     markInteraction()
@@ -3675,7 +5019,7 @@ fun OptionPickerDialog(
     LaunchedEffect(isTv) {
         if (isTv) {
             withFrameNanos { }
-            try { initialFocus.requestFocus() } catch (_: IllegalStateException) { }
+            try { initialFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
         }
     }
     val initialIndex = options.indexOfFirst { it.isSelected }.takeIf { it >= 0 } ?: 0
@@ -3800,1111 +5144,6 @@ private fun OptionPickerRow(
     }
 }
 
-/**
- * Player settings dialog: audio track, subtitle track, playback speed and
- * subtitle styling.
- *
- * Each selectable list opens as its own small popup ([OptionPickerDialog])
- * instead of an inline DropdownMenu, so the options actually appear over the
- * full-screen player and can be reached with an Android TV remote.
- */
-@Composable
-fun TrackSelectionDialog(
-    tracks: Tracks,
-    trackSelector: DefaultTrackSelector?,
-    subtitleSettings: SubtitleSettings = SubtitleSettings.DEFAULT,
-    onSubtitleSettingsChanged: (SubtitleSettings) -> Unit = {},
-    playbackSpeed: Float = 1.0f,
-    // Round 31: 2.25x, 2.75x and 3.25x added, same as the main list;
-    // 4.0x stays the maximum.
-    speedOptions: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f,
-        2.25f, 2.5f, 2.75f, 3.0f, 3.25f, 3.5f, 3.75f, 4.0f),
-    onPlaybackSpeedChanged: (Float) -> Unit = {},
-    onUploadSubtitleClick: () -> Unit = {},
-    uploadedSubtitleName: String? = null,
-    onDismiss: () -> Unit,
-    onInteraction: () -> Unit = {}
-) {
-    val noneLabel = androidx.compose.ui.res.stringResource(R.string.none)
-    val dialogContext = LocalContext.current
-    // Localised fallback labels for tracks with no label/language.
-    fun trackFallback(number: String): String =
-        LanguageUtils.wrapContext(dialogContext)
-            .getString(R.string.player_track_number, number)
-    fun subtitleFallback(number: String): String =
-        LanguageUtils.wrapContext(dialogContext)
-            .getString(R.string.player_subtitle_number, number)
-    val appLanguage = LanguageUtils.getSavedLanguage(dialogContext)
-    // Round 14 — this preview renders in the chosen subtitle font (or
-    // the app font when none is set), like the Player settings preview.
-    val subtitlePreviewFontFamily = remember(dialogContext, subtitleSettings, appLanguage) {
-        val appFontSettings = try {
-            StorageUtils.loadFontSettings(dialogContext)
-        } catch (_: Exception) {
-            com.namaplay.app.data.model.FontSettings.DEFAULT
-        }
-        FontManager.loadFontFamily(
-            dialogContext, subtitleSettings, appFontSettings, appLanguage
-        ) ?: FontFamily.Default
-    }
-    // Colour presets offered in the subtitle colour sheets (round 27):
-    // the same swatches the dialog used to show inline, now in a sheet
-    // with a transparency slider.
-    val textColorChoices = listOf(
-        SubtitleColorChoice(Color.Yellow.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_yellow)),
-        SubtitleColorChoice(Color.White.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_white)),
-        SubtitleColorChoice(Color.Black.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_black)),
-        SubtitleColorChoice(Color.Red.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_red)),
-        SubtitleColorChoice(Color.Blue.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_blue)),
-        SubtitleColorChoice(Color.Green.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_green)),
-        SubtitleColorChoice(Color.Cyan.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_cyan))
-    )
-    val glassBackground = Color.Black.copy(alpha = 0.5f)
-    val backgroundColorChoices = listOf(
-        SubtitleColorChoice(
-            Color.Transparent.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_empty),
-            showEmptyIndicator = true
-        ),
-        SubtitleColorChoice(glassBackground.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_glass)),
-        SubtitleColorChoice(Color.Black.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_black)),
-        SubtitleColorChoice(Color.White.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_white)),
-        SubtitleColorChoice(Color.Red.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_red)),
-        SubtitleColorChoice(Color.Blue.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_blue))
-    )
-    val outlineColorChoices = listOf(
-        SubtitleColorChoice(Color.Black.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_black)),
-        SubtitleColorChoice(Color.White.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_white)),
-        SubtitleColorChoice(Color.Yellow.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_yellow)),
-        SubtitleColorChoice(Color.Red.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_red)),
-        SubtitleColorChoice(Color.Blue.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_blue)),
-        SubtitleColorChoice(Color.Green.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_green)),
-        SubtitleColorChoice(Color.Cyan.toArgb(), androidx.compose.ui.res.stringResource(R.string.color_cyan))
-    )
-
-    val audioTrackGroups = remember(tracks) {
-        tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-    }
-
-    val textTrackGroups = remember(tracks) {
-        tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-    }
-
-    // Which sub-popup is currently open
-    var showAudioPicker by remember { mutableStateOf(false) }
-    var showSubtitlePicker by remember { mutableStateOf(false) }
-    var showSpeedPicker by remember { mutableStateOf(false) }
-    var showTextColorPicker by remember { mutableStateOf(false) }
-    var showBackgroundColorPicker by remember { mutableStateOf(false) }
-    var showOutlineColorPicker by remember { mutableStateOf(false) }
-    var showTextColorSheet by remember { mutableStateOf(false) }
-    var showBackgroundColorSheet by remember { mutableStateOf(false) }
-    var showOutlineColorSheet by remember { mutableStateOf(false) }
-    val isTv = DeviceUtils.isTv(LocalContext.current)
-    // Round 51: a little more of the screen than the old 0.68 (landscape
-    // phones were very cramped), capped so portrait/TV dialogs stay a
-    // dialog instead of filling the screen. The column scrolls past it.
-    val settingsMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.72f).dp
-        .coerceAtMost(if (isTv) 640.dp else 620.dp)
-    val audioFocus = remember { FocusRequester() }
-    val subtitleFocus = remember { FocusRequester() }
-    val speedFocus = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(isTv) {
-        if (isTv) {
-            withFrameNanos { }
-            val first = when {
-                audioTrackGroups.isNotEmpty() -> audioFocus
-                textTrackGroups.isNotEmpty() -> subtitleFocus
-                else -> speedFocus
-            }
-            try { first.requestFocus() } catch (_: IllegalStateException) { }
-        }
-    }
-    fun returnTo(requester: FocusRequester) {
-        if (isTv) scope.launch {
-            withFrameNanos { }
-            try { requester.requestFocus() } catch (_: IllegalStateException) { }
-        }
-    }
-
-    /** Human readable name for a track format. */
-    fun trackName(format: androidx.media3.common.Format, fallback: String): String {
-        val label = format.label
-        if (!label.isNullOrBlank()) return label
-        val language = format.language
-        if (!language.isNullOrBlank()) {
-            return try {
-                val locale = java.util.Locale(language)
-                locale.displayLanguage.ifBlank { language }
-            } catch (e: Exception) {
-                language
-            }
-        }
-        return fallback
-    }
-
-    val currentAudioSelection = remember(audioTrackGroups) {
-        audioTrackGroups.firstOrNull { it.isSelected }?.let { group ->
-            (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { index ->
-                trackName(group.getTrackFormat(index), trackFallback("${index + 1}".localizeDigits(appLanguage)))
-            }
-        } ?: noneLabel
-    }
-
-    val currentSubtitleSelection = remember(textTrackGroups) {
-        textTrackGroups.firstOrNull { it.isSelected }?.let { group ->
-            (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { index ->
-                trackName(group.getTrackFormat(index), subtitleFallback("${index + 1}".localizeDigits(appLanguage)))
-            }
-        } ?: noneLabel
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        onInteraction = onInteraction,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(glassFill(MaterialTheme.colorScheme.surfaceVariant)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = androidx.compose.ui.res.stringResource(R.string.player_settings_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = settingsMaxHeight)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                // Round 51 redesign: the panel is two grouped sections —
-                // Playback (tracks / upload / speed) and Subtitle Settings
-                // (preview + styling) — each a matte card of full-width
-                // rows, instead of a stack of separate title-over-value
-                // boxes. Every option and its behaviour is unchanged.
-                PlayerSettingsSectionHeader(
-                    text = androidx.compose.ui.res.stringResource(
-                        R.string.player_settings_playback_section),
-                    icon = Icons.Default.PlayCircle
-                )
-                PlayerSettingsCard {
-                    // ---------- Audio track ----------
-                    if (audioTrackGroups.isNotEmpty()) {
-                        PlayerSettingRow(
-                            icon = Icons.Default.Audiotrack,
-                            title = androidx.compose.ui.res.stringResource(R.string.audio_tracks),
-                            value = currentAudioSelection,
-                            onClick = { showAudioPicker = true },
-                            modifier = Modifier.focusRequester(audioFocus)
-                        )
-                        PlayerSettingsDivider()
-                    }
-
-                    // ---------- Subtitle track ----------
-                    if (textTrackGroups.isNotEmpty()) {
-                        PlayerSettingRow(
-                            icon = Icons.Default.Subtitles,
-                            title = androidx.compose.ui.res.stringResource(R.string.subtitles),
-                            value = currentSubtitleSelection,
-                            onClick = { showSubtitlePicker = true },
-                            modifier = Modifier.focusRequester(subtitleFocus)
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlayerSettingIcon(Icons.Default.Subtitles)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = androidx.compose.ui.res.stringResource(
-                                        R.string.subtitles),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = androidx.compose.ui.res.stringResource(
-                                        R.string.no_subtitles_available),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    PlayerSettingsDivider()
-
-                    // ---------- Upload an external subtitle file ----------
-                    PlayerSettingRow(
-                        icon = Icons.Default.Upload,
-                        title = androidx.compose.ui.res.stringResource(R.string.subtitle_upload),
-                        value = uploadedSubtitleName
-                            ?: androidx.compose.ui.res.stringResource(R.string.subtitle_upload_hint),
-                        onClick = onUploadSubtitleClick
-                    )
-                    PlayerSettingsDivider()
-
-                    // ---------- Playback speed ----------
-                    PlayerSettingRow(
-                        icon = Icons.Default.Speed,
-                        title = androidx.compose.ui.res.stringResource(R.string.playback_speed),
-                        value = formatPlaybackSpeed(playbackSpeed, appLanguage),
-                        onClick = { showSpeedPicker = true },
-                        modifier = Modifier.focusRequester(speedFocus)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                // ---------- Subtitle styling (round 27; grouped in round 51) ----------
-                // Preview first, then one row per setting: steppers for
-                // size, vertical offset and outline thickness, one tap row
-                // per colour opening a colour-grid + transparency sheet.
-                PlayerSettingsSectionHeader(
-                    text = androidx.compose.ui.res.stringResource(R.string.subtitle_settings),
-                    icon = Icons.Default.Subtitles
-                )
-                PlayerSettingsCard {
-                    Text(
-                        text = androidx.compose.ui.res.stringResource(R.string.subtitle_preview),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 8.dp)
-                    )
-
-                    // Live preview so the chosen size/colours are visible
-                    // instantly. The stroked underlay uses the same
-                    // mapping as the player overlay (round 76), with or
-                    // without a background.
-                    val previewStrokeWidth = subtitleSettings
-                        .outlineStrokeWidthPx(LocalDensity.current.density)
-                    val previewStrokeInset =
-                        (subtitleSettings.clampedOutlineThicknessDp / 2f).dp
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            // Round 51: softened preview panel (same treatment as
-                            // PlayerSettingsScreen) — muted mid-tone in light/dark.
-                            .background(glassFill(MaterialTheme.colorScheme.surfaceVariant))
-                            .background(
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                    alpha = if (MaterialTheme.colorScheme.onSurfaceVariant.luminance() < 0.5f) 0.65f else 0.45f
-                                )
-                            )
-                            .glassBorder(RoundedCornerShape(14.dp))
-                            .padding(vertical = 20.dp, horizontal = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .offset(y = (-subtitleSettings.verticalOffsetDp).dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(subtitleSettings.effectiveBackgroundColor))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (subtitleSettings.clampedOutlineThicknessDp > 0f) {
-                                Text(
-                                    text = androidx.compose.ui.res.stringResource(R.string.subtitle_preview_text),
-                                    modifier = Modifier.padding(previewStrokeInset),
-                                    color = Color(subtitleSettings.effectiveOutlineColor),
-                                    // Preview must show the real subtitle size: the app font-size
-                                    // scale is removed here (real subtitles use fixed px sizing).
-                                    fontSize = (subtitleSettings.textSize / rememberAppFontSize().value.scale).sp,
-                                    fontWeight = FontWeight.Medium,
-                                    fontFamily = subtitlePreviewFontFamily,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        drawStyle = Stroke(
-                                            width = previewStrokeWidth,
-                                            join = StrokeJoin.Round
-                                        )
-                                    )
-                                )
-                            }
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(R.string.subtitle_preview_text),
-                                modifier = Modifier.padding(previewStrokeInset),
-                                color = Color(subtitleSettings.effectiveTextColor),
-                                // Preview must show the real subtitle size (see outline Text above).
-                                fontSize = (subtitleSettings.textSize / rememberAppFontSize().value.scale).sp,
-                                fontWeight = FontWeight.Medium,
-                                fontFamily = subtitlePreviewFontFamily
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    PlayerSettingsDivider()
-
-                    // Subtitle text size, adjusted with +/- so a TV remote works
-                    SubtitleStepperRow(
-                        // Round 51: plain label — the value lives in the
-                        // stepper pill ("20 sp"), it was shown twice before.
-                        label = androidx.compose.ui.res.stringResource(
-                            R.string.player_settings_text_size_label),
-                        valueText = "${subtitleSettings.textSize.toInt()} sp".localizeDigits(appLanguage),
-                        canDecrease = subtitleSettings.textSize > 10f,
-                        canIncrease = subtitleSettings.textSize < 60f,
-                        decreaseLabel = R.string.player_subtitle_smaller,
-                        increaseLabel = R.string.player_subtitle_larger,
-                        onDecrease = {
-                            onSubtitleSettingsChanged(
-                                subtitleSettings.copy(
-                                    textSize = (subtitleSettings.textSize - 1f).coerceIn(10f, 60f)
-                                )
-                            )
-                        },
-                        onIncrease = {
-                            onSubtitleSettingsChanged(
-                                subtitleSettings.copy(
-                                    textSize = (subtitleSettings.textSize + 1f).coerceIn(10f, 60f)
-                                )
-                            )
-                        }
-                    )
-
-                    PlayerSettingsDivider()
-
-                    // Subtitle text colour: one tap row, opening the colour
-                    // grid + transparency sheet.
-                    SubtitleColorRow(
-                        label = androidx.compose.ui.res.stringResource(R.string.subtitle_text_color),
-                        colorArgb = subtitleSettings.textColor,
-                        onClick = { showTextColorSheet = true }
-                    )
-
-                    PlayerSettingsDivider()
-
-                    // Subtitle background colour: one tap row, opening the colour
-                    // grid + transparency sheet.
-                    SubtitleColorRow(
-                        label = androidx.compose.ui.res.stringResource(R.string.subtitle_background_color),
-                        colorArgb = subtitleSettings.borderColor,
-                        onClick = { showBackgroundColorSheet = true }
-                    )
-
-                    PlayerSettingsDivider()
-
-                    // Subtitle outline colour (drawn with or without a
-                    // background): one tap row, opening the colour grid +
-                    // transparency sheet.
-                    SubtitleColorRow(
-                        label = androidx.compose.ui.res.stringResource(R.string.subtitle_outline_color),
-                        colorArgb = subtitleSettings.outlineColor,
-                        onClick = { showOutlineColorSheet = true }
-                    )
-
-                    PlayerSettingsDivider()
-
-                    // Vertical offset (positive moves the subtitles up), in
-                    // 1 dp steps like the Settings screen (round 28: was 5 dp;
-                    // the step mirrors SUBTITLE_VERTICAL_OFFSET_STEP in
-                    // PlayerSettingsScreen.kt, which is private, so it is kept
-                    // in sync here by hand). Hold − / + to move faster.
-                    SubtitleStepperRow(
-                        label = androidx.compose.ui.res.stringResource(R.string.subtitle_vertical_offset),
-                        valueText = androidx.compose.ui.res.stringResource(
-                            R.string.player_settings_dp_value,
-                            subtitleSettings.verticalOffsetDp
-                        ).localizeDigits(appLanguage),
-                        canDecrease = subtitleSettings.verticalOffsetDp > -100,
-                        canIncrease = subtitleSettings.verticalOffsetDp < 100,
-                        decreaseLabel = R.string.player_subtitle_offset_down,
-                        increaseLabel = R.string.player_subtitle_offset_up,
-                        onDecrease = {
-                            onSubtitleSettingsChanged(
-                                subtitleSettings.copy(
-                                    verticalOffsetDp = (subtitleSettings.verticalOffsetDp - 1).coerceIn(-100, 100)
-                                )
-                            )
-                        },
-                        onIncrease = {
-                            onSubtitleSettingsChanged(
-                                subtitleSettings.copy(
-                                    verticalOffsetDp = (subtitleSettings.verticalOffsetDp + 1).coerceIn(-100, 100)
-                                )
-                            )
-                        }
-                    )
-
-                    PlayerSettingsDivider()
-
-                    // Outline thickness 0–8 (0 = off), in 1 dp steps;
-                    // the overlay draws the exact value (round 76).
-                    SubtitleStepperRow(
-                        label = androidx.compose.ui.res.stringResource(R.string.subtitle_outline_thickness),
-                        valueText = androidx.compose.ui.res.stringResource(
-                            R.string.player_settings_dp_value,
-                            subtitleSettings.outlineThicknessDp.roundToInt()
-                        ).localizeDigits(appLanguage),
-                        canDecrease = subtitleSettings.outlineThicknessDp > 0f,
-                        canIncrease = subtitleSettings.outlineThicknessDp < 8f,
-                        decreaseLabel = R.string.player_subtitle_outline_thinner,
-                        increaseLabel = R.string.player_subtitle_outline_thicker,
-                        onDecrease = {
-                            onSubtitleSettingsChanged(
-                                subtitleSettings.copy(
-                                    outlineThicknessDp = (subtitleSettings.outlineThicknessDp - 1f).coerceIn(0f, 8f)
-                                )
-                            )
-                        },
-                        onIncrease = {
-                            onSubtitleSettingsChanged(
-                                subtitleSettings.copy(
-                                    outlineThicknessDp = (subtitleSettings.outlineThicknessDp + 1f).coerceIn(0f, 8f)
-                                )
-                            )
-                        }
-                    )
-                    Text(
-                        text = androidx.compose.ui.res.stringResource(R.string.subtitle_outline_thickness_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
-                            start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp)
-                    )
-                    // The three opacities (text / background / outline) now live
-                    // in their colour's sheet, on the transparency slider there.
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp).tvFocusBorder(CircleShape)
-            ) {
-                Text(
-                    androidx.compose.ui.res.stringResource(R.string.close),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    )
-
-    // ---------- Custom colour pickers ----------
-    if (showTextColorPicker) {
-        ColorPickerDialog(
-            initialColor = subtitleSettings.textColor,
-            onDismiss = { showTextColorPicker = false },
-            onColorSelected = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(textColor = it))
-            }
-        )
-    }
-    if (showBackgroundColorPicker) {
-        ColorPickerDialog(
-            initialColor = subtitleSettings.borderColor,
-            onDismiss = { showBackgroundColorPicker = false },
-            onColorSelected = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(borderColor = it))
-            }
-        )
-    }
-    if (showOutlineColorPicker) {
-        ColorPickerDialog(
-            initialColor = subtitleSettings.outlineColor,
-            onDismiss = { showOutlineColorPicker = false },
-            onColorSelected = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(outlineColor = it))
-            }
-        )
-    }
-
-    // ---------- Subtitle colour sheets ----------
-    if (showTextColorSheet) {
-        SubtitleColorSheet(
-            title = androidx.compose.ui.res.stringResource(R.string.subtitle_text_color),
-            colors = textColorChoices,
-            selectedColor = subtitleSettings.textColor,
-            onColorSelected = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(textColor = it))
-            },
-            opacity = subtitleSettings.textOpacity,
-            onOpacityChange = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(textOpacity = it))
-            },
-            onCustomColorClick = {
-                showTextColorSheet = false
-                showTextColorPicker = true
-            },
-            onDismiss = {
-                onInteraction()
-                showTextColorSheet = false
-            }
-        )
-    }
-    if (showBackgroundColorSheet) {
-        SubtitleColorSheet(
-            title = androidx.compose.ui.res.stringResource(R.string.subtitle_background_color),
-            colors = backgroundColorChoices,
-            selectedColor = subtitleSettings.borderColor,
-            onColorSelected = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(borderColor = it))
-            },
-            opacity = subtitleSettings.backgroundOpacity,
-            onOpacityChange = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(backgroundOpacity = it))
-            },
-            onCustomColorClick = {
-                showBackgroundColorSheet = false
-                showBackgroundColorPicker = true
-            },
-            onDismiss = {
-                onInteraction()
-                showBackgroundColorSheet = false
-            }
-        )
-    }
-    if (showOutlineColorSheet) {
-        SubtitleColorSheet(
-            title = androidx.compose.ui.res.stringResource(R.string.subtitle_outline_color),
-            colors = outlineColorChoices,
-            selectedColor = subtitleSettings.outlineColor,
-            onColorSelected = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(outlineColor = it))
-            },
-            opacity = subtitleSettings.outlineOpacity,
-            onOpacityChange = {
-                onSubtitleSettingsChanged(subtitleSettings.copy(outlineOpacity = it))
-            },
-            onCustomColorClick = {
-                showOutlineColorSheet = false
-                showOutlineColorPicker = true
-            },
-            onDismiss = {
-                onInteraction()
-                showOutlineColorSheet = false
-            }
-        )
-    }
-
-    // ---------- Sub-popups ----------
-    if (showAudioPicker) {
-        val options = mutableListOf<PickerOption>()
-        options += PickerOption(
-            label = noneLabel,
-            isSelected = audioTrackGroups.none { it.isSelected },
-            onSelect = {
-                trackSelector?.setParameters(
-                    trackSelector.buildUponParameters()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                )
-            }
-        )
-        audioTrackGroups.forEachIndexed { groupIndex, trackGroup ->
-            for (i in 0 until trackGroup.length) {
-                val format = trackGroup.getTrackFormat(i)
-                options += PickerOption(
-                    label = trackName(format, trackFallback("${groupIndex + 1}.${i + 1}".localizeDigits(appLanguage))),
-                    isSelected = trackGroup.isTrackSelected(i),
-                    onSelect = {
-                        trackSelector?.setParameters(
-                            trackSelector.buildUponParameters()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                                .setOverrideForType(
-                                    TrackSelectionOverride(trackGroup.mediaTrackGroup, i)
-                                )
-                        )
-                    }
-                )
-            }
-        }
-        OptionPickerDialog(
-            title = androidx.compose.ui.res.stringResource(R.string.audio_tracks),
-            icon = Icons.Default.Audiotrack,
-            options = options,
-            onInteraction = onInteraction,
-            onDismiss = {
-                onInteraction()
-                showAudioPicker = false
-                returnTo(audioFocus)
-            }
-        )
-    }
-
-    if (showSubtitlePicker) {
-        val options = mutableListOf<PickerOption>()
-        options += PickerOption(
-            label = noneLabel,
-            isSelected = textTrackGroups.none { it.isSelected },
-            onSelect = {
-                trackSelector?.setParameters(
-                    trackSelector.buildUponParameters()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                )
-            }
-        )
-        textTrackGroups.forEachIndexed { groupIndex, trackGroup ->
-            for (i in 0 until trackGroup.length) {
-                val format = trackGroup.getTrackFormat(i)
-                options += PickerOption(
-                    label = trackName(format, subtitleFallback("${groupIndex + 1}.${i + 1}".localizeDigits(appLanguage))),
-                    isSelected = trackGroup.isTrackSelected(i),
-                    onSelect = {
-                        trackSelector?.setParameters(
-                            trackSelector.buildUponParameters()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .setOverrideForType(
-                                    TrackSelectionOverride(trackGroup.mediaTrackGroup, i)
-                                )
-                        )
-                    }
-                )
-            }
-        }
-        OptionPickerDialog(
-            title = androidx.compose.ui.res.stringResource(R.string.subtitles),
-            icon = Icons.Default.Subtitles,
-            options = options,
-            onInteraction = onInteraction,
-            onDismiss = {
-                onInteraction()
-                showSubtitlePicker = false
-                returnTo(subtitleFocus)
-            }
-        )
-    }
-
-    if (showSpeedPicker) {
-        OptionPickerDialog(
-            title = androidx.compose.ui.res.stringResource(R.string.playback_speed),
-            icon = Icons.Default.Speed,
-            options = speedOptions.map { speed ->
-                PickerOption(
-                    label = formatPlaybackSpeed(speed, appLanguage),
-                    isSelected = speed == playbackSpeed,
-                    onSelect = { onPlaybackSpeedChanged(speed) }
-                )
-            },
-            onInteraction = onInteraction,
-            onDismiss = {
-                onInteraction()
-                showSpeedPicker = false
-                returnTo(speedFocus)
-            }
-        )
-    }
-}
-
-/**
- * Round 51 — grouped player-settings panel building blocks.
- *
- * The gear panel used to be a stack of separate "title over value" boxes
- * with the subtitle rows floating ungrouped underneath. It is now two
- * matte cards (Playback / Subtitle Settings): each row is one full-width
- * target with a small icon disc, the setting name and its current value
- * under it, and a chevron — the same reading order as the app's settings
- * screens. Fills go through [glassFill] and edges through [glassBorder],
- * so glass modes stay translucent/matte (no highlight layers) and
- * DEFAULT stays the plain opaque surfaceVariant, exactly as before.
- */
-
-/** Small section label above a [PlayerSettingsCard]. */
-@Composable
-private fun PlayerSettingsSectionHeader(text: String, icon: ImageVector? = null) {
-    Row(
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-/** One grouped section of the panel: a matte rounded card of rows. */
-@Composable
-private fun PlayerSettingsCard(content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .glassBorder(RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .background(glassFill(MaterialTheme.colorScheme.surfaceVariant))
-    ) {
-        content()
-    }
-}
-
-/** Hairline between rows inside a [PlayerSettingsCard], inset past the icon. */
-@Composable
-private fun PlayerSettingsDivider() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 64.dp, end = 14.dp)
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-    )
-}
-
-/** The matte icon disc at the start of a settings row. */
-@Composable
-private fun PlayerSettingIcon(icon: ImageVector) {
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-/**
- * One tappable row inside the player settings panel: icon disc, setting
- * name with its current value beneath it, chevron at the end. Tapping it
- * (or pressing OK on a remote) opens the matching option popup. The whole
- * row is the target (min 64dp tall) instead of only the old value box.
- */
-@Composable
-private fun PlayerSettingRow(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .tvBringIntoViewOnFocus()
-            .settingsFocusBorder(isFocused, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (isPressed || isFocused)
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                else Color.Transparent
-            )
-            .semantics { contentDescription = "$title: $value" }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .heightIn(min = 64.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        PlayerSettingIcon(icon)
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isFocused)
-                    MaterialTheme.colorScheme.primary
-                else
-                    MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
-        )
-    }
-}
-
-/** Focusable +/- button for the in-player subtitle steppers. */
-@Composable
-private fun SubtitleSizeButton(
-    symbol: String,
-    label: Int,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val actionDescription = androidx.compose.ui.res.stringResource(label)
-    // Round 28: hold-to-repeat state, shared with stepperHoldRepeat below.
-    val holdState = rememberStepperHoldRepeatState()
-
-    Box(
-        modifier = Modifier
-            // 48dp target (round 31), with pressed feedback.
-            .size(48.dp)
-            .tvBringIntoViewOnFocus()
-            .settingsFocusBorder(isFocused, CircleShape)
-            .clip(CircleShape)
-            .background(
-                if (enabled)
-                    MaterialTheme.colorScheme.primary.copy(alpha = if (isPressed || isFocused) 0.9f else 0.18f)
-                else
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-            )
-            .semantics { contentDescription = actionDescription }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                onClick = {
-                    // The release click of a hold already stepped via the
-                    // repeat loop; it must not add one more step.
-                    if (!holdState.consumeReleaseClick()) onClick()
-                }
-            )
-            // Round 28: holding − / + repeats with acceleration (same
-            // behaviour as the Settings steppers). After clickable so the
-            // pointer input sees the down first.
-            .stepperHoldRepeat(holdState, enabled = enabled, canStep = enabled, onStep = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = symbol,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = when {
-                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                isPressed || isFocused -> MaterialTheme.colorScheme.onPrimary
-                else -> MaterialTheme.colorScheme.onSurface
-            }
-        )
-    }
-}
-
-/**
- * A numeric subtitle setting: label plus a − / value / + stepper, so a
- * TV remote can adjust it precisely. Wide dialogs (TV, landscape) get
- * label and stepper on one line; a narrow portrait dialog stacks the
- * label over a full-width stepper instead of squeezing both.
- */
-@Composable
-private fun SubtitleStepperRow(
-    label: String,
-    valueText: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    decreaseLabel: Int,
-    increaseLabel: Int,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit
-) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        if (maxWidth >= 360.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                SubtitleStepperControls(
-                    valueText = valueText,
-                    canDecrease = canDecrease,
-                    canIncrease = canIncrease,
-                    decreaseLabel = decreaseLabel,
-                    increaseLabel = increaseLabel,
-                    onDecrease = onDecrease,
-                    onIncrease = onIncrease,
-                    pillModifier = Modifier.widthIn(min = 72.dp)
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SubtitleStepperControls(
-                        valueText = valueText,
-                        canDecrease = canDecrease,
-                        canIncrease = canIncrease,
-                        decreaseLabel = decreaseLabel,
-                        increaseLabel = increaseLabel,
-                        onDecrease = onDecrease,
-                        onIncrease = onIncrease,
-                        pillModifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** The − / value pill / + controls shared by both stepper layouts. */
-@Composable
-private fun SubtitleStepperControls(
-    valueText: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    decreaseLabel: Int,
-    increaseLabel: Int,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
-    pillModifier: Modifier = Modifier
-) {
-    SubtitleSizeButton(
-        symbol = "−", label = decreaseLabel,
-        enabled = canDecrease,
-        onClick = onDecrease
-    )
-    Box(
-        modifier = pillModifier
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = valueText,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
-        )
-    }
-    SubtitleSizeButton(
-        symbol = "+", label = increaseLabel,
-        enabled = canIncrease,
-        onClick = onIncrease
-    )
-}
-
-/**
- * One subtitle colour setting as a single row: label at the start, the
- * current colour as a ringed circle and a chevron at the end. Tapping
- * opens the colour grid + transparency sheet for that colour. The whole
- * row (min 60dp) is the target; before, only the bare text row was.
- */
-@Composable
-private fun SubtitleColorRow(
-    label: String,
-    colorArgb: Int,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .tvBringIntoViewOnFocus()
-            .settingsFocusBorder(isFocused, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (isPressed || isFocused)
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                else Color.Transparent
-            )
-            .semantics { contentDescription = label }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(
-                    if (colorArgb == Color.Transparent.toArgb())
-                        Color.Gray.copy(alpha = 0.35f)
-                    else Color(colorArgb)
-                )
-                .border(
-                    1.dp,
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
-                    CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (colorArgb == Color.Transparent.toArgb()) {
-                Text(text = "—", color = MaterialTheme.colorScheme.onSurface)
-            }
-        }
-        Spacer(modifier = Modifier.width(6.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
-        )
-    }
-}
-
 fun formatTime(milliseconds: Long): String {
     // Round 85 debug: clamp unknown/negative values (C.TIME_UNSET
     // from a live stream, a hand-edited history record) instead of
@@ -4923,5 +5162,516 @@ fun formatTime(milliseconds: Long): String {
         String.format(java.util.Locale.US, "%02d:%02d:%02d", hours, remainingMinutes, remainingSeconds)
     } else {
         String.format(java.util.Locale.US, "%02d:%02d", remainingMinutes, remainingSeconds)
+    }
+}
+/**
+ * Speed dialog (round 113 UI, round 115 logic): the current speed
+ * large in the centre, a - slider + row and ONE horizontally
+ * scrollable row of preset chips, all on the original
+ * 0.25x..4.0x / 0.25x-step grid, plus a reset to 1.00x. Every
+ * change applies live; Close/back just dismisses. The
+ * slider/preset rows are pinned LTR (numbers grow rightward) in
+ * fa and en alike, like the seek bar.
+ */
+@Composable
+private fun PlayerSpeedDialog(
+    speed: Float,
+    appLanguage: String,
+    fontFamily: FontFamily?,
+    onSpeedChanged: (Float) -> Unit,
+    onInteraction: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isTv = DeviceUtils.isTv(LocalContext.current)
+    val sliderFocus = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            withFrameNanos { }
+            try {
+                sliderFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Focus target not attached yet; ignore.
+            }
+        }
+    }
+    val shownSpeed = clampPlayerSpeed(speed)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        onInteraction = onInteraction,
+        wide = true,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.Speed, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = androidx.compose.ui.res.stringResource(
+                        R.string.playback_speed
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontFamily = fontFamily
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = formatPlaybackSpeed(shownSpeed, appLanguage),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = fontFamily,
+                    color = if (shownSpeed == PLAYER_SPEED_DEFAULT) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(2.dp))
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Ltr
+                ) {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    onInteraction()
+                                    onSpeedChanged(
+                                        steppedPlayerSpeed(shownSpeed, -1)
+                                    )
+                                },
+                                enabled = shownSpeed > PLAYER_SPEED_MIN,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .tvFocusBorder(CircleShape)
+                                    .background(
+                                        glassFill(
+                                            MaterialTheme.colorScheme
+                                                .surfaceVariant
+                                        ),
+                                        CircleShape
+                                    )
+                                    .glassBorder(CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Default.Remove,
+                                    contentDescription =
+                                        androidx.compose.ui.res.stringResource(
+                                            R.string.player_speed_decrease
+                                        ),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Slider(
+                                value = shownSpeed,
+                                onValueChange = { value ->
+                                    onInteraction()
+                                    onSpeedChanged(clampPlayerSpeed(value))
+                                },
+                                valueRange = PLAYER_SPEED_MIN..PLAYER_SPEED_MAX,
+                                // 0.25..4.0 in 0.25 steps = 15
+                                // intervals (the original speed
+                                // logic, restored round 115).
+                                steps = 14,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(sliderFocus)
+                                    .padding(horizontal = 8.dp)
+                            )
+                            IconButton(
+                                onClick = {
+                                    onInteraction()
+                                    onSpeedChanged(
+                                        steppedPlayerSpeed(shownSpeed, +1)
+                                    )
+                                },
+                                enabled = shownSpeed < PLAYER_SPEED_MAX,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .tvFocusBorder(CircleShape)
+                                    .background(
+                                        glassFill(
+                                            MaterialTheme.colorScheme
+                                                .surfaceVariant
+                                        ),
+                                        CircleShape
+                                    )
+                                    .glassBorder(CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription =
+                                        androidx.compose.ui.res.stringResource(
+                                            R.string.player_speed_increase
+                                        ),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 50.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                formatPlaybackSpeed(
+                                    PLAYER_SPEED_MIN, appLanguage
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                fontFamily = fontFamily
+                            )
+                            Text(
+                                formatPlaybackSpeed(
+                                    PLAYER_SPEED_MAX, appLanguage
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant,
+                                fontFamily = fontFamily
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        // Round 115: presets in ONE horizontally
+                        // scrollable row (16 chips on the
+                        // 0.25..4.0 grid cannot fit a dialog
+                        // width). Fixed 64dp chips so fa/en labels
+                        // never overlap or wrap; the row opens
+                        // scrolled to the current speed.
+                        val presetScroll = rememberScrollState()
+                        val presetDensity = LocalDensity.current
+                        LaunchedEffect(Unit) {
+                            val index = PLAYER_SPEED_PRESETS
+                                .indexOf(shownSpeed)
+                            if (index > 0) {
+                                val chipPx = with(presetDensity) {
+                                    (64.dp + 8.dp).roundToPx()
+                                }
+                                presetScroll.scrollTo(
+                                    (index * chipPx - chipPx)
+                                        .coerceAtLeast(0)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(presetScroll),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp)
+                        ) {
+                            PLAYER_SPEED_PRESETS.forEach { preset ->
+                                val selected = preset == shownSpeed
+                                Box(
+                                    modifier = Modifier
+                                        .width(64.dp)
+                                        .tvFocusBorder(CircleShape)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) {
+                                                MaterialTheme.colorScheme
+                                                    .primary
+                                            } else {
+                                                glassFill(
+                                                    MaterialTheme
+                                                        .colorScheme
+                                                        .surfaceVariant
+                                                )
+                                            }
+                                        )
+                                        .glassBorder(CircleShape)
+                                        .semantics {
+                                            this.selected = selected
+                                            role = Role.RadioButton
+                                        }
+                                        .clickable {
+                                            onInteraction()
+                                            onSpeedChanged(preset)
+                                        }
+                                        .heightIn(min = 34.dp)
+                                        .padding(vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = formatPlaybackSpeed(
+                                            preset, appLanguage
+                                        ),
+                                        style = MaterialTheme.typography
+                                            .labelLarge,
+                                        fontWeight = if (selected) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        fontFamily = fontFamily,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme
+                                                .onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme
+                                                .onSurface
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    onInteraction()
+                    onSpeedChanged(PLAYER_SPEED_DEFAULT)
+                },
+                enabled = shownSpeed != PLAYER_SPEED_DEFAULT,
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .tvFocusBorder(CircleShape)
+            ) {
+                Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    androidx.compose.ui.res.stringResource(
+                        R.string.reset
+                    ),
+                    fontFamily = fontFamily
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvFocusBorder(CircleShape)
+            ) {
+                Text(
+                    androidx.compose.ui.res.stringResource(R.string.close),
+                    fontFamily = fontFamily
+                )
+            }
+        }
+    )
+}
+
+/**
+ * Round 113 episodes sheet: bottom-up in portrait AND landscape
+ * (never the side settings panel), listing only the current
+ * season's episodes. The playing episode is highlighted and
+ * scrolled into view; episodes without a playable link stay
+ * listed, dimmed and honest.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EpisodesBottomSheet(
+    entries: List<EpisodeListEntry>,
+    loading: Boolean,
+    seasonTitle: String?,
+    appLanguage: String,
+    fontFamily: FontFamily?,
+    onEpisodeClick: (EpisodeListEntry) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true
+    )
+    val listState = rememberLazyListState()
+    val currentIndex = entries.indexOfFirst { it.isCurrent }
+    LaunchedEffect(entries) {
+        if (currentIndex > 0) {
+            try {
+                listState.scrollToItem(currentIndex)
+            } catch (_: Exception) {
+                // List not laid out yet; the highlight still shows.
+            }
+        }
+    }
+    AppModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = glassFill(MaterialTheme.colorScheme.surface),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = androidx.compose.ui.res.stringResource(
+                        R.string.player_episode_list
+                    ),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = fontFamily,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                seasonTitle?.takeIf { it.isNotBlank() }?.let { season ->
+                    Text(
+                        text = season.localizeDigits(appLanguage),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = fontFamily,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvFocusBorder(CircleShape)
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = androidx.compose.ui.res
+                        .stringResource(R.string.close),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+        when {
+            loading -> Text(
+                text = androidx.compose.ui.res.stringResource(
+                    R.string.player_episodes_loading
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                fontFamily = fontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    horizontal = 20.dp, vertical = 24.dp
+                )
+            )
+            entries.isEmpty() -> Text(
+                text = androidx.compose.ui.res.stringResource(
+                    R.string.player_episodes_none
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                fontFamily = fontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    horizontal = 20.dp, vertical = 24.dp
+                )
+            )
+            else -> LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(
+                        max = (LocalConfiguration.current.screenHeightDp *
+                            0.62f).dp
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                itemsIndexed(
+                    entries,
+                    key = { _, entry ->
+                        "${entry.season.id}-${entry.episode.id}"
+                    }
+                ) { index, entry ->
+                    val enabled = entry.source != null && !entry.isCurrent
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .tvBringIntoViewOnFocus()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (entry.isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                        .copy(alpha = 0.18f)
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                            .semantics {
+                                selected = entry.isCurrent
+                                role = Role.RadioButton
+                            }
+                            .clickable(enabled = enabled) {
+                                onEpisodeClick(entry)
+                            }
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.episode.title
+                                    .ifBlank { "${index + 1}" }
+                                    .localizeDigits(appLanguage),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (entry.isCurrent) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                fontFamily = fontFamily,
+                                color = if (enabled || entry.isCurrent) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant.copy(alpha = 0.6f)
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val subtitle = when {
+                                entry.isCurrent ->
+                                    androidx.compose.ui.res.stringResource(
+                                        R.string.player_now_playing
+                                    )
+                                entry.source == null ->
+                                    androidx.compose.ui.res.stringResource(
+                                        R.string.player_episode_no_source
+                                    )
+                                else -> entry.source.quality
+                                    .takeIf { it.isNotBlank() }
+                                    ?.localizeDigits(appLanguage)
+                            }
+                            if (subtitle != null) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography
+                                        .bodyMedium,
+                                    fontFamily = fontFamily,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (entry.isCurrent) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }

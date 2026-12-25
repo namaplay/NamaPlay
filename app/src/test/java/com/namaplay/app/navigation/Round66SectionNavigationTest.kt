@@ -175,12 +175,14 @@ class Round66SectionNavigationTest {
 
     @Test
     fun `bottom bar visibility follows the declared screen`() {
-        // Visible: the four tabs plus the section-level routes the
-        // bar already floated over (search included — item 6 is
-        // about its selection, with the bar on screen).
+        // Visible: the five tabs (Downloads since round 100) plus
+        // the section-level routes the bar already floated over
+        // (search included — item 6 is about its selection, with
+        // the bar on screen).
         for (screen in listOf(
             AppScreens.Home, AppScreens.Discover, AppScreens.Favorites,
-            AppScreens.Settings, AppScreens.Movies, AppScreens.Series,
+            AppScreens.Downloads, AppScreens.Settings,
+            AppScreens.Movies, AppScreens.Series,
             AppScreens.Search, AppScreens.LiveTv, AppScreens.GenreResults
         )) {
             assertTrue(

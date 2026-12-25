@@ -7,16 +7,19 @@ import kotlin.math.abs
  * segmented tabs + one chips row (search / sort beside it,
  * everything else in the overflow menu), delete only from
  * the bottom selection bar, chip options on long-press, and
- * the tabs collapsing while scrolling down. Extracted so
+ * the header collapsing while scrolling down (round 105:
+ * tabs AND chips together, like Downloads' tabs + search).
+ * Extracted so
  * every rule is unit-testable without Compose; the screen
  * only renders what these functions decide.
  */
 internal object FavoritesHeaderLogic {
 
-    // ---- Tabs collapse on scroll -------------------------------
+    // ---- Header collapse on scroll -----------------------------
 
     /**
-     * Scroll state for the collapsing segmented tabs.
+     * Scroll state for the collapsing header rows (tabs +
+     * chips).
      * [lastPositionPx] is the previous monotonic scroll
      * position (first-visible index scaled + offset, built by
      * the caller); [accumulatedPx] is the signed distance
@@ -29,16 +32,19 @@ internal object FavoritesHeaderLogic {
         val lastPositionPx: Float? = null
     )
 
-    /** Distance (dp) of steady scrolling that flips the tabs. */
+    /** Distance (dp) of steady scrolling that flips the header. */
     const val COLLAPSE_THRESHOLD_DP = 48f
 
     /**
-     * One scroll sample. At the very top the tabs always
-     * restore. Scrolling down past [thresholdPx] collapses
-     * them (the chips row stays pinned under the header
-     * pill); scrolling up past the same threshold restores
-     * them. Direction changes reset the accumulation, so a
-     * short scroll down then up never leaves the tabs stuck
+     * One scroll sample. At the very top the header always
+     * restores. Scrolling down past [thresholdPx] collapses
+     * it (round 105: the segmented tabs AND the chips row
+     * with its search/sort/overflow discs — and the open
+     * search field — together, exactly like Downloads'
+     * tabs + search; only the header pill stays); scrolling
+     * up past the same threshold restores it. Direction
+     * changes reset the accumulation, so a short scroll
+     * down then up never leaves the header stuck
      * half-decided.
      */
     fun onScroll(
@@ -90,6 +96,24 @@ internal object FavoritesHeaderLogic {
      */
     fun scrollPositionPx(firstVisibleIndex: Int, offsetPx: Int): Float =
         firstVisibleIndex * 100_000f + offsetPx
+
+    /**
+     * Round 105: whether the tabs + chips header is actually
+     * collapsed right now. One decision for both rows, so
+     * they can never split (tabs gone, chips left — the
+     * round-93 behaviour Jason sent back). History
+     * (آخرین تماشاها) has no chips and always shows its
+     * tabs; the empty and search-empty states keep the
+     * whole header (nothing to scroll, and the search must
+     * stay clearable).
+     */
+    fun headerCollapsed(
+        collapseStateCollapsed: Boolean,
+        showHistory: Boolean,
+        hasFavorites: Boolean,
+        hasDisplayed: Boolean
+    ): Boolean = collapseStateCollapsed && !showHistory &&
+        hasFavorites && hasDisplayed
 
     // ---- Overflow menu -----------------------------------------
 

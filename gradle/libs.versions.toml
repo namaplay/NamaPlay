@@ -9,9 +9,7 @@ lifecycleRuntimeKtx = "2.8.7"
 activityCompose = "1.10.1"
 composeBom = "2024.09.00"
 navigationCompose = "2.8.7"
-accompanist = "0.36.0"
 coil = "2.7.0"
-leanback = "1.0.0"
 # Round 43 (E): Haze 1.1.1 is the NEWEST Haze the Kotlin 2.0.21 compiler can
 # read — Haze >= 1.2.0 ships Kotlin metadata 2.1.0, which 2.0.21 rejects.
 # Its POM deps (Compose 1.7.1, stdlib 2.0.21) match this project's BOM exactly.
@@ -37,7 +35,6 @@ androidx-material3 = { group = "androidx.compose.material3", name = "material3" 
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
 androidx-material-icons-core = { group = "androidx.compose.material", name = "material-icons-core" }
 androidx-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
-accompanist-systemuicontroller = { group = "com.google.accompanist", name = "accompanist-systemuicontroller", version.ref = "accompanist" }
 # Round 43 (E): real backdrop blur for the floating bottom nav pill (glass
 # styles only — see ui/theme/HazeGlass.kt). 1.1.1 is pinned deliberately:
 # Haze >= 1.2.0 is compiled with Kotlin 2.1 metadata, unreadable by the
@@ -47,8 +44,6 @@ coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coi
 # Round 22 (G): SVG decoder for Live TV channel logos (125 SVG logos in
 # index.m3u; Coil needs the coil-svg artifact + SvgDecoder.Factory).
 coil-svg = { group = "io.coil-kt", name = "coil-svg", version.ref = "coil" }
-androidx-leanback = { group = "androidx.leanback", name = "leanback", version.ref = "leanback" }
-androidx-leanback-preference = { group = "androidx.leanback", name = "leanback-preference", version.ref = "leanback" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workManager" }
 
 [plugins]

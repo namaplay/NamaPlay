@@ -11,6 +11,8 @@ import com.namaplay.app.data.model.FavoriteChannel
 import com.namaplay.app.data.model.TvBrowseMode
 import com.namaplay.app.data.model.TvChannel
 import com.namaplay.app.data.model.favoriteKey
+import com.namaplay.app.data.model.isSupportedLiveStreamUrl
+import com.namaplay.app.data.model.refreshFavoriteChannels
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.IptvRepository
 import com.namaplay.app.utils.StorageUtils
@@ -54,6 +56,19 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     var selectedGroup by mutableStateOf<String?>(null)
         private set
 
+    /**
+     * Round 110: country and category selections are remembered
+     * distinctly. They used to share [selectedGroup], so picking
+     * a category erased the country (and vice versa) and either
+     * picker reopened with nothing selected after a mode switch.
+     * The pickers read these; [selectedGroup] remains the active
+     * mode's filter.
+     */
+    var selectedCountry by mutableStateOf<String?>(null)
+        private set
+    var selectedCategory by mutableStateOf<String?>(null)
+        private set
+
     /** Category chips inside the Persian (default) playlist */
     var persianCategories by mutableStateOf<List<String>>(emptyList())
         private set
@@ -89,9 +104,21 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     var favoriteKeys by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    /** The user's favorite channels (newest first) */
+    /**
+     * The user's favorite channels (newest first), playable
+     * ones only. Round 112: a stored favourite on an
+     * unsupported scheme (rtmp/rtsp/udp/rtp — see
+     * isSupportedLiveStreamUrl) is hidden here and from the
+     * favourites count, but never deleted from storage:
+     * [storedFavoriteChannels] keeps the full list for
+     * refresh/persist, and backup export reads storage
+     * directly.
+     */
     var favoriteChannels by mutableStateOf<List<FavoriteChannel>>(emptyList())
         private set
+
+    /** Every stored favourite, unsupported schemes included. */
+    private var storedFavoriteChannels: List<FavoriteChannel> = emptyList()
 
     init {
         reloadFavorites()
@@ -105,7 +132,10 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Re-reads favorites from disk into memory */
     fun reloadFavorites() {
         val stored = StorageUtils.loadFavoriteChannels(getApplication())
-        favoriteChannels = stored
+        storedFavoriteChannels = stored
+        favoriteChannels = stored.filter {
+            isSupportedLiveStreamUrl(it.url)
+        }
         favoriteKeys = stored.map { it.key }.toSet()
     }
 
@@ -113,6 +143,15 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Adds/removes a channel from the favorites list */
     fun toggleFavorite(channel: TvChannel) {
+        // Round 112: never star a channel the player cannot
+        // play (playlist channels are already filtered; this
+        // guards any other entry point). Un-starring a stored
+        // unsupported favourite still works.
+        if (!isFavorite(channel) &&
+            !isSupportedLiveStreamUrl(channel.url)
+        ) {
+            return
+        }
         StorageUtils.toggleFavoriteChannel(getApplication(), FavoriteChannel.from(channel))
         reloadFavorites()
         // Keep the favorites view in sync while the user is browsing it
@@ -157,6 +196,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Select a country from the country picker */
     fun selectCountry(country: String) {
         browseMode = TvBrowseMode.COUNTRY
+        selectedCountry = country
         selectedGroup = country
         selectedPersianCategory = null
         loadChannels()
@@ -165,6 +205,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Select a category from the category picker */
     fun selectCategory(category: String) {
         browseMode = TvBrowseMode.CATEGORY
+        selectedCategory = category
         selectedGroup = category
         selectedPersianCategory = null
         loadChannels()
@@ -276,6 +317,24 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                 // newer job owns the state now.
                 if (loadJob !== self) return@launch
                 loadedMode = mode
+                // Round 110: a fresh playlist heals stale
+                // favourite stream URLs (strict id+name match,
+                // see refreshFavoriteChannels) so a channel the
+                // provider moved does not stay dead in
+                // Favourites and its star state follows the new
+                // URL. Persisted only when something changed.
+                // Refresh against the FULL stored list, so
+                // persisting can never drop a hidden
+                // unsupported favourite (round 112).
+                val refreshedFavorites = refreshFavoriteChannels(
+                    storedFavoriteChannels, result
+                )
+                if (refreshedFavorites != storedFavoriteChannels) {
+                    StorageUtils.saveAllFavoriteChannels(
+                        getApplication(), refreshedFavorites
+                    )
+                    reloadFavorites()
+                }
                 allChannels = result
                 if (mode == TvBrowseMode.PERSIAN) {
                     persianCategories = result.asSequence()

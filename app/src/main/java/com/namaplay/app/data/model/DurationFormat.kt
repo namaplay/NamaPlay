@@ -161,8 +161,21 @@ fun formatDuration(raw: String?): String? {
         it.groupValues[1].toIntOrNull()?.let { m -> return formatDurationMinutes(m) }
         return null
     }
-    if (alreadyFormattedPattern.matches(text) || shortMinutesPattern.matches(text)) {
-        return text
+    // Round 110: "100m" / "100min"-style short forms and glued
+    // "2h15m" normalise to the canonical "1h 40m" / "2h 15m"
+    // instead of passing through raw (the header then showed
+    // a different shape from every other duration).
+    alreadyFormattedPattern.matchEntire(text)?.let { match ->
+        val hours = text.lowercase().substringBefore('h').trim().toIntOrNull()
+            ?: return@let
+        val minutes = match.groupValues[1]
+            .filter { it.isDigit() }.toIntOrNull() ?: 0
+        return formatDurationMinutes(hours * 60 + minutes)
+    }
+    if (shortMinutesPattern.matches(text)) {
+        text.filter { it.isDigit() }.toIntOrNull()
+            ?.let { return formatDurationMinutes(it) }
+        return null
     }
     clockPattern.matchEntire(text)?.let {
         clockToMinutes(it.groupValues[1], it.groupValues[2], it.groupValues[3])

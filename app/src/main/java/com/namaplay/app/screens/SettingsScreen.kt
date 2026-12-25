@@ -10,7 +10,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,19 +41,25 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.fragment.app.FragmentActivity
@@ -74,15 +87,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -102,6 +129,7 @@ import androidx.navigation.NavController
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.namaplay.app.R
 import com.namaplay.app.BuildConfig
+import com.namaplay.app.components.SettingsIconDisc
 import com.namaplay.app.components.SettingsCardHeader
 import com.namaplay.app.components.SettingsCardShape
 import com.namaplay.app.components.SettingsChoiceChip
@@ -110,7 +138,10 @@ import com.namaplay.app.components.SettingsNavigationCard
 import com.namaplay.app.components.SettingsSubSectionLabel
 import com.namaplay.app.components.SettingsToggleCard
 import com.namaplay.app.components.SettingsToggleRow
+import com.namaplay.app.components.DragEdgeAutoScroll
 import com.namaplay.app.components.LocalLanguageControl
+import com.namaplay.app.components.VerticalInsetRoundedShape
+import com.namaplay.app.components.pinScrollPositionForReorder
 import com.namaplay.app.components.ThemeModeIconButton
 import com.namaplay.app.components.headerIconButtonSpacing
 import com.namaplay.app.components.tvBringIntoViewOnFocus
@@ -131,6 +162,7 @@ import com.namaplay.app.navigation.bottomBarClearance
 import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.ui.settings.ServerSettingsViewModel
+import com.namaplay.app.ui.theme.NamaMotion
 import com.namaplay.app.ui.theme.ThemeManager
 import com.namaplay.app.ui.theme.LocalThemeModeControl
 import com.namaplay.app.ui.theme.sectionRiseCounter
@@ -154,6 +186,7 @@ import com.namaplay.app.utils.BackupCrypto
 import com.namaplay.app.utils.BackupPasswordRules
 import com.namaplay.app.utils.BackupUtils
 import com.namaplay.app.utils.BottomBarAutoHide
+import com.namaplay.app.utils.HapticFeedbackSettings
 import com.namaplay.app.utils.HeaderAutoHide
 import com.namaplay.app.utils.BottomBarLabelMode
 import com.namaplay.app.utils.BottomBarLogic
@@ -163,9 +196,13 @@ import com.namaplay.app.utils.CacheUtils
 import com.namaplay.app.utils.CardCountryDisplay
 import com.namaplay.app.utils.CardDisplaySettings
 import com.namaplay.app.utils.ScrollToTopSettings
+import com.namaplay.app.downloads.DownloadSettings
 import com.namaplay.app.utils.SectionVisibilitySettings
 import com.namaplay.app.utils.SettingsDestination
 import com.namaplay.app.utils.SettingsSearchIndex
+import com.namaplay.app.utils.SettingsSectionOrderLogic
+import com.namaplay.app.utils.SettingsSectionOrderLogic.Group as SettingsSectionGroup
+import com.namaplay.app.utils.SettingsSectionOrderSettings
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.PanicButton
 import com.namaplay.app.utils.PlayerSettingsUiState
@@ -250,6 +287,9 @@ fun SettingsScreen(
     // on when the phone itself has a usable lock; otherwise the dialog below
     // explains that a device lock must be set first.
     var appLockEnabled by remember { mutableStateOf(StorageUtils.isAppLockEnabled(context)) }
+    // Round 112: true while the disable-auth prompt is up, so a
+    // second tap cannot stack another prompt over it.
+    var appLockDisableAuthInFlight by remember { mutableStateOf(false) }
     var hideInRecentsEnabled by remember { mutableStateOf(StorageUtils.isHideInRecentsEnabled(context)) }
     // Panic button in the player (round 8, item 5): default ON (see PanicButton).
     var panicButtonEnabled by remember { mutableStateOf(PanicButton.isPanicButtonEnabled(context)) }
@@ -298,6 +338,15 @@ fun SettingsScreen(
     // result inside Advanced still expands it on arrival below.
     var advancedExpanded by remember { mutableStateOf(false) }
 
+    // Round 105 (Worker B) — long-press drag reorder of the
+    // Settings sections: the five front cards among themselves
+    // and the Advanced cards among themselves (the Advanced
+    // header stays fixed between the groups). The orders are
+    // live state in SettingsSectionOrderSettings (persisted,
+    // backed up); this screen only reads them and feeds drag
+    // events back. Drag state itself is transient.
+    remember(context) { SettingsSectionOrderSettings.ensureLoaded(context) }
+
     // Round 75, item 2b — Settings search: transient query (never
     // persisted); while non-blank the list shows matching entries
     // instead of the cards. A tapped main-list result clears the
@@ -314,7 +363,11 @@ fun SettingsScreen(
         // compose before measuring indices.
         repeat(2) { withFrameNanos { } }
         val index = SettingsSearchIndex.itemIndex(
-            key, DeviceUtils.isTv(context), advancedExpanded
+            key, DeviceUtils.isTv(context), advancedExpanded,
+            // Round 105: scroll to the card wherever the user's
+            // drag order put it, not its default slot.
+            SettingsSectionOrderSettings.mainOrder.value,
+            SettingsSectionOrderSettings.advancedOrder.value
         )
         if (index >= 0) {
             try {
@@ -349,6 +402,13 @@ fun SettingsScreen(
     // schedule) and after "Back up now".
     var autoBackupSettings by remember { mutableStateOf(AutoBackup.settings(context)) }
     var autoBackupLastAt by remember { mutableStateOf(AutoBackup.lastSuccessAt(context)) }
+    // Round 112: automatic backups live in app-private storage, so
+    // restore is an in-app button (shown when a private file
+    // exists, even if the schedule was since turned off).
+    var autoBackupAvailable by remember {
+        mutableStateOf(AutoBackup.hasPrivateBackup(context))
+    }
+    var showAutoBackupRestoreDialog by remember { mutableStateOf(false) }
     var showAutoBackupCustomDialog by remember { mutableStateOf(false) }
     var showAutoBackupTimeDialog by remember { mutableStateOf(false) }
 
@@ -458,6 +518,7 @@ fun SettingsScreen(
             CardDisplaySettings.resetSettingsCardExpanded()
             BottomBarSettings.resetSettingsCardExpanded()
             SectionVisibilitySettings.resetSettingsCardExpanded()
+            DownloadSettings.resetSettingsCardExpanded()
         }
     }
 
@@ -479,6 +540,7 @@ fun SettingsScreen(
         autoCacheClearChoice = AutoCacheClear.choice(context)
         autoBackupSettings = AutoBackup.settings(context)
         autoBackupLastAt = AutoBackup.lastSuccessAt(context)
+        autoBackupAvailable = AutoBackup.hasPrivateBackup(context)
     }
 
     fun showImportResult(result: BackupUtils.BackupImportResult) {
@@ -495,6 +557,15 @@ fun SettingsScreen(
                     ),
                     Toast.LENGTH_SHORT
                 ).show()
+                // Round 112: the file wanted App lock off but no
+                // authentication backed it, so the lock stayed on.
+                if (result.appLockKept) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.backup_import_lock_kept),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 // Round 55 (Worker F): the backup restored a different
                 // app language (already saved by BackupUtils). Recreate
                 // so every string re-resolves in it and every other
@@ -516,19 +587,107 @@ fun SettingsScreen(
     }
 
     // The one existing import path: plain files come here directly, an
-    // encrypted file comes here with its decrypted JSON, so validation,
-    // merging and settings overwrite are identical either way.
-    fun importPlainText(text: String) {
+    // encrypted file comes here with its decrypted JSON, and the
+    // latest private automatic backup (round 112) comes here with
+    // its text, so validation, merging and settings overwrite are
+    // identical either way.
+    fun doImportPlainText(text: String, appLockChangeAuthenticated: Boolean) {
         backupScope.launch {
             isBackupBusy = true
             val result = try {
-                withContext(Dispatchers.IO) { BackupUtils.importBackupJson(context, text) }
+                withContext(Dispatchers.IO) {
+                    BackupUtils.importBackupJson(
+                        context, text,
+                        appLockChangeAuthenticated = appLockChangeAuthenticated
+                    )
+                }
             } catch (e: Exception) {
                 Log.e("SettingsScreen", "Backup import failed", e)
                 BackupUtils.BackupImportResult.Failure(R.string.backup_import_failed)
             }
             isBackupBusy = false
             showImportResult(result)
+        }
+    }
+
+    fun importPlainText(text: String) {
+        // Round 112: a backup that would switch the current App
+        // lock OFF needs the device prompt first — a file alone
+        // must never remove the lock. Cancelling (or auth being
+        // unavailable) still imports everything else with the
+        // lock preserved; BackupUtils enforces that either way,
+        // this prompt is only how an authenticated change is
+        // earned.
+        backupScope.launch {
+            val wouldDisableLock = try {
+                withContext(Dispatchers.IO) {
+                    BackupUtils.importWouldDisableAppLock(context, text)
+                }
+            } catch (e: Exception) {
+                Log.e("SettingsScreen", "Backup import peek failed", e)
+                false
+            }
+            val activity = context as? FragmentActivity
+            if (wouldDisableLock && activity != null &&
+                AppLock.canAuthenticate(activity)
+            ) {
+                AppLock.authenticate(
+                    activity,
+                    onSuccess = { doImportPlainText(text, true) },
+                    onUnavailable = { doImportPlainText(text, false) },
+                    onCancelled = { doImportPlainText(text, false) }
+                )
+            } else {
+                doImportPlainText(text, false)
+            }
+        }
+    }
+
+    // Round 100 (addition): Downloads folder picker (SAF tree).
+    // Takes the persistable read/write grant so the engine can
+    // publish into the folder across restarts; the display name
+    // is queried for the Settings row / details path.
+    val downloadFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            val docUri = android.provider.DocumentsContract
+                .buildDocumentUriUsingTree(
+                    uri,
+                    android.provider.DocumentsContract.getTreeDocumentId(uri)
+                )
+            var name: String? = null
+            context.contentResolver.query(
+                docUri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(
+                        android.provider.OpenableColumns.DISPLAY_NAME
+                    )
+                    if (col >= 0) name = cursor.getString(col)
+                }
+            }
+            DownloadSettings.updateFolder(
+                context, uri.toString(),
+                name ?: android.provider.DocumentsContract
+                    .getTreeDocumentId(uri).substringAfter(':')
+            )
+        } catch (e: Exception) {
+            Toast.makeText(
+                context,
+                context.getString(
+                    R.string.settings_downloads_folder_failed
+                ),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -768,6 +927,326 @@ fun SettingsScreen(
         stringResource(R.string.server_auto_summary, serverLabel)
     else serverLabel
 
+    // ---- Round 105 (Worker B): section drag reorder state ----
+    // Round 107: swaps rewrite only a transient local session,
+    // never the persisted/global order — publishing that per
+    // swap recomposed the whole Settings list (and rewrote
+    // prefs) on every neighbour crossing. The global order is
+    // written once, on drop; a cancel just clears the session,
+    // so the list reverts exactly with no write at all.
+    // The render offset is a State<Float> handed to the item
+    // unread: only its graphicsLayer reads it, so a finger move
+    // invalidates draw, not composition. Finger travel / window
+    // Y, the list bounds and measured heights are plain
+    // (non-state) holders — they are read only from gesture /
+    // auto-scroll callbacks, and state writes for them used to
+    // invalidate composition on every layout pass and move.
+    // Round 108 visual-drag snapshot, set once at pickup.
+    data class SectionDragVisual(
+        val group: SettingsSectionGroup, val id: String,
+        val origin: Int, val ids: List<String>,
+        val heightsPx: List<Float>
+    )
+    val sectionDragVisualState = remember {
+        mutableStateOf<SectionDragVisual?>(null)
+    }
+    val sectionDragVisual = sectionDragVisualState.value
+    val sectionDragSettling = remember { booleanArrayOf(false) }
+    val sectionDragScope = rememberCoroutineScope()
+    val isTvSettings = DeviceUtils.isTv(context)
+    val visibleMainSections = SettingsSectionOrderLogic.visibleOrder(
+        SettingsSectionOrderSettings.mainOrder.value,
+        SettingsSectionGroup.MAIN, isTvSettings
+    )
+    val visibleAdvancedSections = SettingsSectionOrderLogic.visibleOrder(
+        SettingsSectionOrderSettings.advancedOrder.value,
+        SettingsSectionGroup.ADVANCED, isTvSettings
+    )
+    val draggingSectionState = remember {
+        mutableStateOf<Pair<SettingsSectionGroup, String>?>(null)
+    }
+    val draggingSection = draggingSectionState.value
+    val sectionDragOffsetYState = remember { mutableFloatStateOf(0f) }
+    // [net finger travel, finger window Y]; NaN = no finger.
+    val sectionDragFinger = remember { floatArrayOf(0f, Float.NaN) }
+    val sectionHeightsPx = remember { mutableMapOf<String, Int>() }
+    // [list top window Y, list bottom window Y] for auto-scroll.
+    val settingsListBoundsWindowY = remember { floatArrayOf(0f, 0f) }
+    val sectionDragDensity = LocalDensity.current
+    val sectionDragHaptic = LocalHapticFeedback.current
+
+    // One drag increment (finger or edge auto-scroll): run the
+    // shared swap math over the transient order. A swap updates
+    // the session and the (slot-jump-reduced) offset in one
+    // snapshot, so no frame can render the new slot with the
+    // old offset or vice versa, and pins the list scroll
+    // position so the lazy anchor cannot jump
+    // (DragReorderAnchor, round 80). Nothing persists here.
+    // Sections not yet composed (far down Advanced) use a
+    // typical card height until they measure — by the time one
+    // is a swap neighbour it is composed and its real height
+    // is in the map.
+    fun applySectionDrag(deltaY: Float) {
+        if (sectionDragSettling[0]) return
+        val visual = sectionDragVisualState.value ?: return
+        // Draw-phase only: offset is read inside graphicsLayer
+        // (dragged) and a derivedStateOf target (neighbours),
+        // so a finger move recomposes nothing.
+        sectionDragOffsetYState.floatValue =
+            SettingsSectionOrderLogic.clampDragOffset(
+                visual.origin,
+                sectionDragOffsetYState.floatValue + deltaY,
+                visual.heightsPx
+            )
+    }
+    val latestApplySectionDrag by rememberUpdatedState<(Float) -> Unit> {
+        applySectionDrag(it)
+    }
+
+    // Edge auto-scroll while a section is picked up: holding the
+    // finger in the top/bottom edge zone scrolls the list under
+    // it (the shared DragEdgeAutoScroll velocity + direction
+    // gate, read vertically — up/down never mirrors in RTL, so
+    // fa and en behave the same), and the consumed scroll feeds
+    // back into the drag offset so swaps continue past the
+    // viewport in one gesture, like the horizontal rows.
+    LaunchedEffect(draggingSection) {
+        if (draggingSection == null) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (true) {
+            val frameNanos = withFrameNanos { it }
+            if (lastFrameNanos != 0L) {
+                val frameSeconds = ((frameNanos - lastFrameNanos) / 1e9f)
+                    .coerceIn(0f, 0.05f)
+                val velocity = DragEdgeAutoScroll.gatedVelocityPxPerSec(
+                    DragEdgeAutoScroll.velocityPxPerSec(
+                        fingerXPx = sectionDragFinger[1],
+                        rowLeftPx = settingsListBoundsWindowY[0],
+                        rowRightPx = settingsListBoundsWindowY[1],
+                        edgeZonePx = with(sectionDragDensity) {
+                            DragEdgeAutoScroll.EDGE_ZONE_DP.dp.toPx()
+                        },
+                        maxSpeedPxPerSec = with(sectionDragDensity) {
+                            DragEdgeAutoScroll.MAX_SPEED_DP_PER_SEC.dp.toPx()
+                        }
+                    ),
+                    netFingerDisplacementPx = sectionDragFinger[0]
+                )
+                if (velocity != 0f) {
+                    val consumed = settingsListState.scrollBy(
+                        velocity * frameSeconds
+                    )
+                    if (consumed != 0f) {
+                        latestApplySectionDrag(
+                            DragEdgeAutoScroll.offsetDeltaPx(
+                                velocity, consumed
+                            )
+                        )
+                    }
+                }
+            }
+            lastFrameNanos = frameNanos
+        }
+    }
+
+    // Emits one reorderable section item: the card content is
+    // exactly the pre-round-105 item content, wrapped by
+    // reorderableSettingsItem with the long-press pickup (header
+    // zone only, so taps, collapsibles and inner controls are
+    // untouched), the drag offset/shadow, and neighbour glide.
+    fun LazyListScope.settingsSection(
+        group: SettingsSectionGroup,
+        id: String,
+        content: @Composable LazyItemScope.() -> Unit
+    ) {
+        val isDragging = draggingSection == (group to id)
+        val ids = if (group == SettingsSectionGroup.MAIN)
+            visibleMainSections else visibleAdvancedSections
+        val visual = sectionDragVisual?.takeIf { it.group == group }
+        reorderableSettingsItem(
+            key = SettingsSectionOrderLogic.itemKey(id),
+            isDragging = isDragging,
+            dragOffsetYState = sectionDragOffsetYState,
+            itemIndex = ids.indexOf(id),
+            dragOrigin = visual?.origin ?: -1,
+            dragHeightsPx = visual?.heightsPx ?: emptyList(),
+            onHeight = { sectionHeightsPx["$group:$id"] = it },
+            onDragStart = { fingerWindowY ->
+                val order = SettingsSectionOrderLogic.visibleOrder(
+                    SettingsSectionOrderSettings.order(group),
+                    group, isTvSettings
+                )
+                val fallbackPx = with(sectionDragDensity) { 84.dp.toPx() }
+                Snapshot.withMutableSnapshot {
+                    sectionDragVisualState.value = SectionDragVisual(
+                        group, id, order.indexOf(id), order,
+                        order.map { sid ->
+                            sectionHeightsPx["$group:$sid"]?.toFloat()
+                                ?.takeIf { it > 0f } ?: fallbackPx
+                        }
+                    )
+                    draggingSectionState.value = group to id
+                    sectionDragOffsetYState.floatValue = 0f
+                }
+                sectionDragSettling[0] = false
+                sectionDragFinger[0] = 0f
+                sectionDragFinger[1] = fingerWindowY
+                sectionDragHaptic.performHapticFeedback(
+                    HapticFeedbackType.LongPress
+                )
+            },
+            onDrag = { deltaY ->
+                sectionDragFinger[0] += deltaY
+                sectionDragFinger[1] += deltaY
+                applySectionDrag(deltaY)
+            },
+            onDragEnd = {
+                sectionDragFinger[1] = Float.NaN
+                val visualNow = sectionDragVisualState.value
+                if (visualNow == null) {
+                    draggingSectionState.value = null
+                } else {
+                    // Settle onto the exact slot, then commit
+                    // the order once — visuals already match
+                    // the final order, so no jump/flash.
+                    sectionDragSettling[0] = true
+                    val target = SettingsSectionOrderLogic.targetIndex(
+                        visualNow.origin,
+                        sectionDragOffsetYState.floatValue,
+                        visualNow.heightsPx
+                    )
+                    val slot = SettingsSectionOrderLogic.slotDelta(
+                        visualNow.origin, target, visualNow.heightsPx
+                    )
+                    sectionDragScope.launch {
+                        val from = sectionDragOffsetYState.floatValue
+                        val startNanos = withFrameNanos { it }
+                        while (true) {
+                            val now = withFrameNanos { it }
+                            val t = ((now - startNanos) / 140_000_000f)
+                                .coerceIn(0f, 1f)
+                            val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+                            sectionDragOffsetYState.floatValue =
+                                from + (slot - from) * eased
+                            if (t >= 1f) break
+                        }
+                        Snapshot.withMutableSnapshot {
+                            if (target != visualNow.origin) {
+                                SettingsSectionOrderSettings
+                                    .updateVisibleOrder(
+                                        context, visualNow.group,
+                                        SettingsSectionOrderLogic.finalOrder(
+                                            visualNow.ids,
+                                            visualNow.origin, target
+                                        )
+                                    )
+                            }
+                            sectionDragVisualState.value = null
+                            draggingSectionState.value = null
+                            sectionDragOffsetYState.floatValue = 0f
+                        }
+                        sectionDragSettling[0] = false
+                    }
+                }
+            },
+            onDragCancel = {
+                sectionDragFinger[1] = Float.NaN
+                sectionDragSettling[0] = true
+                sectionDragScope.launch {
+                    val from = sectionDragOffsetYState.floatValue
+                    val startNanos = withFrameNanos { it }
+                    while (true) {
+                        val now = withFrameNanos { it }
+                        val t = ((now - startNanos) / 140_000_000f)
+                            .coerceIn(0f, 1f)
+                        val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+                        sectionDragOffsetYState.floatValue =
+                            from * (1f - eased)
+                        if (t >= 1f) break
+                    }
+                    Snapshot.withMutableSnapshot {
+                        sectionDragVisualState.value = null
+                        draggingSectionState.value = null
+                        sectionDragOffsetYState.floatValue = 0f
+                    }
+                    sectionDragSettling[0] = false
+                }
+            },
+            content = {
+                // Round 113, item 4: group heading above the first
+                // card of each Advanced group (identifiability).
+                // Inside this item, so its height is part of the
+                // measured section height and drag-reorder slot
+                // maths stays exact. Round 115: the composed
+                // order is regrouped contiguous by heading group
+                // (SettingsSectionOrderLogic.sanitize), so each
+                // heading appears once, over exactly its own
+                // cards; advancedHeadingAt heads each contiguous
+                // run, so no card can sit under a wrong heading.
+                val heading = if (group == SettingsSectionGroup.ADVANCED) {
+                    SettingsSectionOrderLogic.advancedHeadingAt(
+                        ids, ids.indexOf(id)
+                    )
+                } else {
+                    null
+                }
+                if (heading == null) {
+                    content()
+                } else {
+                    val itemScope = this
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 10.dp)
+                        ) {
+                            SettingsIconDisc(
+                                when (heading) {
+                                    SettingsSectionOrderLogic.AdvancedGroup.DISPLAY ->
+                                        Icons.Default.Visibility
+                                    SettingsSectionOrderLogic.AdvancedGroup.NAVIGATION ->
+                                        Icons.Default.ViewCarousel
+                                    SettingsSectionOrderLogic.AdvancedGroup.SERVER_DOWNLOADS ->
+                                        Icons.Default.Dns
+                                    SettingsSectionOrderLogic.AdvancedGroup.PRIVACY_SAFETY ->
+                                        Icons.Default.Lock
+                                    SettingsSectionOrderLogic.AdvancedGroup.HISTORY_CACHE ->
+                                        Icons.Default.History
+                                    SettingsSectionOrderLogic.AdvancedGroup.ABOUT_RESET ->
+                                        Icons.Default.Info
+                                },
+                                discSize = 28.dp, iconSize = 16.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    when (heading) {
+                                        SettingsSectionOrderLogic.AdvancedGroup.DISPLAY ->
+                                            R.string.settings_advanced_group_display
+                                        SettingsSectionOrderLogic.AdvancedGroup.NAVIGATION ->
+                                            R.string.settings_advanced_group_navigation
+                                        SettingsSectionOrderLogic.AdvancedGroup.SERVER_DOWNLOADS ->
+                                            R.string.settings_advanced_group_server_downloads
+                                        SettingsSectionOrderLogic.AdvancedGroup.PRIVACY_SAFETY ->
+                                            R.string.settings_advanced_group_privacy
+                                        SettingsSectionOrderLogic.AdvancedGroup.HISTORY_CACHE ->
+                                            R.string.settings_advanced_group_history_cache
+                                        SettingsSectionOrderLogic.AdvancedGroup.ABOUT_RESET ->
+                                            R.string.settings_advanced_group_about_reset
+                                    }
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        itemScope.content()
+                    }
+                }
+            }
+        )
+    }
+
     LazyColumn(
         // Round 55, item 4 — the 16dp inset lives in contentPadding,
         // NOT in a modifier padding on the LazyColumn itself. The old
@@ -784,7 +1263,20 @@ fun SettingsScreen(
         // where the sidebar layout has no pill) as scrollable space,
         // so the last card still scrolls fully clear of the pill.
         state = settingsListState,
-        modifier = Modifier.fillMaxSize(),
+        // Round 105: while a section is picked up the finger
+        // drags the section, not the list (edge auto-scroll
+        // above still scrolls programmatically).
+        userScrollEnabled = draggingSection == null,
+        modifier = Modifier.fillMaxSize()
+            .onGloballyPositioned { coordinates ->
+                // Plain holder, not state (round 107): read only
+                // by the edge auto-scroll loop.
+                settingsListBoundsWindowY[0] =
+                    coordinates.positionInWindow().y
+                settingsListBoundsWindowY[1] =
+                    settingsListBoundsWindowY[0] +
+                        coordinates.size.height
+            },
         contentPadding = PaddingValues(
             start = 16.dp, top = 16.dp, end = 16.dp,
             bottom = 16.dp + if (DeviceUtils.isTv(context)) 32.dp
@@ -1034,6 +1526,10 @@ fun SettingsScreen(
                                             .updateSettingsCardExpanded(
                                                 context, true
                                             )
+                                        if (entry.itemKey ==
+                                            "settings-downloads"
+                                        ) DownloadSettings
+                                            .updateSettingsCardExpanded(true)
                                         // Round 83, item 2: same for
                                         // the collapsible Backup card.
                                         if (entry.itemKey ==
@@ -1103,8 +1599,15 @@ fun SettingsScreen(
         }
 
         if (settingsQuery.isBlank()) {
+        // Round 105 (Worker B): the five front cards compose in
+        // the user's long-press drag order; each branch below is
+        // the exact pre-round-105 card, only its emission order
+        // (and the reorder wrapper) is new.
+        visibleMainSections.forEach { sectionId ->
+        when (sectionId) {
         // ---------- Theme settings -> own page ----------
-        item(key = "settings-theme") {
+        SettingsSectionOrderLogic.THEME ->
+            settingsSection(SettingsSectionGroup.MAIN, sectionId) {
             SettingsNavigationCard(
                 icon = Icons.Default.FormatColorFill,
                 title = stringResource(R.string.theme_settings),
@@ -1121,7 +1624,8 @@ fun SettingsScreen(
         }
 
         // ---------- Player & subtitle settings -> own page ----------
-        item(key = "settings-player") {
+        SettingsSectionOrderLogic.PLAYER ->
+            settingsSection(SettingsSectionGroup.MAIN, sectionId) {
             SettingsNavigationCard(
                 icon = Icons.Default.SmartDisplay,
                 title = stringResource(R.string.video_player_settings),
@@ -1133,7 +1637,8 @@ fun SettingsScreen(
         }
 
         // ---------- Font settings -> own page (front since round 76) ----------
-        item(key = "settings-font") {
+        SettingsSectionOrderLogic.FONT ->
+            settingsSection(SettingsSectionGroup.MAIN, sectionId) {
             SettingsNavigationCard(
                 icon = Icons.Default.TextFields,
                 title = stringResource(R.string.font_settings),
@@ -1148,8 +1653,9 @@ fun SettingsScreen(
         // Front list since round 76 (item 3; Advanced in
         // round 75). TV has no notification surface, so the
         // entry is hidden there (same pattern as Backup).
+        SettingsSectionOrderLogic.FOLLOWED_SERIES ->
         if (!DeviceUtils.isTv(context)) {
-            item(key = "settings-followed-series") {
+            settingsSection(SettingsSectionGroup.MAIN, sectionId) {
                 val followedCount = remember(refreshKey) {
                     FollowedSeriesStore.loadAll(context).size
                 }
@@ -1178,8 +1684,9 @@ fun SettingsScreen(
         // header (title + summary + chevron) always shows, collapsed
         // hides only the controls below. Round 84, item 3: closed
         // on entry, resets when Settings is left.
+        SettingsSectionOrderLogic.BACKUP ->
         if (!DeviceUtils.isTv(context)) {
-            item(key = "settings-backup") {
+            settingsSection(SettingsSectionGroup.MAIN, sectionId) {
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 SettingsGroupCard(
@@ -1307,9 +1814,10 @@ fun SettingsScreen(
 
                             // Automatic backup (round 81, item 8): preset
                             // intervals + custom hours + preferred time
-                            // of day, plain files in Downloads/NamaPlay
-                            // (see AutoBackup for why plain, never a
-                            // stored password).
+                            // of day. Round 112: files live in
+                            // app-private storage, not public Downloads
+                            // (see AutoBackup); restore is the button
+                            // below the note.
                             Spacer(modifier = Modifier.height(12.dp))
                             SettingsToggleRow(
                                 title = stringResource(R.string.auto_backup_title),
@@ -1406,6 +1914,8 @@ fun SettingsScreen(
                                             isBackupBusy = false
                                             autoBackupLastAt =
                                                 AutoBackup.lastSuccessAt(context)
+                                            autoBackupAvailable =
+                                                AutoBackup.hasPrivateBackup(context)
                                             Toast.makeText(
                                                 context,
                                                 context.getString(
@@ -1465,10 +1975,49 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
+                            // Round 112: private files cannot be picked
+                            // in the file manager, so restoring the
+                            // newest one is this button (confirmation
+                            // first; then the exact import path a
+                            // picked file takes, App-lock rule
+                            // included). Shown whenever a private
+                            // backup exists, schedule on or off.
+                            if (autoBackupAvailable) {
+                                OutlinedButton(
+                                    onClick = {
+                                        showAutoBackupRestoreDialog = true
+                                    },
+                                    enabled = !isBackupBusy,
+                                    contentPadding = PaddingValues(
+                                        horizontal = 12.dp, vertical = 8.dp
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(top = 8.dp)
+                                        .heightIn(min = 48.dp)
+                                        .tvFocusBorder(CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.auto_backup_restore_latest
+                                        ),
+                                        maxLines = 1, softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 6.dp)
+                                    )
+                                }
+                            }
                         }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
+        }
+
+        } // end front-card order dispatch (round 105)
         }
 
         // ---------- Advanced section header (round 56, item 5) ----------
@@ -1507,8 +2056,16 @@ fun SettingsScreen(
         }
 
         if (advancedExpanded) {
+            // Round 105 (Worker B): the Advanced cards compose in
+            // the user's long-press drag order, like the front
+            // cards above; each branch is the exact pre-round-105
+            // card. The Advanced header above stays fixed.
+            visibleAdvancedSections.forEach { sectionId ->
+            when (sectionId) {
             // ---------- Server settings -> own page (Advanced since round 75) ----------
-            item(key = "settings-server") {
+            "server" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsNavigationCard(
                     icon = Icons.Default.Dns,
                     title = stringResource(R.string.server_settings),
@@ -1519,8 +2076,9 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            // ---------- Card personalisation (Advanced since round 76) ----------
-            // «شخصی‌سازی کارت‌ها»: the round-70 card-display options,
+            // ---------- Card display (Advanced since round 76) ----------
+            // «نمایش کارت‌ها» / Card display (renamed round 104):
+            // the round-70 card-display options,
             // consolidated in round 75 and extended with the Live TV
             // channel-card parts; round 76 (item 3) moved the card
             // from the front list into «پیشرفته»/Advanced, with Font
@@ -1535,7 +2093,9 @@ fun SettingsScreen(
             // once, exactly like the bottom-bar card below. Defaults
             // reproduce the pre-round-70 look (flag + name, all shown).
             // Shown on TV too: the same cards render there.
-            item(key = "settings-card-display") {
+            "card-display" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 remember(context) { CardDisplaySettings.ensureLoaded(context) }
                 val cardCountryDisplay = CardDisplaySettings.countryDisplay.value
                 val cardShowYear = CardDisplaySettings.showYear.value
@@ -1557,7 +2117,7 @@ fun SettingsScreen(
                     selected: Boolean,
                     modifier: Modifier,
                     onClick: () -> Unit
-                ) = SettingsChoiceChip(label, selected, modifier, onClick)
+                ) = SettingsChoiceChip(label, selected, modifier, onClick = onClick)
 
                 @Composable
                 fun CardDisplayToggle(
@@ -1713,7 +2273,9 @@ fun SettingsScreen(
             }
 
             // ---------- Episode marks cache ----------
-            item(key = "settings-episodes") {
+            "episodes" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsNavigationCard(
                     icon = Icons.Default.DoneAll,
                     title = stringResource(R.string.episodes_cache),
@@ -1725,7 +2287,9 @@ fun SettingsScreen(
             }
 
             // ---------- App cache (images + temp files) ----------
-            item(key = "settings-app-cache") {
+            "app-cache" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsNavigationCard(
                     icon = Icons.Default.CleaningServices,
                     title = stringResource(R.string.cache_clear_title),
@@ -1754,7 +2318,9 @@ fun SettingsScreen(
             // the matte chrome-pill fill (opaque surface in DEFAULT),
             // the selected one is solid primary so the choice is
             // unmistakable; a selected Custom pill shows its amount.
-            item(key = "settings-auto-cache-clear") {
+            "auto-cache-clear" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 @Composable
                 fun AutoCacheChip(
                     label: String,
@@ -2011,7 +2577,9 @@ fun SettingsScreen(
             }
 
             // ---------- Search history ----------
-            item(key = "settings-search-history") {
+            "search-history" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsToggleCard(
                     icon = Icons.Default.History,
                     title = stringResource(R.string.search_history),
@@ -2027,7 +2595,9 @@ fun SettingsScreen(
             }
 
             // ---------- Title language (English / Persian) ----------
-            item(key = "settings-title-language") {
+            "title-language" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsToggleCard(
                     icon = Icons.Default.Translate,
                     title = stringResource(R.string.titles_persian),
@@ -2046,8 +2616,9 @@ fun SettingsScreen(
             // Phone only: TV navigates with the sidebar, there is no bottom
             // pill to hide, so the toggle is not shown there (same pattern
             // as Backup / Followed series above). Default OFF.
+            "hide-bottom-bar-on-scroll" ->
             if (!DeviceUtils.isTv(context)) {
-                item(key = "settings-hide-bottom-bar-on-scroll") {
+                settingsSection(SettingsSectionGroup.ADVANCED, sectionId) {
                 SettingsToggleCard(
                     icon = Icons.Default.KeyboardDoubleArrowDown,
                     title = stringResource(R.string.hide_bottom_bar_on_scroll_title),
@@ -2063,8 +2634,9 @@ fun SettingsScreen(
                 }
             }
 
+            "hide-header-on-scroll" ->
             if (!DeviceUtils.isTv(context)) {
-                item(key = "settings-hide-header-on-scroll") {
+                settingsSection(SettingsSectionGroup.ADVANCED, sectionId) {
                 SettingsToggleCard(
                     icon = Icons.Default.KeyboardDoubleArrowUp,
                     title = stringResource(R.string.hide_header_on_scroll_title),
@@ -2087,8 +2659,9 @@ fun SettingsScreen(
             // directly to the live ScrollToTopSettings state (not
             // a remember copy) so every section — and a backup
             // import — updates at once.
+            "scroll-to-top" ->
             if (!DeviceUtils.isTv(context)) {
-                item(key = "settings-scroll-to-top") {
+                settingsSection(SettingsSectionGroup.ADVANCED, sectionId) {
                 remember(context) { ScrollToTopSettings.ensureLoaded(context) }
                 SettingsToggleCard(
                     icon = Icons.Default.KeyboardDoubleArrowUp,
@@ -2106,6 +2679,33 @@ fun SettingsScreen(
                 }
             }
 
+            // ---------- Haptic feedback (round 111) ----------
+            // Phone only, with the other interaction toggles
+            // above: TV has no haptics to gate. Default ON
+            // (the existing behaviour). Bound directly to the
+            // live HapticFeedbackSettings state so the gate at
+            // the activity root — and a backup import — apply
+            // at once, no restart.
+            "haptic-feedback" ->
+            if (!DeviceUtils.isTv(context)) {
+                settingsSection(SettingsSectionGroup.ADVANCED, sectionId) {
+                remember(context) { HapticFeedbackSettings.ensureLoaded(context) }
+                SettingsToggleCard(
+                    icon = Icons.Default.Vibration,
+                    title = stringResource(R.string.haptic_feedback_title),
+                    summary = stringResource(R.string.haptic_feedback_hint),
+                    checked = HapticFeedbackSettings.enabled.value,
+                    focusKey = "settings-haptic-feedback",
+                    onToggle = {
+                    HapticFeedbackSettings.update(
+                        context, !HapticFeedbackSettings.enabled.value
+                    )
+                    }
+                )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
             // ---------- Bottom bar customisation (round 57, items 1-3) ----------
             // Label mode, shape and height for the floating pill, bound
             // directly to the live BottomBarSettings state (not a remember
@@ -2115,7 +2715,9 @@ fun SettingsScreen(
             // rail, which follows the same order). On TV only the reset
             // shows: label/shape/height are phone-bar geometry, the rail
             // keeps its own. Defaults reproduce the pre-round-57 bar.
-            item(key = "settings-bottom-bar-custom") {
+            "bottom-bar-custom" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 val isTv = DeviceUtils.isTv(context)
                 remember(context) { BottomBarSettings.ensureLoaded(context) }
                 val bottomBarLabelMode = BottomBarSettings.labelMode.value
@@ -2130,7 +2732,7 @@ fun SettingsScreen(
                     selected: Boolean,
                     modifier: Modifier,
                     onClick: () -> Unit
-                ) = SettingsChoiceChip(label, selected, modifier, onClick)
+                ) = SettingsChoiceChip(label, selected, modifier, onClick = onClick)
 
                 SettingsGroupCard {
                         // Round 58, item 5: collapsible card, like the
@@ -2330,7 +2932,9 @@ fun SettingsScreen(
                                 modifier = Modifier.tvFocusItem("settings-bottom-bar-reset")
                                     .tvFocusBorder(CircleShape)
                             ) {
-                                Text(stringResource(R.string.reset_defaults))
+                                Text(stringResource(
+                                    R.string.bottom_bar_reset_defaults
+                                ))
                             }
                         }
                 }
@@ -2351,13 +2955,14 @@ fun SettingsScreen(
             // collapsible like the card-display card (header + chevron
             // always show, collapsed hides only the toggles; round 84,
             // item 3: closed on entry, resets on leaving Settings).
-            item(key = "settings-section-visibility") {
+            "section-visibility" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 remember(context) { SectionVisibilitySettings.ensureLoaded(context) }
                 val showSimilarTitles = SectionVisibilitySettings.showSimilarTitles.value
                 val showSearchCountries = SectionVisibilitySettings.showSearchCountries.value
                 val showExploreCarousel = SectionVisibilitySettings.showExploreCarousel.value
                 val showLiveTvCategoryButton = SectionVisibilitySettings.showLiveTvCategoryButton.value
-                val showLiveTvCategoryChips = SectionVisibilitySettings.showLiveTvCategoryChips.value
                 val sectionVisibilityCardExpanded =
                 SectionVisibilitySettings.settingsCardExpanded.value
 
@@ -2421,14 +3026,322 @@ fun SettingsScreen(
                                 focusKey = "settings-show-live-tv-category-button",
                                 icon = Icons.Default.LiveTv
                             ) { SectionVisibilitySettings.updateShowLiveTvCategoryButton(context, it) }
-                            SectionVisibilityToggle(
-                                titleRes = R.string.show_live_tv_category_chips_title,
-                                hintRes = R.string.show_live_tv_category_chips_hint,
-                                checked = showLiveTvCategoryChips,
-                                focusKey = "settings-show-live-tv-category-chips",
-                                icon = Icons.Default.PlaylistPlay
-                            ) { SectionVisibilitySettings.updateShowLiveTvCategoryChips(context, it) }
                         }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // ---------- Downloads (round 100 addition) ----------
+            // Folder (SAF tree, default Downloads/NamaPlay),
+            // concurrent limit 1-3, Wi-Fi-only, notifications,
+            // auto-resume and delete confirmation, bound directly
+            // to the live DownloadSettings state the engine reads,
+            // so changes apply at once and a backup import updates
+            // the card. Collapsible like the other Advanced cards:
+            // closed on entry, resets on leaving Settings.
+            "downloads" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
+                remember(context) { DownloadSettings.ensureLoaded(context) }
+                val downloadsCardExpanded =
+                    DownloadSettings.settingsCardExpanded.value
+                val downloadsFolderName = DownloadSettings.folderName.value
+                val downloadsFolderTree = DownloadSettings.folderTreeUri.value
+
+                SettingsGroupCard {
+                    SettingsCardHeader(
+                        icon = Icons.Default.Download,
+                        title = stringResource(
+                            R.string.settings_downloads_title
+                        ),
+                        summary = stringResource(
+                            R.string.settings_downloads_summary
+                        ),
+                        focusKey = "settings-downloads-header",
+                        expanded = downloadsCardExpanded,
+                        onClick = {
+                            DownloadSettings.updateSettingsCardExpanded(
+                                !downloadsCardExpanded
+                            )
+                        }
+                    )
+                    if (downloadsCardExpanded) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        // Folder row: current destination + Change /
+                        // Use default. The picker is SAF
+                        // OpenDocumentTree; on TV it may be absent,
+                        // which toasts honestly instead of crashing.
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsIconDisc(Icons.Default.FolderOpen)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.settings_downloads_folder_title
+                                    ),
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = downloadsFolderName
+                                        ?: stringResource(
+                                            R.string
+                                                .settings_downloads_folder_default
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.settings_downloads_folder_hint
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(start = 52.dp, top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Round 101: weighted chips. A
+                            // SettingsChoiceChip's auto-fit label
+                            // fills the max width, so unweighted
+                            // the first chip ate the whole row
+                            // (the giant «تغییر» / «۱» pills in
+                            // Jason's screenshots) and the rest
+                            // were squeezed out entirely.
+                            SettingsChoiceChip(
+                                label = stringResource(
+                                    R.string.settings_downloads_folder_change
+                                ),
+                                selected = false,
+                                modifier = Modifier.weight(1f)
+                                    .tvFocusItem("settings-downloads-folder")
+                            ) {
+                                try {
+                                    downloadFolderLauncher.launch(null)
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(
+                                            R.string
+                                                .settings_downloads_folder_failed
+                                        ),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                            if (downloadsFolderTree == null) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                            if (downloadsFolderTree != null) {
+                                SettingsChoiceChip(
+                                    label = stringResource(
+                                        R.string
+                                            .settings_downloads_folder_reset
+                                    ),
+                                    selected = false,
+                                    modifier = Modifier.weight(1f)
+                                        .tvFocusItem(
+                                            "settings-downloads-folder-reset"
+                                        )
+                                ) {
+                                    DownloadSettings.updateFolder(
+                                        context, null, null
+                                    )
+                                }
+                            }
+                        }
+                        // Round 105: clear air between the
+                        // folder chips and this block, and
+                        // between the 1|2|3 selector and the
+                        // Wi-Fi-only panel below — the selector
+                        // sat 3dp off the panel and read as
+                        // touching it (toggle rows keep 6dp
+                        // between panels; a chip row needs the
+                        // same visual separation).
+                        Spacer(modifier = Modifier.height(7.dp))
+                        // Round 104: simultaneous downloads
+                        // sit above Wi-Fi-only (Jason's order).
+                        // Round 101: concurrent limit as a disc +
+                        // title/hint row (like the toggles around
+                        // it) over an equal-weight segmented
+                        // 1 | 2 | 3 selector. Unweighted, the
+                        // first chip filled the row and 2/3 were
+                        // never visible/selectable.
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsIconDisc(Icons.Default.Download)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .settings_downloads_concurrent_title
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodyLarge
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .settings_downloads_concurrent_hint
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(start = 52.dp, top = 4.dp),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp)
+                        ) {
+                            for (count in DownloadSettings.MIN_CONCURRENT..
+                                DownloadSettings.MAX_CONCURRENT) {
+                                SettingsChoiceChip(
+                                    label = count.toString()
+                                        .localizeDigits(language),
+                                    selected =
+                                        DownloadSettings.maxConcurrent.value ==
+                                            count,
+                                    modifier = Modifier.weight(1f)
+                                        .tvFocusItem(
+                                            "settings-downloads-concurrent-$count"
+                                        )
+                                ) {
+                                    DownloadSettings.updateMaxConcurrent(
+                                        context, count
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(7.dp))
+                        // Round 111: connections per download
+                        // (segmented Range fetching) — same disc +
+                        // title/hint + equal-weight chip selector
+                        // shape as simultaneous downloads above.
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsIconDisc(Icons.Default.Speed)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .settings_downloads_connections_title
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodyLarge
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string
+                                            .settings_downloads_connections_hint
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .bodySmall,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(start = 52.dp, top = 4.dp),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp)
+                        ) {
+                            for (count in DownloadSettings
+                                .CONNECTION_CHOICES) {
+                                SettingsChoiceChip(
+                                    label = count.toString()
+                                        .localizeDigits(language),
+                                    selected =
+                                        DownloadSettings
+                                            .connectionsPerDownload
+                                            .value == count,
+                                    modifier = Modifier.weight(1f)
+                                        .tvFocusItem(
+                                            "settings-downloads-" +
+                                                "connections-$count"
+                                        )
+                                ) {
+                                    DownloadSettings
+                                        .updateConnectionsPerDownload(
+                                            context, count
+                                        )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(7.dp))
+                        SettingsToggleRow(
+                            title = stringResource(
+                                R.string.settings_downloads_wifi_title
+                            ),
+                            hint = stringResource(
+                                R.string.settings_downloads_wifi_hint
+                            ),
+                            checked = DownloadSettings.wifiOnly.value,
+                            focusKey = "settings-downloads-wifi",
+                            icon = Icons.Default.Wifi
+                        ) { DownloadSettings.updateWifiOnly(context, it) }
+                        SettingsToggleRow(
+                            title = stringResource(
+                                R.string.settings_downloads_notifications_title
+                            ),
+                            hint = stringResource(
+                                R.string.settings_downloads_notifications_hint
+                            ),
+                            checked = DownloadSettings.notifications.value,
+                            focusKey = "settings-downloads-notifications",
+                            icon = Icons.Default.Notifications
+                        ) {
+                            DownloadSettings.updateNotifications(context, it)
+                        }
+                        SettingsToggleRow(
+                            title = stringResource(
+                                R.string.settings_downloads_auto_resume_title
+                            ),
+                            hint = stringResource(
+                                R.string.settings_downloads_auto_resume_hint
+                            ),
+                            checked = DownloadSettings.autoResume.value,
+                            focusKey = "settings-downloads-auto-resume",
+                            icon = Icons.Default.PlayArrow
+                        ) { DownloadSettings.updateAutoResume(context, it) }
+                        SettingsToggleRow(
+                            title = stringResource(
+                                R.string.settings_downloads_confirm_delete_title
+                            ),
+                            hint = stringResource(
+                                R.string.settings_downloads_confirm_delete_hint
+                            ),
+                            checked = DownloadSettings.confirmDelete.value,
+                            focusKey = "settings-downloads-confirm-delete",
+                            icon = Icons.Default.Delete
+                        ) {
+                            DownloadSettings.updateConfirmDelete(context, it)
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
@@ -2440,8 +3353,9 @@ fun SettingsScreen(
             // import flips this switch too, and MainActivity applies the
             // change the moment it is toggled here. Hidden on TV, where
             // SystemBars.apply is a no-op.
+            "hide-system-bars" ->
             if (!DeviceUtils.isTv(context)) {
-                item(key = "settings-hide-system-bars") {
+                settingsSection(SettingsSectionGroup.ADVANCED, sectionId) {
                 remember(context) { SystemBars.ensureLoaded(context) }
                 val hideSystemBarsEnabled by SystemBars.hidden
                 SettingsToggleCard(
@@ -2459,7 +3373,9 @@ fun SettingsScreen(
             }
 
             // ---------- App lock (phone's own fingerprint / face / PIN) ----------
-            item(key = "settings-app-lock") {
+            "app-lock" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 // Round 93 audit: with no device lock the summary
                 // says so up front (the toggle still explains on
                 // tap and stays off — never a fake lock). Re-read
@@ -2482,8 +3398,43 @@ fun SettingsScreen(
                     focusKey = "settings-app-lock",
                     onToggle = {
                     if (appLockEnabled) {
-                        appLockEnabled = false
-                        StorageUtils.setAppLockEnabled(context, false)
+                        // Round 112: turning App lock OFF requires
+                        // authentication first — anyone holding the
+                        // unlocked phone must not be able to strip
+                        // the lock with one tap. Cancel/failure
+                        // leaves it on. The one exception is a
+                        // phone with no usable device lock any
+                        // more: there is no credential left to
+                        // check and the lock already fails open
+                        // (AppLock.lockIfAvailable), so disabling
+                        // directly cannot trap or expose anything.
+                        val activity = context as? FragmentActivity
+                        if (activity != null &&
+                            AppLock.canAuthenticate(activity)
+                        ) {
+                            if (!appLockDisableAuthInFlight) {
+                                appLockDisableAuthInFlight = true
+                                AppLock.authenticate(
+                                    activity,
+                                    onSuccess = {
+                                        appLockDisableAuthInFlight = false
+                                        appLockEnabled = false
+                                        StorageUtils.setAppLockEnabled(
+                                            context, false
+                                        )
+                                    },
+                                    onUnavailable = {
+                                        appLockDisableAuthInFlight = false
+                                    },
+                                    onCancelled = {
+                                        appLockDisableAuthInFlight = false
+                                    }
+                                )
+                            }
+                        } else {
+                            appLockEnabled = false
+                            StorageUtils.setAppLockEnabled(context, false)
+                        }
                     } else {
                         // Only enable when the phone can actually authenticate;
                         // otherwise explain that a device lock must be set first
@@ -2502,7 +3453,9 @@ fun SettingsScreen(
             }
 
             // ---------- Hide in recent apps (blank thumbnail, no screenshots) ----------
-            item(key = "settings-hide-in-recents") {
+            "hide-in-recents" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsToggleCard(
                     icon = Icons.Default.VisibilityOff,
                     title = stringResource(R.string.hide_in_recents_title),
@@ -2525,7 +3478,9 @@ fun SettingsScreen(
             // it from recents). The player re-reads this pref on resume, so
             // turning it off hides the icon the next time the player is
             // foregrounded; turning it on shows it again.
-            item(key = "settings-panic-button") {
+            "panic-button" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsToggleCard(
                     icon = Icons.Default.ExitToApp,
                     title = stringResource(R.string.panic_button_title),
@@ -2540,8 +3495,15 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            // ---------- Reset to defaults ----------
-            item(key = "settings-reset") {
+            // ---------- Reset theme/font/player/server only ----------
+            // Round 112: the title names the exact scope — this
+            // never reset language, bottom bar, downloads or
+            // the other Advanced settings, and the old generic
+            // "Reset to Defaults / Reset Settings" implied it
+            // did. Behaviour unchanged; see resetToDefaults().
+            "reset" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsNavigationCard(
                     icon = Icons.Default.Refresh,
                     title = stringResource(R.string.reset_defaults),
@@ -2556,7 +3518,9 @@ fun SettingsScreen(
             // Right after reset-to-defaults: the strongest action
             // sits deepest, and its two-step confirmation (below)
             // spells out exactly what goes.
-            item(key = "settings-wipe-all-data") {
+            "wipe-all-data" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsNavigationCard(
                     icon = Icons.Default.DeleteForever,
                     title = stringResource(R.string.wipe_all_data),
@@ -2569,14 +3533,17 @@ fun SettingsScreen(
             }
 
             // ---------- About (round 85, item 4) ----------
-            // Collapsible card closing Advanced: the installed
+            // Collapsible card (round 112 default: before reset /
+            // wipe, no longer last in Advanced): the installed
             // version (moved here from the round-82 read-only
             // card, Persian digits in the Persian UI) plus the
             // GitHub update check (phone only, like Backup — TV
             // keeps the version display). Closed on entry and
             // reset on leaving Settings, like the other
             // collapsibles; search/notice arrival expands it.
-            item(key = "settings-about") {
+            "about" -> settingsSection(
+                SettingsSectionGroup.ADVANCED, sectionId
+            ) {
                 SettingsGroupCard {
                     SettingsCardHeader(
                         icon = Icons.Default.Info,
@@ -2808,6 +3775,13 @@ fun SettingsScreen(
                         }
                     }
                 }
+                // Round 112: the 12dp gap every other section
+                // carries after its card (About was last, so it
+                // was missing; now reset/wipe follow it by
+                // default, and a drag can put it anywhere).
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            } // end Advanced order dispatch (round 105)
             }
         } // end Advanced section (round 56, item 5; round 75 audit)
 
@@ -2853,6 +3827,64 @@ fun SettingsScreen(
                     showInstallPermissionDialog = false
                 }) {
                     Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    // Round 112: confirm restoring the newest private automatic
+    // backup (it overwrites settings like any import), then run
+    // the same import path as a picked file.
+    if (showAutoBackupRestoreDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoBackupRestoreDialog = false },
+            title = {
+                DialogTitle(
+                    stringResource(R.string.auto_backup_restore_title),
+                    Icons.Default.Download
+                )
+            },
+            text = {
+                Text(stringResource(R.string.auto_backup_restore_message))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAutoBackupRestoreDialog = false
+                    backupScope.launch {
+                        isBackupBusy = true
+                        val text = try {
+                            withContext(Dispatchers.IO) {
+                                AutoBackup.latestBackupText(context)
+                            }
+                        } catch (e: Exception) {
+                            Log.e(
+                                "SettingsScreen",
+                                "Automatic backup restore failed", e
+                            )
+                            null
+                        }
+                        isBackupBusy = false
+                        if (text == null) {
+                            autoBackupAvailable =
+                                AutoBackup.hasPrivateBackup(context)
+                            showImportResult(
+                                BackupUtils.BackupImportResult.Failure(
+                                    R.string.backup_import_failed
+                                )
+                            )
+                        } else {
+                            importPlainText(text)
+                        }
+                    }
+                }) {
+                    Text(stringResource(R.string.auto_backup_restore_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showAutoBackupRestoreDialog = false
+                }) {
+                    Text(stringResource(android.R.string.cancel))
                 }
             }
         )
@@ -3361,4 +4393,180 @@ private fun BackupPasswordField(
         },
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+/**
+ * Round 105 (Worker B) — one reorderable Settings section item.
+ *
+ * The [content] is the exact pre-round-105 item content (card +
+ * 12dp spacer); this wrapper only adds:
+ *  - neighbour glide on a swap ([LazyItemScope.animateItem]
+ *    with [NamaMotion.placementSpring], the shared reorder
+ *    glide — round 107 replaced the default spring, which lagged
+ *    behind centre-entry swaps; the dragged section itself gets
+ *    no placement spec, its offset already absorbed the slot
+ *    jump — keyed by the section's item key, so Settings search
+ *    still scrolls to the same key wherever the card now sits);
+ *  - the long-press pickup, restricted to the card header zone
+ *    ([SettingsSectionOrderLogic.HEADER_ZONE_DP]): a press below
+ *    it, a tap, or a scroll swipe is never consumed here, so
+ *    clicks, collapsible headers, sliders, chips and toggle rows
+ *    inside expanded cards behave exactly as before, in fa (RTL)
+ *    and en alike — the drag itself is vertical, which does not
+ *    mirror. Once picked up, moves and the release are consumed,
+ *    so the release cannot also fire the card's click;
+ *  - while dragged: raised z-order (10, above every neighbour
+ *    glide), the finger offset — read from [dragOffsetYState]
+ *    only inside graphicsLayer, so finger moves invalidate draw
+ *    alone, never composition (round 107) — a shadow
+ *    hugging the card (inset past the 12dp spacer, the
+ *    DragVisuals rule), and an opaque backing so neighbours do
+ *    not show through a glass card mid-drag.
+ *
+ * TV D-pad input never reaches the pointer input: focus order
+ * simply follows the composed order, and clicks are unchanged.
+ */
+private fun LazyListScope.reorderableSettingsItem(
+    key: String,
+    isDragging: Boolean,
+    dragOffsetYState: State<Float>,
+    itemIndex: Int,
+    dragOrigin: Int,
+    dragHeightsPx: List<Float>,
+    onHeight: (Int) -> Unit,
+    onDragStart: (fingerWindowY: Float) -> Unit,
+    onDrag: (deltaY: Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+    content: @Composable LazyItemScope.() -> Unit
+) {
+    item(key = key) {
+        // Plain holder, not state (round 107): written on every
+        // layout pass, read only at pickup.
+        val windowY = remember { floatArrayOf(0f) }
+        // The gesture coroutine outlives the composition that
+        // started it; read the callbacks through updated state so
+        // a drag always acts on the current order, never the
+        // order from when this item first composed.
+        val latestOnDragStart by rememberUpdatedState(onDragStart)
+        val latestOnDrag by rememberUpdatedState(onDrag)
+        val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+        val latestOnDragCancel by rememberUpdatedState(onDragCancel)
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                // Neighbours glide to their new slot on a swap;
+                // the dragged section itself must not also run a
+                // placement animation — its render offset already
+                // absorbed the slot jump, so animating placement
+                // too would pull it away from the finger. No
+                // fade either: expanding Advanced / clearing
+                // search looks exactly as before.
+                // No placement animation: order commits on
+                // drop with visuals already in final slots.
+                .animateItem(
+                    fadeInSpec = null,
+                    placementSpec = null,
+                    fadeOutSpec = null
+                )
+                .zIndex(if (isDragging) 10f else 0f)
+                .onGloballyPositioned { coordinates ->
+                    windowY[0] = coordinates.positionInWindow().y
+                }
+                .onSizeChanged { onHeight(it.height) }
+                .graphicsLayer {
+                    // Round 109: neighbours read the same
+                    // offset here (draw phase only) and glide
+                    // continuously as the dragged edge reaches
+                    // them — no spring, no jump at drop/cancel.
+                    translationY =
+                        if (isDragging) dragOffsetYState.value
+                        else if (dragOrigin >= 0)
+                            SettingsSectionOrderLogic
+                                .neighbourShiftContinuous(
+                                    itemIndex, dragOrigin,
+                                    dragOffsetYState.value,
+                                    dragHeightsPx
+                                )
+                        else 0f
+                    if (isDragging) {
+                        shadowElevation = 12.dp.toPx()
+                        shape = VerticalInsetRoundedShape(
+                            verticalInset = 12.dp,
+                            cornerRadius = 16.dp
+                        )
+                        clip = false
+                    }
+                }
+                .pointerInput(key) {
+                    val headerZonePx =
+                        SettingsSectionOrderLogic.HEADER_ZONE_DP.dp.toPx()
+                    awaitEachGesture {
+                        // Never consume the down: the card's own
+                        // click / collapsible header and the list
+                        // scroll must see every press exactly as
+                        // before (the stepperHoldRepeat lesson).
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (!SettingsSectionOrderLogic.isDragStart(
+                                down.position.y, headerZonePx
+                            )
+                        ) {
+                            // Deep inside an expanded card: leave
+                            // the whole gesture to its controls.
+                            return@awaitEachGesture
+                        }
+                        // A tap or a scroll swipe cancels the long
+                        // press here without consuming anything.
+                        awaitLongPressOrCancellation(down.id)
+                            ?: return@awaitEachGesture
+                        latestOnDragStart(windowY[0] + down.position.y)
+                        var cancelled = false
+                        var released = false
+                        while (!released) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes
+                                .firstOrNull { it.id == down.id }
+                            if (change == null) {
+                                cancelled = true
+                                break
+                            }
+                            if (!change.pressed) {
+                                // Consume the release so it cannot
+                                // also click the card / toggle the
+                                // collapsible header underneath.
+                                change.consume()
+                                released = true
+                                break
+                            }
+                            // positionChange() compares the
+                            // previous and current positions in
+                            // one coordinate system. Subtracting a
+                            // remembered local y instead fed the
+                            // card's own graphicsLayer movement
+                            // back into the delta (round 110:
+                            // finger 10px/event moved the card
+                            // 10, 0, 10, 0 — stiff and shaky).
+                            val deltaY = change.positionChange().y
+                            if (deltaY != 0f) {
+                                change.consume()
+                                latestOnDrag(deltaY)
+                            }
+                        }
+                        if (cancelled) latestOnDragCancel()
+                        else latestOnDragEnd()
+                    }
+                }
+        ) {
+            if (isDragging) {
+                Box(
+                    modifier = Modifier.matchParentSize()
+                        .padding(bottom = 12.dp)
+                        .clip(SettingsCardShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                )
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                content()
+            }
+        }
+    }
 }

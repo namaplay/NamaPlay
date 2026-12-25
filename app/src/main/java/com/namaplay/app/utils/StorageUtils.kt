@@ -23,6 +23,8 @@ import com.namaplay.app.data.model.FontSettings
 import com.namaplay.app.data.model.FontType
 import com.namaplay.app.data.model.WatchedEpisode
 import com.namaplay.app.data.repository.withResolvedFaTitle
+import com.namaplay.app.downloads.DownloadsSort
+import com.namaplay.app.downloads.downloadsSortFromStored
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -52,7 +54,14 @@ object StorageUtils {
         dir?.mkdirs()
         val temp = File.createTempFile(file.name + ".", ".tmp", dir)
         try {
-            temp.writeText(text)
+            // Round 110: fsync before the rename, so a power loss
+            // right after the rename cannot leave the new name
+            // pointing at unwritten (zero/truncated) content.
+            java.io.FileOutputStream(temp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
             if (!temp.renameTo(file)) {
                 // Some filesystems refuse to rename over an existing file.
                 file.delete()
@@ -81,6 +90,42 @@ object StorageUtils {
      * re-reads are gone. Callers get a copy, so nobody can
      * mutate the cached list.
      */
+    /**
+     * Round 110 — decode a JSON-array store file with the
+     * favourites level of corruption protection, adapted so the
+     * store does not brick: a strict decode first; on failure
+     * the corrupt bytes are quarantined to `<name>.corrupt`
+     * (never silently destroyed) and every record that still
+     * parses is salvaged. Callers cache the salvaged list, so
+     * the next read-modify-write builds on the survivors instead
+     * of persisting an empty transient over the real data (the
+     * pre-round-110 history/watched behaviour). A missing file
+     * is a genuine first run: empty, nothing quarantined.
+     */
+    internal inline fun <reified T> decodeStoreFileSalvaging(
+        file: File
+    ): List<T> {
+        if (!file.exists()) return emptyList()
+        val text = file.readText()
+        if (text.isBlank()) return emptyList()
+        return try {
+            savedJson.decodeFromString<List<T>>(text)
+        } catch (e: Exception) {
+            runCatching {
+                Log.e(
+                    TAG,
+                    "${file.name} is corrupt; quarantining and salvaging",
+                    e
+                )
+            }
+            JsonSalvage.quarantineCorrupt(file, text)
+            JsonSalvage.salvageJsonObjects(text).mapNotNull { obj ->
+                runCatching { savedJson.decodeFromString<T>(obj) }
+                    .getOrNull()
+            }
+        }
+    }
+
     @Volatile
     private var favoritesCache: List<FavoriteItem>? = null
 
@@ -116,6 +161,13 @@ object StorageUtils {
             }
         } catch (e: Exception) {
             Log.e(TAG, "favorites.json exists but is unreadable", e)
+            // Round 110: quarantine a copy of the corrupt bytes
+            // (the file itself stays untouched and writers keep
+            // refusing, as before — this only preserves a second
+            // copy for recovery).
+            runCatching {
+                JsonSalvage.quarantineCorrupt(file, file.readText())
+            }
             true
         }
         favoritesUnreadable = unreadable
@@ -301,6 +353,32 @@ object StorageUtils {
                 .putString(FAVORITES_SORT_KEY, sort.name).apply()
         } catch (e: Exception) {
             Log.e(TAG, "Error saving favorites sort", e)
+        }
+    }
+
+    // Downloads sort choice (date / size / name / status),
+    // persisted like the Favourites sort (round 100 addition).
+    // Sorting only reorders the display (see sortDownloads); the
+    // engine's newest-first record order is never rewritten.
+    private const val DOWNLOADS_SORT_PREFS = "downloads_sort"
+    private const val DOWNLOADS_SORT_KEY = "downloads_sort"
+
+    fun getDownloadsSort(context: Context): DownloadsSort = try {
+        downloadsSortFromStored(
+            context.getSharedPreferences(DOWNLOADS_SORT_PREFS, Context.MODE_PRIVATE)
+                .getString(DOWNLOADS_SORT_KEY, null)
+        )
+    } catch (e: Exception) {
+        Log.e(TAG, "Error loading downloads sort", e)
+        DownloadsSort.DATE_NEWEST
+    }
+
+    fun setDownloadsSort(context: Context, sort: DownloadsSort) {
+        try {
+            context.getSharedPreferences(DOWNLOADS_SORT_PREFS, Context.MODE_PRIVATE).edit()
+                .putString(DOWNLOADS_SORT_KEY, sort.name).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving downloads sort", e)
         }
     }
 
@@ -541,6 +619,12 @@ object StorageUtils {
                 val jsonString = file.readText()
                 savedJson.decodeFromString<Movie>(jsonString)
                     .withResolvedFaTitle().also {
+                    // Round 110: prewarm like saveMovieToFile —
+                    // a cold-start / evicted-cache open parsed
+                    // the description on the main thread in
+                    // the details screen's first composition.
+                    com.namaplay.app.components
+                        .prewarmDescriptionParse(it.description)
                     movieCache[movieId] = it
                     trimDetailsCache(movieCache)
                 }
@@ -616,6 +700,8 @@ object StorageUtils {
                 val jsonString = file.readText()
                 savedJson.decodeFromString<Series>(jsonString)
                     .withResolvedFaTitle().also {
+                    com.namaplay.app.components
+                        .prewarmDescriptionParse(it.description)
                     seriesCache[seriesId] = it
                     trimDetailsCache(seriesCache)
                 }
@@ -703,6 +789,10 @@ object StorageUtils {
             )
         } catch (e: Exception) {
             Log.e(TAG, "favorite_groups.json exists but is unreadable", e)
+            // Round 110: quarantine copy, as favorites.json.
+            runCatching {
+                JsonSalvage.quarantineCorrupt(file, file.readText())
+            }
             null
         }
     }
@@ -1038,7 +1128,7 @@ object StorageUtils {
     @Synchronized
     fun saveVideoPlayerSettings(context: Context, settings: VideoPlayerSettings) {
         try {
-            val jsonString = savedJson.encodeToString(settings)
+            val jsonString = savedJson.encodeToString(settings.sanitized())
             val file = File(context.filesDir, "video_player_settings.json")
             atomicWrite(file, jsonString)
             Log.d(TAG, "Video player settings saved to file")
@@ -1053,7 +1143,7 @@ object StorageUtils {
             val file = File(context.filesDir, "video_player_settings.json")
             if (file.exists()) {
                 val jsonString = file.readText()
-                savedJson.decodeFromString<VideoPlayerSettings>(jsonString)
+                savedJson.decodeFromString<VideoPlayerSettings>(jsonString).sanitized()
             } else {
                 VideoPlayerSettings.DEFAULT
             }
@@ -1134,13 +1224,13 @@ object StorageUtils {
     @Synchronized
     fun loadFavoriteChannels(context: Context): List<FavoriteChannel> {
         return try {
-            val file = File(context.filesDir, FAVORITE_CHANNELS_FILE)
-            if (file.exists()) {
-                val jsonString = file.readText()
-                savedJson.decodeFromString<List<FavoriteChannel>>(jsonString)
-            } else {
-                emptyList()
-            }
+            // Round 110: quarantine + salvage on corruption, as
+            // watch history — a corrupt file used to read as
+            // empty and the next star toggle overwrote every
+            // favourite channel with just the new one.
+            decodeStoreFileSalvaging<FavoriteChannel>(
+                File(context.filesDir, FAVORITE_CHANNELS_FILE)
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Error loading favorite channels", e)
             emptyList()
@@ -1307,7 +1397,7 @@ object StorageUtils {
     } catch (e: Exception) { false }
     fun setHideHeaderOnScrollEnabled(context: Context, enabled: Boolean) {
         try { context.getSharedPreferences(BOTTOM_BAR_PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(HIDE_HEADER_ON_SCROLL_KEY, enabled).apply() } catch (e: Exception) { }
+            .putBoolean(HIDE_HEADER_ON_SCROLL_KEY, enabled).apply() } catch (_: Exception) { /* Failed write keeps the previous value. */ }
     }
 
     // --- App security: App lock + Hide in recents ---------------------------
@@ -1507,12 +1597,16 @@ object StorageUtils {
     @Volatile
     private var playbackHistoryCache: List<PlaybackRecord>? = null
 
+    @Synchronized
     fun loadPlaybackHistory(context: Context): List<PlaybackRecord> {
         val raw = playbackHistoryCache ?: try {
             val file = File(context.filesDir, PLAYBACK_HISTORY_FILE)
-            val loaded = if (file.exists())
-                savedJson.decodeFromString<List<PlaybackRecord>>(file.readText())
-                    .sortedByDescending { it.updatedAt } else emptyList()
+            // Round 110: corrupt history quarantines + salvages
+            // (decodeStoreFileSalvaging) and the salvaged list
+            // is cached, so the next progress save can no longer
+            // overwrite the whole history with one record.
+            val loaded = decodeStoreFileSalvaging<PlaybackRecord>(file)
+                .sortedByDescending { it.updatedAt }
             playbackHistoryCache = loaded
             loaded
         } catch (e: Exception) {
@@ -1822,12 +1916,10 @@ object StorageUtils {
         watchedEpisodesCache?.let { return it.toList() }
         return try {
             val file = File(context.filesDir, "watched_episodes.json")
-            val loaded = if (file.exists()) {
-                val jsonString = file.readText()
-                savedJson.decodeFromString<List<WatchedEpisode>>(jsonString)
-            } else {
-                emptyList()
-            }
+            // Round 110: quarantine + salvage, as playback
+            // history; the salvaged list is cached so the next
+            // save builds on it instead of wiping the marks.
+            val loaded = decodeStoreFileSalvaging<WatchedEpisode>(file)
             watchedEpisodesCache = loaded
             loaded.toList()
         } catch (e: Exception) {

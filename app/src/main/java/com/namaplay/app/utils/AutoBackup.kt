@@ -1,7 +1,6 @@
 package com.namaplay.app.utils
 
 import android.annotation.SuppressLint
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -24,23 +23,38 @@ import java.util.concurrent.TimeUnit
  * Round 81, item 8 — automatic backup (device-only, no account).
  *
  * What it does: on the user's chosen interval, [AutoBackupWorker]
- * writes the exact same plain backup JSON the manual Export button
- * writes ([BackupUtils.buildBackupJson]) to a user-visible folder —
- * `Downloads/NamaPlay` through MediaStore on API 29+ (no storage
- * permission, and the files survive uninstalling the app, which is
- * the point of a backup), or the app-specific Documents folder on
- * API 24–28 where MediaStore Downloads needs a permission this app
- * does not ask for. The newest [RETENTION_COUNT] automatic files are
- * kept; older automatic files (never manual exports) are deleted.
+ * writes the exact same backup JSON the manual Export button writes
+ * ([BackupUtils.buildBackupJson]) into the app's PRIVATE storage
+ * (`filesDir/auto-backups`, round 112). The newest
+ * [RETENTION_COUNT] automatic files are kept; older automatic
+ * files (never manual exports) are deleted.
+ *
+ * Why private, not Downloads (round 112): until round 111 the
+ * files went to the public `Downloads/NamaPlay` folder (app-specific
+ * external Documents on API 24–28) as plain, readable JSON — the
+ * whole library, search history and settings, readable by any app
+ * with storage access and visible to anyone browsing Downloads.
+ * That exposure is not worth surviving uninstall. The trade-off is
+ * stated plainly in Settings: private automatic backups are removed
+ * when app data is cleared or the app is uninstalled (Android's own
+ * device backup / transfer still carries the app-private folder
+ * like the rest of the app data), and the manual Export /
+ * Encrypted export remains the copy the user keeps themselves.
+ * Restore is preserved in-app: Settings → Backup → "Restore latest
+ * automatic backup" reads the newest private file through the exact
+ * same import path as a picked file ([latestBackupText]).
+ * After the first successful private write, the legacy public
+ * automatic files (only this feature's own prefix, never manual
+ * exports) are deleted so the plain copies do not linger.
  *
  * Why plain, never encrypted: an encrypted backup needs a password,
  * and a password is never stored anywhere in this app (round 53).
  * Encrypting automatically would mean either storing the password
  * (defeats the encryption) or a Keystore-wrapped key that dies with
- * the app install (the file could never be restored after the data
- * loss a backup exists for). So automatic files are plain JSON —
- * stated plainly in Settings — and the manual encrypted export stays
- * the password-protected option.
+ * the app install. Inside the app sandbox the plain file has the
+ * same protection as the data it backs up; the manual encrypted
+ * export stays the password-protected option for a file that
+ * leaves the app.
  *
  * Scheduling: one unique periodic WorkManager job (interval + a
  * preferred time of day as the initial-delay alignment; WorkManager
@@ -84,7 +98,12 @@ object AutoBackup {
     const val RETENTION_COUNT = 5
 
     const val FILE_PREFIX = "namaplay-auto-backup-"
+
+    /** Legacy public folder (pre-round-112); only used to clean it up. */
     const val FOLDER_NAME = "NamaPlay"
+
+    /** App-private folder under filesDir (round 112). */
+    const val PRIVATE_DIR_NAME = "auto-backups"
 
     data class Settings(
         val enabled: Boolean = false,
@@ -228,11 +247,7 @@ object AutoBackup {
         val fileName = autoBackupFileName(LanguageUtils.getSavedLanguage(appContext), now)
         val json = BackupUtils.buildBackupJson(appContext)
         val written = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                writeToDownloads(appContext, fileName, json)
-            } else {
-                writeToAppDocuments(appContext, fileName, json)
-            }
+            writeBackupFile(privateBackupDir(appContext.filesDir), fileName, json)
         } catch (e: Exception) {
             Log.e(TAG, "Automatic backup write failed", e)
             false
@@ -246,9 +261,47 @@ object AutoBackup {
         } catch (e: Exception) {
             Log.e(TAG, "Error saving auto-backup stamp", e)
         }
-        pruneOldFiles(appContext)
+        prunePrivateDir(privateBackupDir(appContext.filesDir))
+        // Round 112: only after a verified private copy exists,
+        // remove the legacy plain files from public storage.
+        deleteLegacyPublicFiles(appContext)
         return fileName
     }
+
+    /** The app-private automatic-backup folder for [filesDir]. */
+    fun privateBackupDir(filesDir: File): File = File(filesDir, PRIVATE_DIR_NAME)
+
+    /** True when a private automatic backup exists to restore. */
+    fun hasPrivateBackup(context: Context): Boolean = try {
+        newestAutoBackupFile(
+            privateBackupDir(context.applicationContext.filesDir)
+                .listFiles()?.toList().orEmpty()
+        ) != null
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Text of the newest private automatic backup, or null when
+     * none exists / it cannot be read. Bounded exactly like a
+     * picked import file; the caller feeds it into the same
+     * [BackupUtils.importBackupJson] path. Call off the main thread.
+     */
+    fun latestBackupText(context: Context): String? = try {
+        val newest = newestAutoBackupFile(
+            privateBackupDir(context.applicationContext.filesDir)
+                .listFiles()?.toList().orEmpty()
+        )
+        newest?.inputStream()?.use { BackupUtils.readBackupTextBounded(it) }
+    } catch (e: Exception) {
+        Log.e(TAG, "Reading latest automatic backup failed", e)
+        null
+    }
+
+    /** Newest automatic file in [files] (mtime, then name); pure. */
+    internal fun newestAutoBackupFile(files: List<File>): File? =
+        files.filter { it.isFile && isAutoBackupFileName(it.name) }
+            .maxWithOrNull(compareBy<File>({ it.lastModified() }, { it.name }))
 
     // ---- Pure scheduling / naming logic (unit-tested) ----
 
@@ -322,101 +375,86 @@ object AutoBackup {
     fun filesToPrune(namesNewestFirst: List<String>, keep: Int = RETENTION_COUNT): List<String> =
         namesNewestFirst.filter { isAutoBackupFileName(it) }.drop(keep.coerceAtLeast(0))
 
-    // ---- File writing ----
+    // ---- File writing (app-private, round 112) ----
 
-    /** API 29+: Downloads/NamaPlay via MediaStore, no permission. */
-    @SuppressLint("NewApi") // callers guard API 29+
-    private fun writeToDownloads(context: Context, fileName: String, json: String): Boolean {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, "application/json")
-            put(
-                MediaStore.Downloads.RELATIVE_PATH,
-                "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER_NAME"
-            )
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: return false
-        val ok = try {
-            resolver.openOutputStream(uri, "wt")?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-                out.flush()
-            } != null && (querySize(context, uri) ?: 0L) > 0L
-        } catch (e: Exception) {
-            Log.e(TAG, "Automatic backup MediaStore write failed", e)
-            false
-        }
-        if (!ok) {
-            try {
-                resolver.delete(uri, null, null)
-            } catch (_: Exception) {
-                // Nothing sensible to do; the pending row is invisible.
-            }
-            return false
-        }
-        val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-        resolver.update(uri, done, null, null)
-        return true
-    }
-
-    @SuppressLint("NewApi") // callers guard API 29+
-    private fun querySize(context: Context, uri: Uri): Long? = try {
-        context.contentResolver.query(
-            uri, arrayOf(MediaStore.Downloads.SIZE), null, null, null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getLong(0) else null
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    /** API 24–28: app-specific Documents/NamaPlay (no permission). */
-    private fun writeToAppDocuments(context: Context, fileName: String, json: String): Boolean {
-        val dir = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), FOLDER_NAME
-        )
+    /**
+     * Atomic write of one automatic backup into [dir]: write a
+     * `.tmp` sibling, verify non-empty, then rename over any
+     * same-name file, so a crash mid-write never leaves a torn
+     * backup that retention or restore would trust. Pure file IO
+     * (unit-tested against a temp dir).
+     */
+    internal fun writeBackupFile(dir: File, fileName: String, json: String): Boolean {
         if (!dir.exists() && !dir.mkdirs()) return false
         val target = File(dir, fileName)
         val tmp = File(dir, "$fileName.tmp")
-        tmp.writeText(json, Charsets.UTF_8)
-        if (tmp.length() == 0L) {
-            tmp.delete()
-            return false
+        return try {
+            tmp.writeText(json, Charsets.UTF_8)
+            if (tmp.length() == 0L) {
+                tmp.delete()
+                return false
+            }
+            if (target.exists()) target.delete()
+            val renamed = tmp.renameTo(target)
+            if (!renamed) tmp.delete()
+            renamed && target.length() > 0L
+        } catch (e: Exception) {
+            Log.e(TAG, "Automatic backup private write failed", e)
+            try { tmp.delete() } catch (_: Exception) { /* Best-effort temp cleanup; the backup already failed. */ }
+            false
         }
-        if (target.exists()) target.delete()
-        return tmp.renameTo(target) && target.length() > 0L
     }
 
-    /** Deletes automatic files beyond the newest [RETENTION_COUNT]. */
-    private fun pruneOldFiles(context: Context) {
+    /** Deletes private automatic files beyond the newest [RETENTION_COUNT]. */
+    internal fun prunePrivateDir(dir: File) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                pruneDownloads(context)
-            } else {
-                val dir = File(
-                    context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), FOLDER_NAME
+            val files = dir.listFiles()
+                ?.filter { isAutoBackupFileName(it.name) }
+                ?.sortedWith(
+                    compareByDescending<File> { it.lastModified() }
+                        .thenByDescending { it.name }
                 )
-                val files = dir.listFiles()
-                    ?.filter { isAutoBackupFileName(it.name) }
-                    ?.sortedByDescending { it.lastModified() }
-                    ?: return
-                files.drop(RETENTION_COUNT).forEach { it.delete() }
-            }
+                ?: return
+            files.drop(RETENTION_COUNT).forEach { it.delete() }
         } catch (e: Exception) {
             // Retention failure must not fail the backup itself.
             Log.e(TAG, "Automatic backup retention failed", e)
         }
     }
 
+    /**
+     * Round 112 migration: deletes this feature's legacy plain
+     * files from public storage — `Downloads/NamaPlay` via
+     * MediaStore on API 29+, app-specific external Documents on
+     * API 24–28. Only the automatic prefix is touched, never a
+     * manual export. Called only after a verified private backup
+     * exists, and failures are logged, never fatal: the next
+     * successful run retries the cleanup.
+     */
+    private fun deleteLegacyPublicFiles(context: Context) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                deleteLegacyDownloads(context)
+            } else {
+                val dir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS),
+                    FOLDER_NAME
+                )
+                dir.listFiles()
+                    ?.filter { isAutoBackupFileName(it.name) }
+                    ?.forEach { it.delete() }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Legacy automatic-backup cleanup failed", e)
+        }
+    }
+
     @SuppressLint("NewApi") // callers guard API 29+
-    private fun pruneDownloads(context: Context) {
+    private fun deleteLegacyDownloads(context: Context) {
         val resolver = context.contentResolver
         val projection = arrayOf(
             MediaStore.Downloads._ID,
-            MediaStore.Downloads.DISPLAY_NAME,
-            MediaStore.Downloads.DATE_MODIFIED
+            MediaStore.Downloads.DISPLAY_NAME
         )
         val selection = "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND " +
             "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
@@ -424,37 +462,28 @@ object AutoBackup {
             "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER_NAME%",
             "$FILE_PREFIX%"
         )
-        val rows = mutableListOf<Pair<Long, String>>()
+        val ids = mutableListOf<Long>()
         resolver.query(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args,
-            "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection, args, null
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
             while (cursor.moveToNext()) {
-                rows += cursor.getLong(idCol) to (cursor.getString(nameCol) ?: "")
+                // LIKE can over-match (e.g. a renamed copy); the
+                // exact name rule decides, like retention always did.
+                if (isAutoBackupFileName(cursor.getString(nameCol) ?: "")) {
+                    ids += cursor.getLong(idCol)
+                }
             }
         }
-        val pruneNames = filesToPrune(rows.map { it.second }).toSet()
-        if (pruneNames.isEmpty()) return
-        // Delete by id, newest-first order already applied: skip the
-        // kept newest rows even when names repeat after a rename.
-        var kept = 0
-        for ((id, name) in rows) {
-            if (!isAutoBackupFileName(name)) continue
-            if (kept < RETENTION_COUNT) {
-                kept++
-                continue
-            }
-            if (name in pruneNames) {
-                val uri = Uri.withAppendedPath(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString()
-                )
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Could not prune old automatic backup", e)
-                }
+        for (id in ids) {
+            val uri = Uri.withAppendedPath(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, id.toString()
+            )
+            try {
+                resolver.delete(uri, null, null)
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not delete legacy automatic backup", e)
             }
         }
     }

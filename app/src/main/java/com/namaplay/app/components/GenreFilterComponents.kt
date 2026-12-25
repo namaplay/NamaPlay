@@ -108,7 +108,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -198,6 +197,7 @@ import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.navigation.tvFocusItem
 import coil.compose.AsyncImage
 import com.namaplay.app.utils.DeviceUtils
+import com.namaplay.app.ui.theme.AppModalBottomSheet
 
 /**
  * Round 22 — genre ids that are curated lists / collections rather than
@@ -2177,7 +2177,7 @@ private fun <T> FilterPickerSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = glassDialogColor(),
@@ -2372,7 +2372,7 @@ private fun NamePickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = glassDialogColor(),
@@ -2719,7 +2719,7 @@ private fun YearRangeSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = glassDialogColor(),
@@ -3278,7 +3278,7 @@ private fun AllFiltersSheet(
     val language = LanguageUtils.getSavedLanguage(LocalContext.current)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         containerColor = glassDialogColor(),
@@ -3941,7 +3941,7 @@ private fun GenreBottomSheet(
         else genres.filter { genreMatchesSearch(it, query, language) }
     }
     val showAllRow = query.isBlank() || matchesSearch(allGenresLabel, query)
-    ModalBottomSheet(
+    AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         // Round 10: same rule as dialogs — the sheet is one uniform glass

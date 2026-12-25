@@ -61,7 +61,6 @@ import com.namaplay.app.ui.theme.glassFilterChipColors
 import com.namaplay.app.ui.theme.glassFill
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.ModalBottomSheet
 import com.namaplay.app.ui.theme.GlassCard as Card
 import com.namaplay.app.ui.theme.SmallCardCornerRadius
 import com.namaplay.app.ui.theme.LargeCardCornerRadius
@@ -158,6 +157,7 @@ import com.namaplay.app.navigation.bottomBarClearance
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.navigation.tvFocusItem
 import kotlinx.coroutines.launch
+import com.namaplay.app.ui.theme.AppModalBottomSheet
 
 /**
  * Live TV screen.
@@ -167,6 +167,9 @@ import kotlinx.coroutines.launch
  * - Category picker -> index.m3u
  * - Fully usable with an Android TV remote (D-pad focus everywhere).
  */
+/** Picker sentinel for the «همه» (All) category option. */
+private const val LIVE_TV_ALL_CATEGORIES = "\u0000all"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveTvScreen(
@@ -189,18 +192,18 @@ fun LiveTvScreen(
     // them in the current app language (see IptvRepository.display*Name).
     val language = LanguageUtils.getSavedLanguage(context)
 
-    // Round 72 (Worker A): the Live TV categories surfaces —
-    // the categories main button and the category chips under
-    // the network search — can be hidden in Settings ->
-    // Advanced -> Section display (both shown by default; phone
-    // here, TV in TvLiveTvContent). Hiding the chips clears an
-    // active chip selection so channels are never filtered
-    // invisibly with no visible way to clear it.
+    // Round 72 (Worker A): the categories main button can be
+    // hidden in Settings -> Advanced -> Section display (shown
+    // by default; phone here, TV in TvLiveTvContent). Round 100:
+    // the category chips row under the search is gone — category
+    // filtering lives in the picker sheet («همه» first, clearing
+    // back to the Persian default) — so any Persian chip filter
+    // left over from an older build is cleared once, never
+    // filtering invisibly.
     remember(context) { SectionVisibilitySettings.ensureLoaded(context) }
     val showCategoryButton = SectionVisibilitySettings.showLiveTvCategoryButton.value
-    val showCategoryChips = SectionVisibilitySettings.showLiveTvCategoryChips.value
-    LaunchedEffect(showCategoryChips) {
-        if (!showCategoryChips && viewModel.selectedPersianCategory != null) {
+    LaunchedEffect(Unit) {
+        if (viewModel.selectedPersianCategory != null) {
             viewModel.selectPersianCategory(null)
         }
     }
@@ -280,20 +283,6 @@ fun LiveTvScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // ---------- Persian category chips (default mode only) ----------
-        // Round 72: category chips hideable (see top of screen).
-        // Round 76, item 4: reorderable like the browse buttons.
-        if (showCategoryChips &&
-            viewModel.browseMode == TvBrowseMode.PERSIAN && viewModel.persianCategories.isNotEmpty()) {
-            LiveTvCategoryChips(
-                viewModel = viewModel,
-                language = language,
-                isTv = false
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
 
         }
         }
@@ -503,7 +492,7 @@ fun LiveTvScreen(
             titleIcon = Icons.Default.Public,
             items = viewModel.countryList,
             isLoading = viewModel.isCountryListLoading,
-            selectedItem = if (viewModel.browseMode == TvBrowseMode.COUNTRY) viewModel.selectedGroup else null,
+            selectedItem = viewModel.selectedCountry,
             // Round 67, item 1: flag rendered by the row (Lion and
             // Sun image for Iran, emoji otherwise), not in the label.
             itemLabel = { country ->
@@ -519,18 +508,44 @@ fun LiveTvScreen(
     }
 
     // ---------- Category picker (sheet on phone, dialog on TV) ----------
+    // Round 100: «همه» (All) is the first option — it clears the
+    // category filter back to the Persian default, replacing the
+    // removed chips row's All chip. The sentinel never collides
+    // with a feed category (control-char prefixed).
     if (showCategoryPicker) {
+        val allLabel = stringResource(R.string.tv_all)
         LiveTvPicker(
             title = stringResource(R.string.tv_select_category),
             titleIcon = Icons.Default.Category,
-            items = viewModel.categoryList,
+            items = listOf(LIVE_TV_ALL_CATEGORIES) + viewModel.categoryList,
             isLoading = viewModel.isCategoryListLoading,
-            selectedItem = if (viewModel.browseMode == TvBrowseMode.CATEGORY) viewModel.selectedGroup else null,
-            itemLabel = { IptvRepository.displayCategoryName(it, language) },
-            itemIcon = ::tvCategoryIcon,
+            // Round 110: the remembered category stays selected
+            // in the picker across mode switches; Persian mode
+            // still shows All unless a category was remembered
+            // and the user is browsing it.
+            selectedItem = when (viewModel.browseMode) {
+                TvBrowseMode.CATEGORY -> viewModel.selectedCategory
+                TvBrowseMode.PERSIAN -> LIVE_TV_ALL_CATEGORIES
+                else -> viewModel.selectedCategory
+            },
+            itemLabel = { item ->
+                if (item == LIVE_TV_ALL_CATEGORIES) allLabel
+                else IptvRepository.displayCategoryName(item, language)
+            },
+            itemIcon = { item ->
+                if (item == LIVE_TV_ALL_CATEGORIES) {
+                    tvCategoryIcon(allLabel)
+                } else {
+                    tvCategoryIcon(item)
+                }
+            },
             onItemSelected = { category ->
                 showCategoryPicker = false
-                viewModel.selectCategory(category)
+                if (category == LIVE_TV_ALL_CATEGORIES) {
+                    viewModel.selectPersianDefault()
+                } else {
+                    viewModel.selectCategory(category)
+                }
             },
             onDismiss = { showCategoryPicker = false }
         )
@@ -1190,86 +1205,6 @@ private fun LiveTvBrowsePill(
 }
 
 /**
- * The Persian category chips («همه» + the feed's categories),
- * reorderable like the browse buttons. Callers gate visibility
- * (round-72 toggle, Persian mode, non-empty feed); the stored order
- * survives hiding and feed changes (see [LiveTvFilterOrder]).
- */
-@Composable
-internal fun LiveTvCategoryChips(
-    viewModel: LiveTvViewModel,
-    language: String,
-    isTv: Boolean,
-    modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp)
-) {
-    val context = LocalContext.current
-    val categories = viewModel.persianCategories.distinct()
-    LiveTvReorderableRow(
-        availableIds = listOf(LiveTvFilterOrder.ALL_CATEGORIES) + categories,
-        knownIds = listOf(LiveTvFilterOrder.ALL_CATEGORIES) + categories,
-        loadStored = { LiveTvFilterOrderStore.loadCategories(context) },
-        saveStored = { LiveTvFilterOrderStore.saveCategories(context, it) },
-        isTv = isTv,
-        // Chips are 12dp-cornered (theme small), not pills: the drag
-        // backing follows the chip shape.
-        backingShape = SmallCardShape,
-        // Round 77, item 1: FilterChip draws 32dp centred in its 48dp
-        // touch-target box; inset the drag backing/shadow by 8dp so
-        // no dark slab rims show above/below the chip border.
-        backingVerticalInset = 8.dp,
-        backingCornerRadius = SmallCardCornerRadius,
-        fallbackWidth = 110.dp,
-        modifier = modifier,
-        contentPadding = contentPadding
-    ) { chipId ->
-        if (chipId == LiveTvFilterOrder.ALL_CATEGORIES) {
-            LiveTvCategoryChip(
-                label = stringResource(R.string.tv_all),
-                icon = tvCategoryIcon(stringResource(R.string.tv_all)),
-                selected = viewModel.selectedPersianCategory == null,
-                focusKey = "tv-all-categories",
-                onClick = { viewModel.selectPersianCategory(null) }
-            )
-        } else {
-            LiveTvCategoryChip(
-                label = IptvRepository.displayCategoryName(chipId, language),
-                icon = tvCategoryIcon(chipId),
-                selected = viewModel.selectedPersianCategory == chipId,
-                focusKey = "tv-category-$chipId",
-                onClick = { viewModel.selectPersianCategory(chipId) }
-            )
-        }
-    }
-}
-
-/** One category chip: the AllFiltersSheet option-chip pattern. */
-@Composable
-private fun LiveTvCategoryChip(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    focusKey: String,
-    onClick: () -> Unit
-) {
-    FilterChip(
-        modifier = Modifier.tvFocusItem(focusKey)
-            .tvBringIntoViewOnFocus()
-            .tvFocusBorder(SmallCardShape),
-        selected = selected,
-        onClick = onClick,
-        leadingIcon = {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-        },
-        label = { Text(label, maxLines = 1) },
-        colors = glassFilterChipColors(),
-        border = glassControlChipBorder(selected)
-        // No shape override: the theme chip shape (AppShapes.small,
-        // 12dp) every other chip in the app renders with.
-    )
-}
-
-/**
  * One reorderable Live TV control row: the GenreFilterSection pill
  * row's mechanism (long-press drag + edge auto-scroll on phones,
  * MENU / long-OK move menu on TV, release persists, cancel
@@ -1629,7 +1564,7 @@ private fun LiveTvPicker(
     } else {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-        ModalBottomSheet(
+        AppModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
             containerColor = glassDialogColor(),

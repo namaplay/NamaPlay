@@ -306,7 +306,7 @@ object ChannelLogoFallbacks {
         val downloaded = try {
             val request = Request.Builder()
                 .url(LOGOS_URL)
-                .header("User-Agent", "NamaPlay (Android)")
+                .header("User-Agent", "${com.namaplay.app.utils.appUserAgent} (Android)")
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null

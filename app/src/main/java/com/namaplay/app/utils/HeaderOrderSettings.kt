@@ -67,6 +67,36 @@ object HeaderOrderLogic {
      */
     const val THEME = "theme"
 
+    /**
+     * Round 100: header title auto-fit. A long section title
+     * («آخرین تماشاها») ellipsized inside its capped slot; instead
+     * the title font scales down just enough to fit the slot, in
+     * every section/language/order, without moving any element.
+     * [measuredPx] is the title width at the base style,
+     * [availablePx] the slot width left for text. The floor keeps
+     * even a pathological title readable (it ellipsizes only past
+     * that, which no real section title reaches).
+     */
+    const val TITLE_MIN_FIT_SCALE = 0.55f
+
+    /**
+     * Round 101: the exact-fit scale still ellipsised on the
+     * phone («دانلودها» -> «دانلود...»): scaling to precisely
+     * the slot width leaves no room for glyph rounding /
+     * font-padding differences between the measurer and the
+     * rendered Text, so the last glyphs were replaced by the
+     * ellipsis. Fit to 92% of the slot instead — a few
+     * percent smaller, never truncated.
+     */
+    const val TITLE_FIT_SAFETY = 0.92f
+
+    fun titleFitScale(measuredPx: Float, availablePx: Float): Float {
+        if (measuredPx <= 0f || availablePx <= 0f) return 1f
+        if (measuredPx <= availablePx * TITLE_FIT_SAFETY) return 1f
+        return (availablePx * TITLE_FIT_SAFETY / measuredPx)
+            .coerceIn(TITLE_MIN_FIT_SCALE, 1f)
+    }
+
     /** Round-81 (v2.81.0) id of the [THEME] element (see there). */
     const val LEGACY_FAVORITES = "favorites"
 

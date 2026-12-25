@@ -24,8 +24,9 @@ class BottomBarSettingsRound57Test {
         assertEquals(BottomBarLabelMode.LABELED, BottomBarSettings.DEFAULT_LABEL_MODE)
         assertEquals(BottomBarShape.PILL, BottomBarSettings.DEFAULT_SHAPE)
         assertEquals(58, BottomBarLogic.DEFAULT_HEIGHT_DP)
+        // Round 100: Downloads sits directly before Settings.
         assertEquals(
-            listOf("home", "discover", "favorites", "settings"),
+            listOf("home", "discover", "favorites", "downloads", "settings"),
             BottomBarLogic.DEFAULT_ORDER
         )
     }
@@ -187,15 +188,47 @@ class BottomBarSettingsRound57Test {
             BottomBarLogic.DEFAULT_ORDER,
             BottomBarLogic.sanitizeOrder(emptyList())
         )
+        // A full stored order including downloads is kept exactly,
+        // even with downloads after settings (user reorder wins).
         assertEquals(
-            listOf("settings", "favorites", "discover", "home"),
+            listOf("settings", "downloads", "favorites", "discover", "home"),
+            BottomBarLogic.sanitizeOrder(
+                listOf("settings", "downloads", "favorites", "discover", "home")
+            )
+        )
+        assertEquals(
+            listOf("favorites", "home", "discover", "downloads", "settings"),
+            BottomBarLogic.sanitizeOrder(listOf("favorites", "favorites", "bogus"))
+        )
+    }
+
+    // ---- round 100: Downloads tab migration ----
+
+    @Test
+    fun preRound100OrderGainsDownloadsBeforeSettings() {
+        // The old default order: downloads inserted before settings,
+        // everything else exactly as stored.
+        assertEquals(
+            listOf("home", "discover", "favorites", "downloads", "settings"),
+            BottomBarLogic.sanitizeOrder(
+                listOf("home", "discover", "favorites", "settings")
+            )
+        )
+        // A customised old order (Settings moved first): downloads
+        // still lands directly before Settings, the rest untouched.
+        assertEquals(
+            listOf("downloads", "settings", "favorites", "discover", "home"),
             BottomBarLogic.sanitizeOrder(
                 listOf("settings", "favorites", "discover", "home")
             )
         )
+        // An old backup's tab order goes through the same sanitize
+        // on import (BottomBarSettings.applyImported).
         assertEquals(
-            listOf("favorites", "home", "discover", "settings"),
-            BottomBarLogic.sanitizeOrder(listOf("favorites", "favorites", "bogus"))
+            listOf("favorites", "home", "downloads", "settings", "discover"),
+            BottomBarLogic.sanitizeOrder(
+                listOf("favorites", "home", "settings", "discover")
+            )
         )
     }
 

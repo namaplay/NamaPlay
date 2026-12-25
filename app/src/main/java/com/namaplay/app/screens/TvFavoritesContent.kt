@@ -183,7 +183,7 @@ internal fun TvFavoritesContent(
         withFrameNanos { }
         try {
             (if (showHistory) historyTab else favoritesTab).requestFocus()
-        } catch (_: IllegalStateException) { }
+        } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
     }
 
     LaunchedEffect(restoreGroupFocus, restoreEmptyFocus, groups, favorites, selectedGroup, showHistory) {
@@ -192,7 +192,7 @@ internal fun TvFavoritesContent(
             gridState.scrollToItem(2)
             withFrameNanos { }
             try { groupFocus.requestFocus() } catch (_: IllegalStateException) {
-                try { favoritesTab.requestFocus() } catch (_: IllegalStateException) { }
+                try { favoritesTab.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             }
             onGroupRestored()
         }
@@ -200,7 +200,7 @@ internal fun TvFavoritesContent(
             gridState.scrollToItem(3)
             withFrameNanos { }
             try { firstCardFocus.requestFocus() } catch (_: IllegalStateException) {
-                try { favoritesTab.requestFocus() } catch (_: IllegalStateException) { }
+                try { favoritesTab.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             }
             onEmptyRestored()
         }
@@ -215,7 +215,7 @@ internal fun TvFavoritesContent(
         if (favorites.isEmpty()) {
             gridState.scrollToItem(3) // Full-width empty action after header/tabs/groups.
             withFrameNanos { }
-            try { firstCardFocus.requestFocus() } catch (_: IllegalStateException) { }
+            try { firstCardFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             pendingCardKey = null
             return@LaunchedEffect
         }
@@ -233,7 +233,7 @@ internal fun TvFavoritesContent(
                     requester.requestFocus()
                     pendingCardKey = null
                     return@LaunchedEffect
-                } catch (_: IllegalStateException) { }
+                } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             }
         }
     }

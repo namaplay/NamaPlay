@@ -1,13 +1,21 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Round 110: Auto Backup rules (android:fullBackupContent, API < 31;
+  data_extraction_rules.xml covers API 31+). Everything is backed up
+  except download payloads: partial files
+  (filesDir/download-partials) are incomplete by definition —
+  restoring one would resume from bytes that may not match the
+  record, and they can be gigabytes; finished media in the app
+  folders (filesDir/Downloads fallback, external Download/NamaPlay
+  on API 24-28) is likewise large and re-downloadable; cached
+  download posters are re-fetched. Download RECORDS (shared preferences
+  download records) still back up: on restore the engine sees the
+  partial is absent and restarts that download from byte 0 instead
+  of trusting a restored partial.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="file" path="download-partials/" />
+    <exclude domain="file" path="download-posters/" />
+    <exclude domain="file" path="Downloads/" />
+    <exclude domain="external" path="Download/NamaPlay/" />
 </full-backup-content>

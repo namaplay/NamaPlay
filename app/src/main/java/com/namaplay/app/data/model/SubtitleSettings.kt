@@ -52,7 +52,17 @@ data class SubtitleSettings(
      * DEFAULT, so existing settings migrate intact.
      */
     val subtitleFontType: FontType = FontType.DEFAULT,
-    val subtitleEnglishFontType: EnglishFontType = EnglishFontType.DEFAULT
+    val subtitleEnglishFontType: EnglishFontType = EnglishFontType.DEFAULT,
+    /**
+     * Round 112 — subtitle timing shift in ms; positive shows
+     * subtitles later. Applied in full (both signs) to an uploaded
+     * subtitle by re-timing its cues; for an embedded track only a
+     * positive delay can be honoured (cues are held back), because
+     * the player cannot show a cue before the stream delivers it.
+     */
+    val delayMs: Int = 0,
+    /** Round 112 — decoding for uploaded subtitle files. */
+    val encoding: SubtitleEncoding = SubtitleEncoding.AUTO
 ) {
     /**
      * Colours after their opacity is applied. Opacity *replaces* the alpha
@@ -138,7 +148,8 @@ data class SubtitleSettings(
             verticalOffsetDp = verticalOffsetDp.coerceIn(
                 VERTICAL_OFFSET_MIN_DP, VERTICAL_OFFSET_MAX_DP
             ),
-            outlineThicknessDp = clampedOutlineThicknessDp
+            outlineThicknessDp = clampedOutlineThicknessDp,
+            delayMs = delayMs.coerceIn(DELAY_MIN_MS, DELAY_MAX_MS)
         )
         return if (clean == this) this else clean
     }
@@ -173,6 +184,11 @@ data class SubtitleSettings(
         const val TEXT_SIZE_MAX_SP = 60f
         const val VERTICAL_OFFSET_MIN_DP = -100
         const val VERTICAL_OFFSET_MAX_DP = 100
+
+        /** Round 112 subtitle delay bounds/step (ms). */
+        const val DELAY_MIN_MS = -10_000
+        const val DELAY_MAX_MS = 10_000
+        const val DELAY_STEP_MS = 250
 
         // Default subtitle settings with transparent background
         val DEFAULT = SubtitleSettings()

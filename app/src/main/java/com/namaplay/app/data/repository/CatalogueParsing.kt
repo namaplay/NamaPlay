@@ -1149,37 +1149,162 @@ internal fun isTeaserEpisode(title: String?): Boolean {
 
 /** Persian ordinal words the API uses in season titles ("فصل اول ..."). */
 private val PERSIAN_ORDINALS = mapOf(
-    "اول" to 1, "دوم" to 2, "سوم" to 3, "چهارم" to 4, "پنجم" to 5,
+    "اول" to 1, "یکم" to 1, "دوم" to 2, "سوم" to 3, "چهارم" to 4, "پنجم" to 5,
     "ششم" to 6, "هفتم" to 7, "هشتم" to 8, "نهم" to 9, "دهم" to 10,
     "یازدهم" to 11, "دوازدهم" to 12, "سیزدهم" to 13, "چهاردهم" to 14,
     "پانزدهم" to 15, "شانزدهم" to 16, "هفدهم" to 17, "هجدهم" to 18,
-    "نوزدهم" to 19, "بیستم" to 20
+    "نوزدهم" to 19, "بیستم" to 20,
+    // Round 110: round tens past 20 (long-running series pass
+    // season 20; compounds like "بیست و یکم" are composed in
+    // parsePersianOrdinal below).
+    "سی‌ام" to 30, "سی ام" to 30, "چهلم" to 40, "پنجاهم" to 50,
+    "شصتم" to 60, "هفتادم" to 70, "هشتادم" to 80, "نودم" to 90,
+    "صدم" to 100
 )
+
+/** Persian tens words that head a compound ordinal ("بیست و یکم" = 21). */
+private val PERSIAN_TENS = mapOf(
+    "بیست" to 20, "سی" to 30, "چهل" to 40, "پنجاه" to 50,
+    "شصت" to 60, "هفتاد" to 70, "هشتاد" to 80, "نود" to 90
+)
+
+/**
+ * Persian ordinal at the START of [text]: a single word
+ * ("اول".."بیستم", "سی‌ام") or a compound past 20
+ * ("بیست و یکم" 21, "سی و دوم" 32, ZWNJ or space joined).
+ * Null when [text] does not start with one.
+ */
+private fun parsePersianOrdinal(text: String): Int? {
+    val normalized = text.replace('\u200C', ' ').trim()
+    // Compounds first: "بیست و یکم" must not match the bare
+    // tens word "بیست" (20) as a prefix and stop there.
+    for ((tensWord, tens) in PERSIAN_TENS) {
+        if (!normalized.startsWith("$tensWord و ")) continue
+        val rest = normalized.removePrefix("$tensWord و ").trim()
+        val unit = PERSIAN_ORDINALS.entries
+            .filter { it.value in 1..9 }
+            .firstOrNull { (word, _) ->
+                rest == word || rest.startsWith("$word ") ||
+                    rest.startsWith("$word،") || rest.startsWith("$word,")
+            }?.value
+        if (unit != null) return tens + unit
+    }
+    // Longest keys first so "سی ام" wins over a shorter prefix.
+    for ((word, value) in PERSIAN_ORDINALS.entries
+        .sortedByDescending { it.key.length }) {
+        val key = word.replace('\u200C', ' ')
+        if (normalized == key || normalized.startsWith("$key ") ||
+            normalized.startsWith("$key،") || normalized.startsWith("$key,")
+        ) {
+            return value
+        }
+    }
+    return null
+}
+
+/** English ordinal/cardinal words for season titles past 20. */
+private val ENGLISH_SEASON_WORDS = mapOf(
+    "one" to 1, "first" to 1, "two" to 2, "second" to 2,
+    "three" to 3, "third" to 3, "four" to 4, "fourth" to 4,
+    "five" to 5, "fifth" to 5, "six" to 6, "sixth" to 6,
+    "seven" to 7, "seventh" to 7, "eight" to 8, "eighth" to 8,
+    "nine" to 9, "ninth" to 9, "ten" to 10, "tenth" to 10,
+    "eleven" to 11, "eleventh" to 11, "twelve" to 12, "twelfth" to 12,
+    "thirteen" to 13, "thirteenth" to 13, "fourteen" to 14,
+    "fourteenth" to 14, "fifteen" to 15, "fifteenth" to 15,
+    "sixteen" to 16, "sixteenth" to 16, "seventeen" to 17,
+    "seventeenth" to 17, "eighteen" to 18, "eighteenth" to 18,
+    "nineteen" to 19, "nineteenth" to 19, "twenty" to 20,
+    "twentieth" to 20, "thirty" to 30, "thirtieth" to 30,
+    "forty" to 40, "fortieth" to 40, "fifty" to 50, "fiftieth" to 50,
+    "sixty" to 60, "sixtieth" to 60, "seventy" to 70,
+    "seventieth" to 70, "eighty" to 80, "eightieth" to 80,
+    "ninety" to 90, "ninetieth" to 90, "hundred" to 100,
+    "hundredth" to 100
+)
+
+private val ENGLISH_TENS = mapOf(
+    "twenty" to 20, "thirty" to 30, "forty" to 40, "fifty" to 50,
+    "sixty" to 60, "seventy" to 70, "eighty" to 80, "ninety" to 90
+)
+
+/**
+ * English season word at the START of [text]: single
+ * ("twenty", "twentieth") or compound past 20
+ * ("twenty-one", "twenty first" = 21). Null otherwise.
+ */
+private fun parseEnglishSeasonWord(text: String): Int? {
+    val normalized = text.lowercase().replace('-', ' ').trim()
+    val words = normalized.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return null
+    val tens = ENGLISH_TENS[words[0]]
+    if (tens != null && words.size > 1) {
+        val unit = ENGLISH_SEASON_WORDS[words[1]]
+            ?.takeIf { it in 1..9 }
+        if (unit != null) return tens + unit
+    }
+    return ENGLISH_SEASON_WORDS[words[0]]
+}
+
+private fun digitsToInt(digits: String): Int? =
+    digits.map { Character.digit(it, 10) }.joinToString("")
+        .toIntOrNull()
 
 /**
  * Logical season number parsed from an API season title.
  *
- * Season titles are always "فصل <ordinal> [quality] [زیرنویس|دوبله پارسی]",
- * e.g. "فصل اول 720 زیرنویس", "فصل دوم 1080 زیرنویس", "فصل اول 720 دوبله پارسی"
- * (verified live 2026-12-07). Returns null when the title carries no
- * recognisable season number, so callers can fall back to the raw season id.
+ * Season titles are usually "فصل <ordinal> [quality]
+ * [زیرنویس|دوبله پارسی]", e.g. "فصل اول 720 زیرنویس"
+ * (verified live 2026-12-07). Round 110 widened the shapes
+ * that used to return null (and so fell back to the raw
+ * season id, splitting one logical season in two):
+ * glued digits ("فصل۲", "Season2"), digit seasons past 20
+ * ("فصل ۲۱", "Season 21"), Persian compound ordinals
+ * ("فصل بیست و یکم") and English words ("Season twenty-one",
+ * "Season Twenty First"). Returns null when the title
+ * carries no recognisable season number, so callers can
+ * fall back to the raw season id.
  */
 internal fun parseLogicalSeasonNumber(seasonTitle: String?): Int? {
     if (seasonTitle.isNullOrBlank()) return null
-    val match = cachedRegex("""فصل\s+(\S+)""").find(seasonTitle) ?: return null
-    val token = match.groupValues[1].trimEnd('،', ',', '.', ')')
-    PERSIAN_ORDINALS[token]?.let { return it }
-    val ascii = token.map { Character.digit(it, 10) }.joinToString("")
-    return ascii.toIntOrNull()
+    val title = seasonTitle.trim()
+    // Persian: فصل glued to digits, or فصل + ordinal words.
+    cachedRegex("""فصل\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""")
+        .find(title)?.let { return digitsToInt(it.groupValues[1]) }
+    cachedRegex("""فصل[\s\u200C]+(.+)""").find(title)?.let { match ->
+        parsePersianOrdinal(match.groupValues[1])?.let { return it }
+    }
+    // English: Season2 / Season 21 / Season twenty-one.
+    cachedRegex("""(?i)(?:^|[\s._\-(\[])season\s*[:#-]?[ ]*([0-9]+)""")
+        .find(title)?.let { return it.groupValues[1].toIntOrNull() }
+    cachedRegex("""(?i)(?:^|[\s._\-(\[])season[\s\-]+(.+)""")
+        .find(title)?.let { match ->
+            parseEnglishSeasonWord(match.groupValues[1])
+                ?.let { return it }
+        }
+    return null
 }
 
-/** Episode number from a title ("قسمت 12", "S01E12"); null when unnumbered. */
-private fun episodeNumberForCount(title: String): Int? {
-    val digits = cachedRegex("""(?i)s[0-9۰-۹٠-٩]+e([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
-        ?: cachedRegex("""قسمت\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
-        ?: cachedRegex("""(?i)(?:episode|ep)\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
+/**
+ * THE episode-number parser (round 110: three copies —
+ * count, link groups, new-episode detector — had drifted;
+ * the count copy still matched the "ep" inside "Deep 2").
+ * "قسمت 12" / "قسمت۱۲", "S01E12", "Episode 12" / "Episode12",
+ * "Ep. 12" / "(ep12)"; null when unnumbered. Latin forms
+ * require a word boundary before them, so "Deep 2" /
+ * "Step 12" / "Class01E12" invent no episode number.
+ */
+internal fun parseEpisodeNumber(title: String): Int? {
+    val digits = cachedRegex(
+        """(?i)(?:^|[\s._\-(\[])s[0-9۰-۹٠-٩]+e([0-9۰-۹٠-٩]+)"""
+    ).find(title)?.groupValues?.get(1)
+        ?: cachedRegex("""قسمت\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""")
+            .find(title)?.groupValues?.get(1)
+        ?: cachedRegex(
+            """(?i)(?:^|[\s._\-(\[])(?:episode|ep)\.?\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)"""
+        ).find(title)?.groupValues?.get(1)
         ?: return null
-    return digits.map { Character.digit(it, 10) }.joinToString("").toIntOrNull()
+    return digitsToInt(digits)
 }
 
 /**
@@ -1219,7 +1344,7 @@ internal fun countLogicalSeasonsAndEpisodes(seasons: List<Season>): Pair<Int, In
         val seen = episodesBySeason.getOrPut(key) { mutableSetOf() }
         for (episode in season.episodes) {
             if (isTeaserEpisode(episode.title)) continue
-            val number = episodeNumberForCount(episode.title)
+            val number = parseEpisodeNumber(episode.title)
             seen.add(number ?: episode.title.trim().lowercase())
         }
     }

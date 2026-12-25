@@ -83,7 +83,6 @@ internal fun TvLiveTvContent(
     // clear-on-hide lives in LiveTvScreen, which owns the VM.
     remember(context) { SectionVisibilitySettings.ensureLoaded(context) }
     val showCategoryButton = SectionVisibilitySettings.showLiveTvCategoryButton.value
-    val showCategoryChips = SectionVisibilitySettings.showLiveTvCategoryChips.value
     val channels = viewModel.channels.distinctBy { it.favoriteKey }
     val columns = DeviceUtils.getGridColumns(context)
     val headerFocus = remember { FocusRequester() }
@@ -157,17 +156,6 @@ internal fun TvLiveTvContent(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
                                 alpha = if (viewModel.searchQuery.isEmpty()) 0.4f else 1f))
                     }
-                }
-                if (showCategoryChips &&
-                    viewModel.browseMode == TvBrowseMode.PERSIAN &&
-                    viewModel.persianCategories.isNotEmpty()) {
-                    LiveTvCategoryChips(
-                        viewModel = viewModel,
-                        language = language,
-                        isTv = true,
-                        modifier = Modifier.padding(top = 8.dp),
-                        contentPadding = PaddingValues(0.dp)
-                    )
                 }
             }
         }

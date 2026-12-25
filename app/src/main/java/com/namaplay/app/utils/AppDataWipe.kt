@@ -44,12 +44,13 @@ import java.nio.file.Files
  *
  * What is deliberately NOT touched: anything outside the app's own
  * data — exported backup files (written through the SAF picker to a
- * user-chosen place), automatic-backup files in Downloads/NamaPlay
- * (round 81; they exist to survive exactly this), and
- * posters/screenshots in the public Pictures folder. On API 24–28
- * automatic backups live in getExternalFilesDir/Documents/NamaPlay;
- * the system clear-data removes that with the rest of the app data,
- * and the manual fallback below deletes it too.
+ * user-chosen place) and posters/screenshots in the public Pictures
+ * folder. Automatic backups are app-private since round 112
+ * (filesDir/auto-backups), so they go with the wipe like the rest
+ * of the app data — Settings says so; the manual/encrypted export
+ * is the copy that survives. Legacy pre-round-112 automatic files
+ * in Downloads/NamaPlay are outside app data and stay until the
+ * next automatic backup deletes them (AutoBackup).
  *
  * Mechanism: [ActivityManager.clearApplicationUserData] — the exact
  * system «Clear storage» operation. It erases the whole app data

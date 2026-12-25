@@ -1,10 +1,9 @@
 package com.namaplay.app.notifications
 
-import com.namaplay.app.utils.cachedRegex
-
 import com.namaplay.app.data.model.Season
 import com.namaplay.app.data.repository.countLogicalSeasonsAndEpisodes
 import com.namaplay.app.data.repository.isTeaserEpisode
+import com.namaplay.app.data.repository.parseEpisodeNumber
 import com.namaplay.app.data.repository.parseLogicalSeasonNumber
 
 /**
@@ -41,9 +40,10 @@ object NewEpisodeDetector {
 
         /**
          * Fewer episodes than the baseline (provider removed episodes /
-         * re-cut a season). Never notify; silently re-baseline to the
-         * smaller total so a later re-add is not reported as new twice
-         * over — the next genuine increase is measured from here.
+         * re-cut a season / a transient partial answer). Never
+         * notify, and (round 110) never re-baseline downwards:
+         * the worker keeps the old baseline, so a later full
+         * answer cannot report already-known episodes as new.
          */
         data class Decreased(val snapshot: EpisodeSnapshot) : Result
 
@@ -128,15 +128,12 @@ object NewEpisodeDetector {
             (season == prevSeason && episode > prevEpisode)
     }
 
-    /** Episode number from a title ("قسمت 12", "S01E12"); null when unnumbered. */
-    internal fun episodeNumberOf(title: String): Int? {
-        val digits = cachedRegex("""(?i)s[0-9۰-۹٠-٩]+e([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
-            ?: cachedRegex("""قسمت\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
-            // Round 85 debug: word-boundary the Latin forms — the
-            // bare "ep" matched inside "Step 12" / "Deep 2" and
-            // invented an episode number for unnumbered titles.
-            ?: cachedRegex("""(?i)(?:^|[\s._-])(?:episode|ep)\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)""").find(title)?.groupValues?.get(1)
-            ?: return null
-        return digits.map { Character.digit(it, 10) }.joinToString("").toIntOrNull()
-    }
+    /**
+     * Episode number from a title; delegates to the one
+     * shared parser (round 110 — the three copies had
+     * drifted, and only this one had the "Deep 2"
+     * word-boundary fix).
+     */
+    internal fun episodeNumberOf(title: String): Int? =
+        parseEpisodeNumber(title)
 }

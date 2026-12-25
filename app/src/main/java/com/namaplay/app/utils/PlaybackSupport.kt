@@ -8,6 +8,23 @@ import java.util.Locale
 internal object PlaybackSupport {
     const val MAX_AUTO_RETRIES = 2
 
+    /**
+     * Round 110: sustained actual playing that earns the
+     * auto-retry budget back. The counter used to reset only on
+     * a manual retry tap, so two drops early in a film left a
+     * later drop — after an hour of clean playback — with no
+     * auto-retry at all. Resetting on STATE_READY alone would
+     * let a flapping stream retry forever, so the reset needs
+     * this much continuous playing.
+     */
+    const val AUTO_RETRY_RESET_PLAYING_MS = 30_000L
+
+    fun shouldResetAutoRetry(
+        autoRetryCount: Int,
+        continuousPlayingMs: Long
+    ): Boolean = autoRetryCount > 0 &&
+        continuousPlayingMs >= AUTO_RETRY_RESET_PLAYING_MS
+
     fun mimeType(sourceType: String?): String? = when (
         sourceType?.trim()?.substringBefore(';')?.lowercase(Locale.ROOT)
     ) {

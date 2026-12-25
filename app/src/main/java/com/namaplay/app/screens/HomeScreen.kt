@@ -1,6 +1,14 @@
 package com.namaplay.app.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -35,7 +43,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -54,7 +61,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -125,6 +136,7 @@ import com.namaplay.app.components.MenuActionIcon
 import com.namaplay.app.components.MoveEarlierIcon
 import com.namaplay.app.components.MoveLaterIcon
 import androidx.compose.material.icons.filled.Refresh
+import com.namaplay.app.ui.theme.AppDropdownMenu
 
 /**
  * Discover tabs. Each tab hosts the existing full list screen (with its
@@ -433,6 +445,20 @@ private fun rememberRowSnapFling(state: LazyListState): FlingBehavior {
 }
 
 /**
+ * Round 105 follow-up: the Explore Movies / Series / TV tab
+ * row collapses while scrolling down and restores on scroll
+ * up / at the top, exactly like Downloads' tabs + search and
+ * Favourites' tabs + chips (Jason asked for the same here).
+ * Never collapsed on TV (D-pad focus may sit in the row) and
+ * never mid drag-reorder (the row being dragged must stay).
+ */
+internal fun exploreTabsCollapsed(
+    collapseStateCollapsed: Boolean,
+    isTv: Boolean,
+    draggingTab: Boolean
+): Boolean = collapseStateCollapsed && !isTv && !draggingTab
+
+/**
  * Discover: the full Movies / Series / Live TV lists behind one route, as
  * tabs. Each tab is the existing list screen (banner, Continue Watching,
  * genre chips, sort dropdown, pagination), so nothing reachable before is
@@ -461,10 +487,11 @@ fun DiscoverScreen(
     // shared header above the chips and the nested screens hide their own
     // (showHeader = false) — header, then chips, then the list. TV is
     // untouched: its pinned headers and D-pad focus graph stay as they
-    // are, chips first as before. The header + chips are pinned (the
-    // nested list scrolls in the Box below); the chips must stay visible
-    // as the tab switcher, and a scrolling header above pinned chips
-    // would be the same broken order in motion.
+    // are, chips first as before. The header is pinned (the
+    // nested list scrolls in the Box below); round 105
+    // follow-up the chips collapse on scroll down and restore
+    // on scroll up, like Downloads/Favourites — the header
+    // pill itself never moves.
     // The Live TV VPN-help button lives in LiveTvScreen's own header on
     // its standalone route; hosted here the header is hoisted, so the
     // button lives in the hoisted header on the Live TV tab and opens the
@@ -518,6 +545,52 @@ fun DiscoverScreen(
     val isRtlLayout = LocalLayoutDirection.current == LayoutDirection.Rtl
     val tabSpacingPx = with(LocalDensity.current) { 8.dp.toPx() }
 
+    // Round 105 follow-up: tab row collapses on scroll down,
+    // restores on scroll up (same 48dp hysteresis as
+    // Favourites/Downloads). The nested lists own their scroll
+    // states, so Discover only OBSERVES their deltas through a
+    // nested-scroll connection on the content Box below —
+    // consuming nothing, so scrolling, flings and
+    // pull-to-refresh are untouched. Position is synthetic
+    // (accumulated travel): FavoritesHeaderLogic only needs
+    // signed deltas + an at-top signal, and upward travel past
+    // the threshold restores before the top is reached.
+    // Switching tabs always restores the row.
+    var tabsCollapse by remember {
+        mutableStateOf(FavoritesHeaderLogic.CollapseState())
+    }
+    var tabsScrollPositionPx by remember { mutableFloatStateOf(0f) }
+    val tabsCollapseThresholdPx = with(LocalDensity.current) {
+        FavoritesHeaderLogic.COLLAPSE_THRESHOLD_DP.dp.toPx()
+    }
+    LaunchedEffect(selectedTab) {
+        tabsCollapse = FavoritesHeaderLogic.CollapseState()
+        tabsScrollPositionPx = 0f
+    }
+    val tabsCollapseConnection = remember(tabsCollapseThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available.y != 0f) {
+                    // available.y < 0 while scrolling down
+                    // through content (nested-scroll convention).
+                    tabsScrollPositionPx =
+                        (tabsScrollPositionPx - available.y)
+                            .coerceAtLeast(0f)
+                    tabsCollapse = FavoritesHeaderLogic.onScroll(
+                        state = tabsCollapse,
+                        positionPx = tabsScrollPositionPx,
+                        atTop = tabsScrollPositionPx == 0f,
+                        thresholdPx = tabsCollapseThresholdPx
+                    )
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
     val visibleTabOrder = if (draggingTabId != null) dragTabOrder else tabOrder
 
     fun persistTabOrder(ids: List<String>) {
@@ -550,6 +623,27 @@ fun DiscoverScreen(
         // (three chips always fit) and the chips stay centred
         // (round 35), so arrangement and the D-pad focus graph
         // (tvFocusItem ids) are unchanged.
+        // Round 105 follow-up: collapse/restore animation
+        // identical to Downloads/Favourites (220ms expand +
+        // fade, 220/180 shrink + fade; none under reduced
+        // motion). The header pill above never moves.
+        AnimatedVisibility(
+            visible = !exploreTabsCollapsed(
+                collapseStateCollapsed = tabsCollapse.collapsed,
+                isTv = isTv,
+                draggingTab = draggingTabId != null
+            ),
+            enter = if (tabReducedMotion) {
+                EnterTransition.None
+            } else {
+                expandVertically(tween(220)) + fadeIn(tween(220))
+            },
+            exit = if (tabReducedMotion) {
+                ExitTransition.None
+            } else {
+                shrinkVertically(tween(220)) + fadeOut(tween(180))
+            }
+        ) {
         LazyRow(
             state = tabRowState,
             modifier = Modifier.fillMaxWidth()
@@ -684,6 +778,7 @@ fun DiscoverScreen(
                 }
             }
         }
+        }
         // Round 65 (item 1): tab content INSTANT CUT — the same
         // language as the NavHost section switch (Motion.kt).
         // Round 66 (items 1+5): plain swap, no AnimatedContent
@@ -705,7 +800,14 @@ fun DiscoverScreen(
         // and chips untouched and still.
         val tabStateHolder = rememberSaveableStateHolder()
         Box(
-            Modifier.weight(1f).graphicsLayer {
+            Modifier.weight(1f)
+                // Round 105 follow-up: observe-only (phone);
+                // TV never collapses the tab row.
+                .then(
+                    if (isTv) Modifier
+                    else Modifier.nestedScroll(tabsCollapseConnection)
+                )
+                .graphicsLayer {
                 alpha = NamaMotion.sectionEnterAlpha(
                     tabEnterGate.progressFor(selectedTab.name))
                 translationY =
@@ -1023,7 +1125,7 @@ private fun DraggableDiscoverTab(
         }
         content()
         if (isTv) {
-            DropdownMenu(
+            AppDropdownMenu(
                 expanded = showMoveMenu,
                 onDismissRequest = { showMoveMenu = false }
             ) {

@@ -40,7 +40,9 @@ fun PlayerAlertDialog(
     title: @Composable () -> Unit,
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit,
-    onInteraction: () -> Unit = {}
+    dismissButton: (@Composable () -> Unit)? = null,
+    onInteraction: () -> Unit = {},
+    wide: Boolean = false
 ) {
     val isTv = DeviceUtils.isTv(LocalContext.current)
     val style = LocalVisualStyle.current
@@ -48,7 +50,14 @@ fun PlayerAlertDialog(
     GlassAlertDialog(
         onDismissRequest = { interaction(); onDismissRequest() },
         title = title, text = text, confirmButton = confirmButton,
-        modifier = (if (isTv) Modifier.widthIn(max = 720.dp).fillMaxWidth(0.88f) else Modifier)
+        dismissButton = dismissButton,
+        modifier = (when {
+            isTv -> Modifier.widthIn(max = 720.dp).fillMaxWidth(0.88f)
+            // Round 120: speed card stays horizontal/elongated
+            // but narrower than round 118's 620dp / 94%.
+            wide -> Modifier.widthIn(max = 500.dp).fillMaxWidth(0.86f)
+            else -> Modifier
+        })
             .onPreviewKeyEvent { interaction(); false }
             // Dialogs have their own window: Activity.dispatchTouchEvent cannot see
             // their swipes, button presses or D-pad focus navigation.
@@ -63,6 +72,6 @@ fun PlayerAlertDialog(
         containerColor = playerDialogSurface(style, MaterialTheme.colorScheme.surface),
         tonalElevation = if (style == VisualStyle.DEFAULT) 6.dp else 0.dp,
         shape = DialogShape,
-        properties = DialogProperties(usePlatformDefaultWidth = !isTv)
+        properties = DialogProperties(usePlatformDefaultWidth = !isTv && !wide)
     )
 }

@@ -342,7 +342,7 @@ internal fun LastWatchedCard(
     LaunchedEffect(menuOpen, restoreAfterMenu) {
         if (!menuOpen && restoreAfterMenu && playFocus != null) {
             withFrameNanos { }
-            try { playFocus.requestFocus() } catch (_: IllegalStateException) { }
+            try { playFocus.requestFocus() } catch (_: IllegalStateException) { /* Focus target not attached yet; ignore. */ }
             restoreAfterMenu = false
         }
     }
