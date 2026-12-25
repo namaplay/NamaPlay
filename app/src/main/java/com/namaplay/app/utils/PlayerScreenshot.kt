@@ -1,5 +1,3 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
-
 package com.namaplay.app.utils
 
 import android.content.ContentValues
@@ -38,6 +36,7 @@ import java.util.Locale
  * always runs on the main thread so callers can show a Toast
  * directly.
  */
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 fun capturePlayerFrame(context: Context, playerView: PlayerView, onResult: (Boolean) -> Unit) {
     val mainHandler = Handler(Looper.getMainLooper())
     fun finish(success: Boolean) {

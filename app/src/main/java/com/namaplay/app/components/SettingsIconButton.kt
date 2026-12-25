@@ -327,6 +327,9 @@ val LocalLanguageControl = compositionLocalOf<LanguageControl?> { null }
  * (Round 5; round 14: the icon is Translate — the globe/Language
  * glyph read as "web/region" and did not say "change language".)
  */
+// The Translate glyph is identical in both languages by design;
+// AnimatedContent only provides the morph motion.
+@android.annotation.SuppressLint("UnusedContentLambdaTargetStateParameter")
 @Composable
 fun LanguageIconButton(
     modifier: Modifier = Modifier,

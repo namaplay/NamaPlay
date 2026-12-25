@@ -1,5 +1,3 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
-
 package com.namaplay.app.data.model
 
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -44,6 +42,7 @@ import kotlinx.serialization.encoding.Encoder
 // version, a hand-edited file) decodes as DEFAULT instead of
 // failing the WHOLE backup import / discarding all player settings.
 @Serializable(with = BufferPresetSerializer::class)
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 enum class BufferPreset(
     val minBufferMs: Int,
     val maxBufferMs: Int,
