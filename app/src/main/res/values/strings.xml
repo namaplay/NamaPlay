@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">NamaPlay</string>
     <string name="create_playlist">Create playlist</string>
-    <string name="delete_all_favorites">Delete all favorites</string>
+    <string name="delete_all_favorites">Delete all bookmarks</string>
     <string name="playlist_name_hint">Playlist name</string>
     <string name="playlist_new_name_hint">New playlist name</string>
     <string name="movies">Movies</string>
@@ -93,7 +93,7 @@
     <string name="movie_details">Movie Details</string>
     <string name="series_details">Series Details</string>
     <string name="video_player">Video Player</string>
-    <string name="favorites">Favorites</string>
+    <string name="favorites">Bookmarks</string>
     <string name="favorites_all">All</string>
     <string name="country">Country</string>
     <string name="live_tv">Live TV</string>
@@ -113,8 +113,8 @@
     <string name="favorite_pin">Pin</string>
     <string name="favorite_unpin">Unpin</string>
     <string name="favorite_pinned">Pinned</string>
-    <string name="favorite_delete">Remove from favorites</string>
-    <string name="favorite_add">Add to Favorites</string>
+    <string name="favorite_delete">Remove from bookmarks</string>
+    <string name="favorite_add">Add to Bookmarks</string>
     <string name="favorites_select">Select</string>
     <string name="favorites_done">Done</string>
     <string name="favorites_sort">Sort</string>
@@ -126,12 +126,15 @@
     <string name="favorites_count">%1$d titles</string>
     <string name="favorites_empty_hint">Tap the heart on a movie or series to add it here.</string>
     <string name="favorites_playlist_empty_hint">This playlist is empty. Add titles from a card menu.</string>
-    <string name="favorites_search">Search favorites</string>
-    <string name="favorites_search_hint">Search favorites…</string>
-    <string name="favorites_search_no_results">No favorites match your search</string>
+    <string name="favorites_search">Search bookmarks</string>
+    <string name="favorites_search_hint">Search bookmarks…</string>
+    <string name="favorites_search_no_results">No bookmarks match your search</string>
     <string name="favorites_search_no_results_hint">Try another title, or clear the search.</string>
+    <string name="library_filter_all">All</string>
+    <string name="library_filter_movies">Movies</string>
+    <string name="library_filter_series">Series</string>
     <string name="favorites_selected_count">%1$d selected</string>
-    <string name="favorites_remove_selected">Remove %1$d selected favorites?</string>
+    <string name="favorites_remove_selected">Remove %1$d selected bookmarks?</string>
     <string name="favorites_reorder_hint">Long-press and drag to reorder</string>
     <string name="tv_persian">Persian</string>
     <string name="tv_country">Country</string>
@@ -155,10 +158,10 @@
     <string name="tv_vpn_help_message">Not playing? Try a VPN.</string>
     <string name="ok">OK</string>
     <!-- Live TV favorites -->
-    <string name="tv_favorites">Favorites</string>
-    <string name="tv_add_favorite">Add to favorites</string>
-    <string name="tv_remove_favorite">Remove from favorites</string>
-    <string name="tv_no_favorites">No favorite channels yet</string>
+    <string name="tv_favorites">Bookmarks</string>
+    <string name="tv_add_favorite">Add to bookmarks</string>
+    <string name="tv_remove_favorite">Remove from bookmarks</string>
+    <string name="tv_no_favorites">No bookmarked channels yet</string>
     <string name="tv_no_favorites_hint">Tap the star to add a channel</string>
 
     <!-- Settings screen -->
@@ -299,15 +302,15 @@
     <string name="bottom_bar_reset_defaults">Reset bottom bar to defaults</string>
     <string name="reset_defaults_hint">Only these return to defaults; other settings stay</string>
     <string name="wipe_all_data">Erase All App Data</string>
-    <string name="wipe_all_data_hint">Deletes favorites, history and all settings</string>
-    <string name="wipe_all_data_message">Favorites and playlists, Last Watched, watched episodes, search history, followed series, cache and every setting will be erased. The app restarts as if newly installed (welcome screen, default language and theme). Backup files you exported stay untouched. This cannot be undone.</string>
+    <string name="wipe_all_data_hint">Deletes bookmarks, history and all settings</string>
+    <string name="wipe_all_data_message">Bookmarks and playlists, Last Watched, watched episodes, search history, followed series, cache and every setting will be erased. The app restarts as if newly installed (welcome screen, default language and theme). Backup files you exported stay untouched. This cannot be undone.</string>
     <string name="wipe_all_data_continue">Continue</string>
     <string name="wipe_all_data_final_title">Erase everything?</string>
     <string name="wipe_all_data_final_message">This is the last step. All app data will be erased now and the app will restart.</string>
     <string name="wipe_all_data_confirm">Erase all data</string>
     <string name="wipe_all_data_failed">Could not erase app data</string>
     <string name="backup_title">Backup</string>
-    <string name="backup_description">Saves favorites, history and settings to a file on this device — no account needed</string>
+    <string name="backup_description">Saves bookmarks, history and settings to a file on this device — no account needed</string>
     <string name="backup_export">Export</string>
     <string name="backup_import">Import</string>
     <string name="backup_export_success">Backup saved</string>
@@ -317,7 +320,7 @@
     <string name="backup_import_failed">Could not read backup file</string>
     <string name="backup_import_wrong_version">Unsupported backup version</string>
     <string name="reset_settings_title">Reset theme, font, player and server?</string>
-    <string name="reset_settings_message">Theme, font and font size, player and subtitles, and server return to defaults. Language, bottom bar, downloads and other settings are kept, as are favorites, followed series and history.</string>
+    <string name="reset_settings_message">Theme, font and font size, player and subtitles, and server return to defaults. Language, bottom bar, downloads and other settings are kept, as are bookmarks, followed series and history.</string>
     <string name="reset">Reset</string>
     <string name="cancel">Cancel</string>
     <string name="remove">Remove</string>
@@ -355,7 +358,7 @@
     <string name="cache_clear_title">Clear Cache</string>
     <string name="cache_size">Cache size: %1$s</string>
     <string name="clear_cache_dialog_title">Clear cache?</string>
-    <string name="clear_cache_dialog_message">Only the cache is deleted; your favorites and settings stay.</string>
+    <string name="clear_cache_dialog_message">Only the cache is deleted; your bookmarks and settings stay.</string>
     <string name="cache_cleared">Cache cleared</string>
     <string name="auto_cache_clear_title">Automatic cache clearing</string>
     <string name="auto_cache_clear_hint">Clears the cache automatically when it grows past the chosen limit</string>
@@ -371,7 +374,7 @@
     <string name="history_none_finished_hint">Titles you watch to the end will be listed here.</string>
     <string name="history_clear_all">Clear Last Watched</string>
     <string name="history_clear_title">Clear Last Watched?</string>
-    <string name="history_clear_message">Clear history? Favorites stay.</string>
+    <string name="history_clear_message">Clear history? Bookmarks stay.</string>
     <string name="history_remove">Remove from Last Watched</string>
     <string name="history_remove_confirm">Remove \"%1$s\" from Last Watched?</string>
     <string name="history_remove_series_confirm">Remove \"%1$s\" and all %2$s of its episodes from Last Watched?</string>
@@ -437,7 +440,7 @@
     <string name="failed_load_content">Failed to load content</string>
     <string name="failed_load_more_content">Failed to load more content</string>
     <string name="playlists">Playlists</string>
-    <string name="no_favorites_yet">No favorites yet</string>
+    <string name="no_favorites_yet">No bookmarks yet</string>
     <!-- Catalogue server settings -->
     <string name="server_settings">Server</string>
     <string name="server_auto">Auto</string>
@@ -770,16 +773,16 @@
     <string name="rename_playlist">Rename Playlist</string>
     <string name="delete_playlist">Delete Playlist</string>
     <string name="delete_playlist_message">Delete playlist \"%1$s\"? This cannot be undone.</string>
-    <string name="delete_all_favorites_message">Delete all favorites? This cannot be undone.</string>
+    <string name="delete_all_favorites_message">Delete all bookmarks? This cannot be undone.</string>
     <string name="select_playlists">Select Playlists</string>
-    <string name="remove_favorite_confirm">Remove \"%1$s\" from favorites?</string>
-    <string name="remove_favorite_confirm_movie">Remove this movie from favorites?</string>
-    <string name="remove_favorite_confirm_series">Remove this series from favorites?</string>
+    <string name="remove_favorite_confirm">Remove \"%1$s\" from bookmarks?</string>
+    <string name="remove_favorite_confirm_movie">Remove this movie from bookmarks?</string>
+    <string name="remove_favorite_confirm_series">Remove this series from bookmarks?</string>
     <string name="copy_image_url">Copy Image URL</string>
     <string name="copy_image_url_short">Copy link</string>
-    <string name="added_to_favorites">Added to favorites</string>
-    <string name="removed_from_favorites">Removed from favorites</string>
-    <string name="all_favorites_deleted">All favorites deleted</string>
+    <string name="added_to_favorites">Added to bookmarks</string>
+    <string name="removed_from_favorites">Removed from bookmarks</string>
+    <string name="all_favorites_deleted">All bookmarks deleted</string>
     <string name="loading_content">Loading content…</string>
     <string name="search_error">Error: %1$s</string>
     <string name="welcome_slide_1">Welcome to NamaPlay</string>
@@ -790,7 +793,7 @@
     <string name="welcome_next">Next</string>
     <string name="welcome_get_started">Get Started</string>
     <string name="content_rating">Rating</string>
-    <string name="content_favorite">Favorite</string>
+    <string name="content_favorite">Bookmark</string>
     <!-- App lock + Hide in recents (round 6) -->
     <string name="app_lock_title">App lock</string>
     <string name="app_lock_hint">Asks for fingerprint, face or phone PIN every time you open the app</string>

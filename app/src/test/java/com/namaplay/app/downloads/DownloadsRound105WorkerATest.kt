@@ -320,35 +320,25 @@ class DownloadsRound105WorkerATest {
         assertTrue(
             FavoritesHeaderLogic.headerCollapsed(
                 collapseStateCollapsed = true,
-                showHistory = false,
-                hasFavorites = true,
+                hasContent = true,
                 hasDisplayed = true
             )
         )
-        // History always shows its tabs; empty states keep
-        // the whole header.
+        // Round 121: Last Watched collapses the same way;
+        // only the empty states keep the whole header.
         assertFalse(
             FavoritesHeaderLogic.headerCollapsed(
-                true, showHistory = true,
-                hasFavorites = true, hasDisplayed = true
+                true, hasContent = false, hasDisplayed = true
             )
         )
         assertFalse(
             FavoritesHeaderLogic.headerCollapsed(
-                true, showHistory = false,
-                hasFavorites = false, hasDisplayed = true
+                true, hasContent = true, hasDisplayed = false
             )
         )
         assertFalse(
             FavoritesHeaderLogic.headerCollapsed(
-                true, showHistory = false,
-                hasFavorites = true, hasDisplayed = false
-            )
-        )
-        assertFalse(
-            FavoritesHeaderLogic.headerCollapsed(
-                false, showHistory = false,
-                hasFavorites = true, hasDisplayed = true
+                false, hasContent = true, hasDisplayed = true
             )
         )
     }

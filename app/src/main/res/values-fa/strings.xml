@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">نما‌پلی</string>
     <string name="create_playlist">ساخت فهرست پخش</string>
-    <string name="delete_all_favorites">حذف همهٔ علاقه‌مندی‌ها</string>
+    <string name="delete_all_favorites">حذف همهٔ نشانک‌ها</string>
     <string name="playlist_name_hint">نام فهرست پخش</string>
     <string name="playlist_new_name_hint">نام جدید فهرست پخش</string>
     <string name="movies">فیلم‌ها</string>
@@ -93,7 +93,7 @@
     <string name="movie_details">جزئیات فیلم</string>
     <string name="series_details">جزئیات سریال</string>
     <string name="video_player">پخش‌کنندهٔ ویدیو</string>
-    <string name="favorites">علاقه‌مندی‌ها</string>
+    <string name="favorites">نشانک‌ها</string>
     <string name="favorites_all">همه</string>
     <string name="country">کشور</string>
     <string name="live_tv">تلویزیون</string>
@@ -113,8 +113,8 @@
     <string name="favorite_pin">سنجاق کردن</string>
     <string name="favorite_unpin">برداشتن سنجاق</string>
     <string name="favorite_pinned">سنجاق‌شده</string>
-    <string name="favorite_delete">حذف از علاقه‌مندی‌ها</string>
-    <string name="favorite_add">افزودن به علاقه‌مندی‌ها</string>
+    <string name="favorite_delete">حذف از نشانک‌ها</string>
+    <string name="favorite_add">افزودن به نشانک‌ها</string>
     <string name="favorites_select">انتخاب</string>
     <string name="favorites_done">تمام</string>
     <string name="favorites_sort">مرتب‌سازی</string>
@@ -126,10 +126,13 @@
     <string name="favorites_count">%1$d عنوان</string>
     <string name="favorites_empty_hint">روی قلب یک فیلم یا سریال بزنید تا اینجا اضافه شود.</string>
     <string name="favorites_playlist_empty_hint">این فهرست پخش خالی است. از منوی یک کارت عنوان اضافه کنید.</string>
-    <string name="favorites_search">جستجو در علاقه‌مندی‌ها</string>
-    <string name="favorites_search_hint">جستجو در علاقه‌مندی‌ها…</string>
-    <string name="favorites_search_no_results">علاقه‌مندی‌ای با این جستجو یافت نشد</string>
+    <string name="favorites_search">جستجو در نشانک‌ها</string>
+    <string name="favorites_search_hint">جستجو در نشانک‌ها…</string>
+    <string name="favorites_search_no_results">نشانکی با این جستجو یافت نشد</string>
     <string name="favorites_search_no_results_hint">عنوان دیگری را امتحان کنید یا جستجو را پاک کنید.</string>
+    <string name="library_filter_all">همه</string>
+    <string name="library_filter_movies">فیلم‌ها</string>
+    <string name="library_filter_series">سریال‌ها</string>
     <string name="favorites_selected_count">%1$d مورد انتخاب شد</string>
     <string name="favorites_remove_selected">%1$d مورد انتخاب‌شده حذف شود؟</string>
     <string name="favorites_reorder_hint">نگه دارید و بکشید تا جابه‌جا شود</string>
@@ -154,11 +157,11 @@
     <string name="tv_vpn_help_title">راهنمای پخش</string>
     <string name="tv_vpn_help_message">پخش نمی‌شود؟ VPN را امتحان کنید.</string>
     <string name="ok">باشه</string>
-    <!-- علاقه‌مندی‌های تلویزیون -->
-    <string name="tv_favorites">علاقه‌مندی‌ها</string>
-    <string name="tv_add_favorite">افزودن به علاقه‌مندی‌ها</string>
-    <string name="tv_remove_favorite">حذف از علاقه‌مندی‌ها</string>
-    <string name="tv_no_favorites">هنوز شبکه‌ای به علاقه‌مندی‌ها اضافه نشده</string>
+    <!-- نشانک‌های تلویزیون -->
+    <string name="tv_favorites">نشانک‌ها</string>
+    <string name="tv_add_favorite">افزودن به نشانک‌ها</string>
+    <string name="tv_remove_favorite">حذف از نشانک‌ها</string>
+    <string name="tv_no_favorites">هنوز شبکه‌ای به نشانک‌ها اضافه نشده</string>
     <string name="tv_no_favorites_hint">ستارهٔ شبکه را بزنید تا اضافه شود</string>
 
     <!-- Settings screen -->
@@ -297,15 +300,15 @@
     <string name="bottom_bar_reset_defaults">بازنشانی نوار پایین به پیش‌فرض</string>
     <string name="reset_defaults_hint">فقط همین‌ها پیش‌فرض می‌شود؛ بقیهٔ تنظیمات می‌ماند</string>
     <string name="wipe_all_data">پاک کردن همهٔ داده‌های برنامه</string>
-    <string name="wipe_all_data_hint">علاقه‌مندی‌ها، سابقه و همهٔ تنظیمات پاک می‌شود</string>
-    <string name="wipe_all_data_message">علاقه‌مندی‌ها و فهرست‌های پخش، آخرین تماشاها، قسمت‌های دیده‌شده، تاریخچهٔ جستجو، سریال‌های دنبال‌شده، حافظهٔ پنهان و همهٔ تنظیمات پاک می‌شود. برنامه مثل نصب تازه از اول شروع می‌شود (صفحهٔ خوش‌آمد، زبان و تم پیش‌فرض). فایل‌های پشتیبان که بیرون از برنامه ذخیره کرده‌اید دست‌نخورده می‌ماند. این کار برگشت‌پذیر نیست.</string>
+    <string name="wipe_all_data_hint">نشانک‌ها، سابقه و همهٔ تنظیمات پاک می‌شود</string>
+    <string name="wipe_all_data_message">نشانک‌ها و فهرست‌های پخش، آخرین تماشاها، قسمت‌های دیده‌شده، تاریخچهٔ جستجو، سریال‌های دنبال‌شده، حافظهٔ پنهان و همهٔ تنظیمات پاک می‌شود. برنامه مثل نصب تازه از اول شروع می‌شود (صفحهٔ خوش‌آمد، زبان و تم پیش‌فرض). فایل‌های پشتیبان که بیرون از برنامه ذخیره کرده‌اید دست‌نخورده می‌ماند. این کار برگشت‌پذیر نیست.</string>
     <string name="wipe_all_data_continue">ادامه</string>
     <string name="wipe_all_data_final_title">همه‌چیز پاک شود؟</string>
     <string name="wipe_all_data_final_message">این آخرین مرحله است. همهٔ داده‌های برنامه همین حالا پاک و برنامه دوباره شروع می‌شود.</string>
     <string name="wipe_all_data_confirm">پاک کردن همهٔ داده‌ها</string>
     <string name="wipe_all_data_failed">پاک کردن داده‌های برنامه ممکن نشد</string>
     <string name="backup_title">پشتیبان‌گیری</string>
-    <string name="backup_description">علاقه‌مندی‌ها، سابقه و تنظیمات در یک فایل روی همین دستگاه ذخیره می‌شود؛ بدون نیاز به حساب</string>
+    <string name="backup_description">نشانک‌ها، سابقه و تنظیمات در یک فایل روی همین دستگاه ذخیره می‌شود؛ بدون نیاز به حساب</string>
     <string name="backup_export">خروجی گرفتن</string>
     <string name="backup_import">وارد کردن</string>
     <string name="backup_export_success">پشتیبان ذخیره شد</string>
@@ -315,7 +318,7 @@
     <string name="backup_import_failed">خواندن فایل پشتیبان انجام نشد</string>
     <string name="backup_import_wrong_version">نسخهٔ پشتیبان پشتیبانی نمی‌شود</string>
     <string name="reset_settings_title">تم، فونت، پخش‌کننده و سرور بازنشانی شود؟</string>
-    <string name="reset_settings_message">تم، فونت و اندازهٔ فونت، پخش‌کننده و زیرنویس و سرور به پیش‌فرض برمی‌گردد. زبان، نوار پایین، بارگیری‌ها و بقیهٔ تنظیمات می‌ماند؛ علاقه‌مندی‌ها، سریال‌های دنبال‌شده و سابقه هم پاک نمی‌شود.</string>
+    <string name="reset_settings_message">تم، فونت و اندازهٔ فونت، پخش‌کننده و زیرنویس و سرور به پیش‌فرض برمی‌گردد. زبان، نوار پایین، بارگیری‌ها و بقیهٔ تنظیمات می‌ماند؛ نشانک‌ها، سریال‌های دنبال‌شده و سابقه هم پاک نمی‌شود.</string>
     <string name="reset">بازنشانی</string>
     <string name="cancel">انصراف</string>
     <string name="remove">حذف</string>
@@ -353,7 +356,7 @@
     <string name="cache_clear_title">پاک کردن حافظهٔ پنهان</string>
     <string name="cache_size">حجم حافظهٔ پنهان: %1$s</string>
     <string name="clear_cache_dialog_title">پاک کردن حافظهٔ پنهان؟</string>
-    <string name="clear_cache_dialog_message">فقط حافظهٔ پنهان پاک می‌شود؛ علاقه‌مندی‌ها و تنظیمات شما می‌ماند.</string>
+    <string name="clear_cache_dialog_message">فقط حافظهٔ پنهان پاک می‌شود؛ نشانک‌ها و تنظیمات شما می‌ماند.</string>
     <string name="cache_cleared">حافظهٔ پنهان پاک شد</string>
     <string name="auto_cache_clear_title">پاک کردن خودکار حافظهٔ پنهان</string>
     <string name="auto_cache_clear_hint">اگر حجم حافظهٔ پنهان از حد انتخاب‌شده بیشتر شود، خودکار پاک می‌شود</string>
@@ -369,7 +372,7 @@
     <string name="history_none_finished_hint">فیلم‌ها و قسمت‌هایی که تا آخر ببینید اینجا ثبت می‌شوند.</string>
     <string name="history_clear_all">پاک کردن آخرین تماشاها</string>
     <string name="history_clear_title">آخرین تماشاها پاک شود؟</string>
-    <string name="history_clear_message">سابقه پاک شود؟ علاقه‌مندی‌ها می‌ماند.</string>
+    <string name="history_clear_message">سابقه پاک شود؟ نشانک‌ها می‌ماند.</string>
     <string name="history_remove">حذف از آخرین تماشاها</string>
     <string name="history_remove_confirm">«%1$s» از آخرین تماشاها حذف شود؟</string>
     <string name="history_remove_series_confirm">«%1$s» و هر %2$s قسمت آن از آخرین تماشاها حذف شود؟</string>
@@ -435,7 +438,7 @@
     <string name="failed_load_content">خطا در بارگذاری محتوا</string>
     <string name="failed_load_more_content">خطا در بارگذاری محتوای بیشتر</string>
     <string name="playlists">فهرست‌های پخش</string>
-    <string name="no_favorites_yet">هنوز علاقه‌مندی‌ای ندارید</string>
+    <string name="no_favorites_yet">هنوز نشانکی ندارید</string>
     <!-- تنظیمات سرور فهرست -->
     <string name="server_settings">سرور</string>
     <string name="server_auto">خودکار</string>
@@ -761,16 +764,16 @@
     <string name="rename_playlist">تغییر نام فهرست پخش</string>
     <string name="delete_playlist">حذف فهرست پخش</string>
     <string name="delete_playlist_message">فهرست «%1$s» حذف شود؟ برگشت‌پذیر نیست.</string>
-    <string name="delete_all_favorites_message">همهٔ علاقه‌مندی‌ها حذف شود؟ برگشت‌پذیر نیست.</string>
+    <string name="delete_all_favorites_message">همهٔ نشانک‌ها حذف شود؟ برگشت‌پذیر نیست.</string>
     <string name="select_playlists">انتخاب فهرست‌های پخش</string>
-    <string name="remove_favorite_confirm">«%1$s» از علاقه‌مندی‌ها حذف شود؟</string>
-    <string name="remove_favorite_confirm_movie">این فیلم از علاقه‌مندی‌ها حذف شود؟</string>
-    <string name="remove_favorite_confirm_series">این سریال از علاقه‌مندی‌ها حذف شود؟</string>
+    <string name="remove_favorite_confirm">«%1$s» از نشانک‌ها حذف شود؟</string>
+    <string name="remove_favorite_confirm_movie">این فیلم از نشانک‌ها حذف شود؟</string>
+    <string name="remove_favorite_confirm_series">این سریال از نشانک‌ها حذف شود؟</string>
     <string name="copy_image_url">کپی پیوند تصویر</string>
     <string name="copy_image_url_short">کپی</string>
-    <string name="added_to_favorites">به علاقه‌مندی‌ها اضافه شد</string>
-    <string name="removed_from_favorites">از علاقه‌مندی‌ها حذف شد</string>
-    <string name="all_favorites_deleted">همهٔ علاقه‌مندی‌ها حذف شدند</string>
+    <string name="added_to_favorites">به نشانک‌ها اضافه شد</string>
+    <string name="removed_from_favorites">از نشانک‌ها حذف شد</string>
+    <string name="all_favorites_deleted">همهٔ نشانک‌ها حذف شدند</string>
     <string name="loading_content">در حال بارگذاری محتوا…</string>
     <string name="search_error">خطا: %1$s</string>
     <string name="welcome_slide_1">به نما‌پلی خوش آمدید</string>
@@ -781,7 +784,7 @@
     <string name="welcome_next">بعدی</string>
     <string name="welcome_get_started">شروع</string>
     <string name="content_rating">امتیاز</string>
-    <string name="content_favorite">علاقه‌مندی</string>
+    <string name="content_favorite">نشانک</string>
     <!-- App lock + Hide in recents (round 6) -->
     <string name="app_lock_title">قفل برنامه</string>
     <string name="app_lock_hint">هر بار برنامه را باز می‌کنید، اثر انگشت، چهره یا رمز گوشی خواسته می‌شود</string>

@@ -57,6 +57,8 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin as PushPinOutlined
@@ -314,6 +316,12 @@ fun FavoritesScreen(navController: NavController) {
     // and stays applied across playlist switches until cleared.
     var favoritesSearchQuery by remember { mutableStateOf("") }
     var favoritesSearchOpen by remember { mutableStateOf(false) }
+    // Round 121: All / Movies / Series filter under the tabs,
+    // Last Watched tab only (Jason clarified: not in the
+    // Favourites tab). Transient (plain remember).
+    var typeFilter by remember {
+        mutableStateOf(FavoritesHeaderLogic.TypeFilter.ALL)
+    }
     val favoritesSearchFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     fun closeFavoritesSearch() {
@@ -424,6 +432,9 @@ fun FavoritesScreen(navController: NavController) {
     // position across a grid/list switch).
     val phoneFavGridState = rememberLazyGridState()
     val phoneFavListState = rememberLazyListState()
+    // Round 121: hoisted so the Last Watched scroll drives
+    // the same tabs+filter collapse as the favourites lists.
+    val phoneHistoryListState = rememberLazyListState()
 
     // Round 93 (item 5) + round 105: the segmented tabs
     // AND the chips row (with search / sort / overflow, and
@@ -433,27 +444,34 @@ fun FavoritesScreen(navController: NavController) {
     // pill stays pinned and never moves. Hysteresis lives
     // in FavoritesHeaderLogic.onScroll so small wobbles
     // cannot flap the header, and headerCollapsed is the
-    // one decision both rows read. Phone only in effect
-    // (TV has its own content); the history tab and the
-    // empty states always show the whole header.
+    // one decision every row reads. Phone only in effect
+    // (TV has its own content); round 121 the history tab
+    // collapses the same way, and only the empty states
+    // always show the whole header.
     var tabsCollapse by remember {
         mutableStateOf(FavoritesHeaderLogic.CollapseState())
     }
     val tabsCollapseThresholdPx = with(LocalDensity.current) {
         FavoritesHeaderLogic.COLLAPSE_THRESHOLD_DP.dp.toPx()
     }
+    // Round 121: switching tab or type filter starts with
+    // the whole header shown; the new list then collapses
+    // it again as it scrolls down.
+    LaunchedEffect(showHistory, typeFilter) {
+        tabsCollapse = FavoritesHeaderLogic.CollapseState()
+    }
     LaunchedEffect(viewMode, showHistory) {
-        if (showHistory) {
-            tabsCollapse = FavoritesHeaderLogic.CollapseState()
-            return@LaunchedEffect
-        }
         snapshotFlow {
-            if (viewMode == ViewMode.LIST) {
-                phoneFavListState.firstVisibleItemIndex to
-                    phoneFavListState.firstVisibleItemScrollOffset
-            } else {
-                phoneFavGridState.firstVisibleItemIndex to
-                    phoneFavGridState.firstVisibleItemScrollOffset
+            when {
+                showHistory ->
+                    phoneHistoryListState.firstVisibleItemIndex to
+                        phoneHistoryListState.firstVisibleItemScrollOffset
+                viewMode == ViewMode.LIST ->
+                    phoneFavListState.firstVisibleItemIndex to
+                        phoneFavListState.firstVisibleItemScrollOffset
+                else ->
+                    phoneFavGridState.firstVisibleItemIndex to
+                        phoneFavGridState.firstVisibleItemScrollOffset
             }
         }.collect { (index, offset) ->
             tabsCollapse = FavoritesHeaderLogic.onScroll(
@@ -1046,9 +1064,13 @@ fun FavoritesScreen(navController: NavController) {
                 val tabsCollapsed = FavoritesHeaderLogic
                     .headerCollapsed(
                         collapseStateCollapsed = tabsCollapse.collapsed,
-                        showHistory = showHistory,
-                        hasFavorites = favorites.isNotEmpty(),
-                        hasDisplayed = displayedFavorites.isNotEmpty()
+                        // History records live in the panel; its
+                        // list simply cannot scroll (hence cannot
+                        // collapse) while it is empty/short, and
+                        // shrinking to the top restores the header.
+                        hasContent = showHistory || favorites.isNotEmpty(),
+                        hasDisplayed = showHistory ||
+                            displayedFavorites.isNotEmpty()
                     )
                 val tabsReducedMotion = rememberReducedMotion()
                 AnimatedVisibility(
@@ -1058,6 +1080,7 @@ fun FavoritesScreen(navController: NavController) {
                     exit = if (tabsReducedMotion) ExitTransition.None
                         else shrinkVertically(tween(220)) + fadeOut(tween(180))
                 ) {
+                Column {
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 8.dp)
@@ -1086,6 +1109,59 @@ fun FavoritesScreen(navController: NavController) {
                         },
                         modifier = Modifier.tvFocusItem("favorite-tab-history").weight(1f)
                     )
+                }
+                // Round 121: All / Movies / Series filter,
+                // directly under the tabs, same segmented
+                // pill, Last Watched tab only; inside the
+                // same AnimatedVisibility so tabs and
+                // filter hide on scroll down and restore
+                // together on scroll up / at the top.
+                if (showHistory) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .padding(bottom = 4.dp)
+                        .clip(PillShape)
+                        .background(chromePillColor())
+                        .glassChrome(PillShape)
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CompactLibraryTab(
+                        text = stringResource(R.string.library_filter_all),
+                        selected = typeFilter ==
+                            FavoritesHeaderLogic.TypeFilter.ALL,
+                        icon = Icons.Default.GridView,
+                        onClick = {
+                            typeFilter = FavoritesHeaderLogic.TypeFilter.ALL
+                        },
+                        modifier = Modifier
+                            .tvFocusItem("favorite-filter-all").weight(1f)
+                    )
+                    CompactLibraryTab(
+                        text = stringResource(R.string.library_filter_movies),
+                        selected = typeFilter ==
+                            FavoritesHeaderLogic.TypeFilter.MOVIES,
+                        icon = Icons.Default.Movie,
+                        onClick = {
+                            typeFilter = FavoritesHeaderLogic.TypeFilter.MOVIES
+                        },
+                        modifier = Modifier
+                            .tvFocusItem("favorite-filter-movies").weight(1f)
+                    )
+                    CompactLibraryTab(
+                        text = stringResource(R.string.library_filter_series),
+                        selected = typeFilter ==
+                            FavoritesHeaderLogic.TypeFilter.SERIES,
+                        icon = Icons.Default.Tv,
+                        onClick = {
+                            typeFilter = FavoritesHeaderLogic.TypeFilter.SERIES
+                        },
+                        modifier = Modifier
+                            .tvFocusItem("favorite-filter-series").weight(1f)
+                    )
+                }
+                }
                 }
                 }
             }
@@ -1413,8 +1489,7 @@ fun FavoritesScreen(navController: NavController) {
                 val chipsCollapsed = FavoritesHeaderLogic
                     .headerCollapsed(
                         collapseStateCollapsed = tabsCollapse.collapsed,
-                        showHistory = showHistory,
-                        hasFavorites = favorites.isNotEmpty(),
+                        hasContent = favorites.isNotEmpty(),
                         hasDisplayed = displayedFavorites.isNotEmpty()
                     )
                 val chipsReducedMotion = rememberReducedMotion()
@@ -2017,6 +2092,8 @@ fun FavoritesScreen(navController: NavController) {
         if (showHistory) {
             LastWatchedPanel(
                 modifier = Modifier.fillMaxSize(), phoneHeader = commonHeader,
+                typeFilter = typeFilter,
+                phoneListState = phoneHistoryListState,
                 // Round 47, item 6: long-press in آخرین تماشاها → details.
                 onOpenDetails = { entry ->
                     navController.navigate(

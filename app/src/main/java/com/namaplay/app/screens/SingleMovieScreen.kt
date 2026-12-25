@@ -95,6 +95,7 @@ import androidx.navigation.NavController
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.namaplay.app.R
+import com.namaplay.app.navigation.AppScreens
 import com.namaplay.app.navigation.bottomBarClearance
 import com.namaplay.app.navigation.LocalTvFocusEntry
 import com.namaplay.app.navigation.LocalTvFocusRegistry
@@ -338,8 +339,10 @@ fun MovieDetailsContent(
                 faTitle = movie.faTitle
             ),
             onOpenDownloads = {
-                navController?.navigate("downloads") {
-                    launchSingleTop = true
+                navController?.let {
+                    AppScreens.navigateToSection(
+                        it, AppScreens.Downloads.route
+                    )
                 }
             }
         )
@@ -358,8 +361,10 @@ fun MovieDetailsContent(
                 faTitle = movie.faTitle
             ),
             onOpenDownloads = {
-                navController?.navigate("downloads") {
-                    launchSingleTop = true
+                navController?.let {
+                    AppScreens.navigateToSection(
+                        it, AppScreens.Downloads.route
+                    )
                 }
             }
         ) {
@@ -380,8 +385,10 @@ fun MovieDetailsContent(
                 faTitle = movie.faTitle
             ),
             onOpenDownloads = {
-                navController?.navigate("downloads") {
-                    launchSingleTop = true
+                navController?.let {
+                    AppScreens.navigateToSection(
+                        it, AppScreens.Downloads.route
+                    )
                 }
             },
             onDismiss = { downloadSources = emptyList() }
@@ -401,12 +408,20 @@ fun MovieDetailsContent(
     var movieHistory by remember(movie.id) {
         mutableStateOf<com.namaplay.app.data.model.PlaybackRecord?>(null)
     }
+    // Round 121: the teaser's own record, for the watched
+    // line inside the teaser card (separate key, round 82).
+    var trailerHistory by remember(movie.id) {
+        mutableStateOf<com.namaplay.app.data.model.PlaybackRecord?>(null)
+    }
     LaunchedEffect(movie.id, linksSheetMode) {
-        movieHistory = withContext(Dispatchers.IO) {
+        val records = withContext(Dispatchers.IO) {
             StorageUtils.loadPlaybackHistory(context)
-                .filter { it.type == "movie" && it.contentId == movie.id && !it.isTrailer }
-                .maxByOrNull { it.updatedAt }
+                .filter { it.type == "movie" && it.contentId == movie.id }
         }
+        movieHistory = records.filter { !it.isTrailer }
+            .maxByOrNull { it.updatedAt }
+        trailerHistory = records.filter { it.isTrailer }
+            .maxByOrNull { it.updatedAt }
     }
     val isTv = DeviceUtils.isTv(context)
     val hasLinks = remember(movie.sources) {
@@ -417,6 +432,7 @@ fun MovieDetailsContent(
             movie = movie,
             mode = mode,
             history = movieHistory,
+            trailerHistory = trailerHistory,
             onSourceClick = { source ->
                 selectedSource = source
                 showSourceDialog = true
@@ -1007,6 +1023,7 @@ fun MovieDetailsContent(
             MovieLinksSection(
                 movie = movie,
                 history = movieHistory,
+                trailerHistory = trailerHistory,
                 onSourceClick = { source ->
                     selectedSource = source
                     showSourceDialog = true

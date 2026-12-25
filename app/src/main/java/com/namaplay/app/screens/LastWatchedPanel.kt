@@ -129,6 +129,14 @@ fun LastWatchedPanel(
     tvTabFocus: FocusRequester? = null,
     tvEmptyAction: (() -> Unit)? = null,
     phoneHeader: @Composable () -> Unit = {},
+    // Round 121: All / Movies / Series filter from the
+    // section header; filters the records shown here.
+    typeFilter: FavoritesHeaderLogic.TypeFilter =
+        FavoritesHeaderLogic.TypeFilter.ALL,
+    // Round 121: hoisted by the section so this list's
+    // scroll collapses the tabs + filter row like the
+    // favourites lists do.
+    phoneListState: LazyListState? = null,
     // Round 47, item 6: long-press (phone) / MENU or held OK (TV) on an
     // unfinished or finished entry offers نمایش جزئیات / View details.
     onOpenDetails: (PlaybackRecord) -> Unit = {}
@@ -178,7 +186,11 @@ fun LastWatchedPanel(
     // ناتمام (resume card) AND, when it also has finished
     // episodes, in تمام‌شده (finished card), so finished episodes
     // never vanish behind an unfinished one.
-    val consolidated = consolidatePlaybackHistory(records)
+    val consolidated = consolidatePlaybackHistory(
+        records.filter {
+            FavoritesHeaderLogic.typeMatches(typeFilter, it.type)
+        }
+    )
     val (unfinished, finished) = splitHistorySections(consolidated)
     if (tvHeader != null && tvListState != null && tvTabFocus != null && tvEmptyAction != null) {
         TvLastWatchedList(
@@ -207,7 +219,8 @@ fun LastWatchedPanel(
     // header jump inwards and down. Now only the records scroll.
     // Round 77, item 2: hoisted for the scroll-to-top disc
     // overlay (phone path only; the TV list returned above).
-    val listState = rememberLazyListState()
+    val ownListState = rememberLazyListState()
+    val listState = phoneListState ?: ownListState
     Box(modifier = modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         phoneHeader()

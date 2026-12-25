@@ -98,6 +98,7 @@ import androidx.navigation.NavController
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.namaplay.app.R
+import com.namaplay.app.navigation.AppScreens
 import com.namaplay.app.navigation.bottomBarClearance
 import com.namaplay.app.navigation.LocalTvFocusEntry
 import com.namaplay.app.notifications.FollowSeriesButton
@@ -428,8 +429,10 @@ fun SingleSeriesScreen(
                 episodeTitle = selectedEpisode!!.title
             ),
             onOpenDownloads = {
-                navController?.navigate("downloads") {
-                    launchSingleTop = true
+                navController?.let {
+                    AppScreens.navigateToSection(
+                        it, AppScreens.Downloads.route
+                    )
                 }
             }
         )
@@ -443,8 +446,10 @@ fun SingleSeriesScreen(
             posterUrl = downloadPosterUrl,
             catalogueRef = downloadCatalogueRef,
             onOpenDownloads = {
-                navController?.navigate("downloads") {
-                    launchSingleTop = true
+                navController?.let {
+                    AppScreens.navigateToSection(
+                        it, AppScreens.Downloads.route
+                    )
                 }
             },
             onDismiss = { showDownloadMenu = false }

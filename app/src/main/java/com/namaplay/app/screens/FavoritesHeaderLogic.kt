@@ -13,7 +13,24 @@ import kotlin.math.abs
  * every rule is unit-testable without Compose; the screen
  * only renders what these functions decide.
  */
-internal object FavoritesHeaderLogic {
+object FavoritesHeaderLogic {
+
+    // ---- All / Movies / Series filter --------------------------
+
+    /**
+     * Round 121: the type filter under the tabs, shown in
+     * the Last Watched tab only; it filters the
+     * playback-history records by their "movie" / "series"
+     * type strings.
+     */
+    enum class TypeFilter { ALL, MOVIES, SERIES }
+
+    fun typeMatches(filter: TypeFilter, type: String): Boolean =
+        when (filter) {
+            TypeFilter.ALL -> true
+            TypeFilter.MOVIES -> type == "movie"
+            TypeFilter.SERIES -> type == "series"
+        }
 
     // ---- Header collapse on scroll -----------------------------
 
@@ -101,19 +118,20 @@ internal object FavoritesHeaderLogic {
      * Round 105: whether the tabs + chips header is actually
      * collapsed right now. One decision for both rows, so
      * they can never split (tabs gone, chips left — the
-     * round-93 behaviour Jason sent back). History
-     * (آخرین تماشاها) has no chips and always shows its
-     * tabs; the empty and search-empty states keep the
-     * whole header (nothing to scroll, and the search must
-     * stay clearable).
+     * round-93 behaviour Jason sent back).
+     * Round 121: in Last Watched (آخرین تماشاها) the tabs
+     * AND the All/Movies/Series filter row under them
+     * collapse together on scroll down and restore on
+     * scroll up / at the top, like the Favourites tabs +
+     * chips; only the empty and search-empty states keep
+     * the whole header (nothing to scroll, and the search
+     * must stay clearable).
      */
     fun headerCollapsed(
         collapseStateCollapsed: Boolean,
-        showHistory: Boolean,
-        hasFavorites: Boolean,
+        hasContent: Boolean,
         hasDisplayed: Boolean
-    ): Boolean = collapseStateCollapsed && !showHistory &&
-        hasFavorites && hasDisplayed
+    ): Boolean = collapseStateCollapsed && hasContent && hasDisplayed
 
     // ---- Overflow menu -----------------------------------------
 

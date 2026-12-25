@@ -481,11 +481,15 @@ fun MainScreen(
         }
         if (currentRoute != AppScreens.Downloads.route) {
             try {
-                navController.navigate(AppScreens.Downloads.route) {
-                    launchSingleTop = true
-                    restoreState = true
-                    popUpTo(AppScreens.Home.route) { saveState = true }
-                }
+                // Round 121: same section navigation as a tab
+                // tap — from a detail sub-route the raw
+                // save/restore navigate saved the whole
+                // sub-stack under its section, and later taps
+                // on that section restored the detail page
+                // instead of opening the section.
+                AppScreens.navigateToSection(
+                    navController, AppScreens.Downloads.route
+                )
             } catch (_: Exception) {
                 return@LaunchedEffect
             }

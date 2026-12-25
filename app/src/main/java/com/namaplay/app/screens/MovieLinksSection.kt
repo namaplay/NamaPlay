@@ -46,6 +46,7 @@ import com.namaplay.app.components.settingsFocusBorder
 import com.namaplay.app.components.ModernProgressBar
 import com.namaplay.app.data.model.Movie
 import com.namaplay.app.data.model.PlaybackRecord
+import com.namaplay.app.data.model.isTrailerQuality
 import com.namaplay.app.formatTime
 import com.namaplay.app.data.model.MovieSourceGroups
 import com.namaplay.app.data.model.Source
@@ -69,7 +70,11 @@ fun MovieLinksSection(
     // Watched state of the movie itself (latest non-trailer
     // record), shown once above the links like an episode row
     // shows its own — percent watched / finished / remaining.
-    history: PlaybackRecord? = null
+    history: PlaybackRecord? = null,
+    // Round 121: the teaser's own watched state (latest
+    // trailer record), shown inside the teaser card the
+    // same way — it was the one card with no progress.
+    trailerHistory: PlaybackRecord? = null
 ) {
     val groups = remember(movie.sources) { MovieSourceGroups.forMovie(movie.sources) }
     val playable = remember(groups) { MovieSourceGroups.allSources(groups) }
@@ -89,29 +94,8 @@ fun MovieLinksSection(
                     color = MaterialTheme.colorScheme.onSurface)
             }
         }
-        if (history != null && history.durationMs > 0L) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ModernProgressBar(progress = history.progress, modifier = Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.history_progress, (history.progress * 100).toInt())
-                        .localizeDigits(language),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    Text(if (history.isFinished) stringResource(R.string.history_finished)
-                        else stringResource(R.string.history_remaining, formatTime(history.remainingMs))
-                            .localizeDigits(language),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
-            }
-        } else if (history?.isFinished == true) {
-            Text(stringResource(R.string.history_finished), color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodySmall)
-        } else if (history != null && history.positionMs > 0L) {
-            Text(stringResource(R.string.history_position, formatTime(history.positionMs))
-                .localizeDigits(language),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall)
+        if (history != null) {
+            WatchedProgressLine(history, language)
         }
         if (showDownloadAll) {
             val interaction = remember { MutableInteractionSource() }
@@ -225,6 +209,7 @@ fun MovieLinksSection(
                         colors = CardDefaults.cardColors(containerColor = glassFill(MaterialTheme.colorScheme.surfaceVariant)),
                         shape = RoundedCornerShape(14.dp)
                     ) {
+                        Column(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             MediaLinkBadge()
                             Spacer(Modifier.width(12.dp))
@@ -267,9 +252,90 @@ fun MovieLinksSection(
                             }
                             MediaLinkArrow()
                         }
+                        // Round 121: the teaser card carries its
+                        // own watched percent / finished line,
+                        // like the movie line above the links
+                        // and every episode row.
+                        if (isTrailerQuality(source.quality) &&
+                            trailerHistory != null) {
+                            WatchedProgressLine(
+                                trailerHistory, language,
+                                modifier = Modifier
+                                    .padding(horizontal = 14.dp)
+                                    .padding(bottom = 12.dp)
+                            )
+                        }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Watched percent / finished / remaining for one playback
+ * record — the movie line above the links and, since round
+ * 121, the same line inside the teaser card. One rendering
+ * for both, so they can never drift apart.
+ */
+@Composable
+private fun WatchedProgressLine(
+    history: PlaybackRecord,
+    language: String,
+    modifier: Modifier = Modifier
+) {
+    if (history.durationMs > 0L) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            ModernProgressBar(
+                progress = history.progress,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    stringResource(
+                        R.string.history_progress,
+                        (history.progress * 100).toInt()
+                    ).localizeDigits(language),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                Text(
+                    if (history.isFinished)
+                        stringResource(R.string.history_finished)
+                    else stringResource(
+                        R.string.history_remaining,
+                        formatTime(history.remainingMs)
+                    ).localizeDigits(language),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    } else if (history.isFinished) {
+        Text(
+            stringResource(R.string.history_finished),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = modifier
+        )
+    } else if (history.positionMs > 0L) {
+        Text(
+            stringResource(
+                R.string.history_position,
+                formatTime(history.positionMs)
+            ).localizeDigits(language),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = modifier
+        )
     }
 }

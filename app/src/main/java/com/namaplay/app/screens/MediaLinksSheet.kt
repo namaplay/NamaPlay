@@ -219,6 +219,7 @@ fun MovieLinksBottomSheet(
     movie: Movie,
     mode: LinksSheetMode,
     history: PlaybackRecord? = null,
+    trailerHistory: PlaybackRecord? = null,
     onSourceClick: (Source) -> Unit,
     onDownloadSources: (List<Source>) -> Unit,
     onDismissRequest: () -> Unit
@@ -265,7 +266,8 @@ fun MovieLinksBottomSheet(
                     onDownloadSources = onDownloadSources,
                     showTitle = false,
                     showDownloadAll = mode == LinksSheetMode.Download,
-                    history = history
+                    history = history,
+                    trailerHistory = trailerHistory
                 )
             }
         }
