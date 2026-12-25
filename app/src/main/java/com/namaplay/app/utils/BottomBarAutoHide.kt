@@ -53,14 +53,15 @@ object BottomBarAutoHide {
     private var loaded = false
 
     /** Loads the saved value once; later calls are no-ops (the value lives in [enabled]). */
-    fun ensureLoaded(context: Context) {
-        if (loaded) return
+    fun ensureLoaded(context: Context): Boolean {
+        if (loaded) return true
         synchronized(this) {
             if (!loaded) {
                 enabled.value = StorageUtils.isHideBottomBarOnScrollEnabled(context)
                 loaded = true
             }
         }
+        return true
     }
 
     /** Persist and publish; MainActivity recomposes immediately. */

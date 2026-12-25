@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Process
 import android.util.Log
 import androidx.work.WorkManager
@@ -172,8 +173,27 @@ object AppDataWipe {
      * so a link pointing outside (e.g. at an exported backup
      * folder) can never drag outside files into the wipe.
      */
+    /**
+     * Symlink test without following the link. Files.isSymbolicLink
+     * needs API 26; below that, compare the canonical path against
+     * the canonical parent plus name (a plain canonical-vs-absolute
+     * comparison would flag every file under a symlinked parent,
+     * e.g. /data/user/0).
+     */
+    internal fun isSymlink(file: File): Boolean {
+        if (Build.VERSION.SDK_INT >= 26) {
+            return Files.isSymbolicLink(file.toPath())
+        }
+        return try {
+            val parent = file.parentFile ?: return false
+            File(parent.canonicalFile, file.name).path != file.canonicalPath
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     internal fun deleteRecursively(file: File): Boolean {
-        if (Files.isSymbolicLink(file.toPath())) {
+        if (isSymlink(file)) {
             return file.delete()
         }
         if (file.isDirectory) {

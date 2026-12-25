@@ -236,7 +236,7 @@ fun HomeBanner(navController: NavController?, viewModel: HomeBannerViewModel = v
         TvHomeBanner(viewModel, slides)
         return
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth()) {
         // Phone only (TV returned above): round-81 geometry, see
         // HomeBannerGeometry. The old isTv branches here were dead
         // code since the TvHomeBanner split.

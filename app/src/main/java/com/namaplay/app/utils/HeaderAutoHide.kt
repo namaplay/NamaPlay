@@ -19,10 +19,11 @@ import androidx.compose.ui.unit.dp
 object HeaderAutoHide {
     val enabled = mutableStateOf(false)
     @Volatile private var loaded = false
-    fun ensureLoaded(context: Context) {
-        if (loaded) return
+    fun ensureLoaded(context: Context): Boolean {
+        if (loaded) return true
         synchronized(this) { if (!loaded) {
             enabled.value = StorageUtils.isHideHeaderOnScrollEnabled(context); loaded = true } }
+        return true
     }
     fun update(context: Context, value: Boolean) {
         StorageUtils.setHideHeaderOnScrollEnabled(context, value)

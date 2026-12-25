@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.namaplay.app
 
 import android.Manifest
@@ -782,6 +784,9 @@ class VideoPlayerActivity : FragmentActivity() {
         else -> false
     }
 
+    // super.dispatchKeyEvent is ComponentActivity's own override;
+    // calling super from the subclass is the intended use.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Called BEFORE focused Compose controls can consume a key, unlike
         // onKeyDown. In particular the first OK from a hidden overlay may not

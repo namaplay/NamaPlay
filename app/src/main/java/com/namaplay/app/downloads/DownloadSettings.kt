@@ -101,8 +101,8 @@ object DownloadSettings {
     fun clampConnections(value: Int): Int =
         value.coerceIn(MIN_CONNECTIONS, MAX_CONNECTIONS)
 
-    fun ensureLoaded(context: Context) {
-        if (loaded) return
+    fun ensureLoaded(context: Context): Boolean {
+        if (loaded) return true
         synchronized(this) {
             if (!loaded) {
                 try {
@@ -135,6 +135,7 @@ object DownloadSettings {
                 loaded = true
             }
         }
+        return true
     }
 
     private fun persist(context: Context) {

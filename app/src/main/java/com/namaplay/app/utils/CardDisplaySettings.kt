@@ -178,8 +178,8 @@ object CardDisplaySettings {
     private var loaded = false
 
     /** Loads the saved values once; later calls are no-ops. */
-    fun ensureLoaded(context: Context) {
-        if (loaded) return
+    fun ensureLoaded(context: Context): Boolean {
+        if (loaded) return true
         synchronized(this) {
             if (!loaded) {
                 try {
@@ -206,6 +206,7 @@ object CardDisplaySettings {
                 loaded = true
             }
         }
+        return true
     }
 
     private fun persist(context: Context) {

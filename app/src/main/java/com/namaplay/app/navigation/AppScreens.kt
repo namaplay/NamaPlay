@@ -431,6 +431,9 @@ sealed class AppScreens(
         }
 
         /** Execute [sectionNavigationPlan] against [navController]. */
+        // NavController has no public API for the full back stack;
+        // currentBackStack is read-only here and only routes are used.
+        @android.annotation.SuppressLint("RestrictedApi")
         fun navigateToSection(navController: NavController, targetRoute: String) {
             val plan = sectionNavigationPlan(
                 backStackRoutes = navController.currentBackStack.value

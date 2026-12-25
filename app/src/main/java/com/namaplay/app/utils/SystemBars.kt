@@ -52,14 +52,15 @@ object SystemBars {
     private const val HIDE_SYSTEM_BARS_KEY = "hide_system_bars_enabled"
 
     /** Loads the saved value once; later calls are no-ops (the value lives in [hidden]). */
-    fun ensureLoaded(context: Context) {
-        if (loaded) return
+    fun ensureLoaded(context: Context): Boolean {
+        if (loaded) return true
         synchronized(this) {
             if (!loaded) {
                 hidden.value = isEnabled(context)
                 loaded = true
             }
         }
+        return true
     }
 
     /** Persisted value, read directly (backup export; first load). */

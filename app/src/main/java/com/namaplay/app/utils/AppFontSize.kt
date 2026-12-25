@@ -46,14 +46,15 @@ object AppFontSizeState {
     private var loaded = false
 
     /** Loads the saved value once; later calls are no-ops (the value lives in [current]). */
-    fun ensureLoaded(context: Context) {
-        if (loaded) return
+    fun ensureLoaded(context: Context): Boolean {
+        if (loaded) return true
         synchronized(this) {
             if (!loaded) {
                 current.value = StorageUtils.getAppFontSize(context)
                 loaded = true
             }
         }
+        return true
     }
 
     /** Persist and publish; every NamaPlayTheme reader recomposes immediately. */

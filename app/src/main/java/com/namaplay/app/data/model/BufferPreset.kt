@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.namaplay.app.data.model
 
 import androidx.media3.exoplayer.DefaultLoadControl

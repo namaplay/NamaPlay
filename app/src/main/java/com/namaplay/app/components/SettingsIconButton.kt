@@ -404,7 +404,7 @@ fun LanguageIconButton(
                                 ) { -it / 3 })
                     },
                     label = "language-icon"
-                ) { glyph() }
+                ) { _ -> glyph() }
             }
         }
     }

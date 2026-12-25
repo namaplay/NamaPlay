@@ -484,7 +484,8 @@ object DownloadUtils {
             val drawable = (result as? SuccessResult)?.drawable ?: return false
             val raw = drawable.toBitmap()
             // A hardware bitmap cannot be compressed; copy to software first.
-            val bitmap = if (raw.config == Bitmap.Config.HARDWARE) {
+            val bitmap = if (android.os.Build.VERSION.SDK_INT >= 26 &&
+                raw.config == Bitmap.Config.HARDWARE) {
                 raw.copy(Bitmap.Config.ARGB_8888, false) ?: return false
             } else {
                 raw

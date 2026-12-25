@@ -3,6 +3,7 @@ package com.namaplay.app.utils
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
+import androidx.annotation.RequiresApi
 import android.util.Log
 
 /**
@@ -73,6 +74,7 @@ class PlayerAudioEffects {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.P)
     private fun createDynamics(sessionId: Int): DynamicsProcessing {
         // One full-range compressor band + limiter: threshold low
         // enough that dialogue sits above it, ratio firm enough

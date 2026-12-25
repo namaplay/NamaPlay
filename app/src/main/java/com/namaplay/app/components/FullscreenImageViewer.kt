@@ -940,7 +940,8 @@ private suspend fun extractAmbient(
         val raw = drawable.toBitmap()
         // A hardware bitmap's pixels cannot be read; copy to software.
         // (allowHardware(false) should already prevent this.)
-        val bitmap = if (raw.config == Bitmap.Config.HARDWARE) {
+        val bitmap = if (android.os.Build.VERSION.SDK_INT >= 26 &&
+            raw.config == Bitmap.Config.HARDWARE) {
             raw.copy(Bitmap.Config.ARGB_8888, false) ?: return null
         } else {
             raw
