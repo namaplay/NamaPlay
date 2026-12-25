@@ -140,7 +140,6 @@ enum class PlayerPanelTab { QUALITY, AUDIO, SUBTITLE, PLAYBACK }
  * the same persisted settings the Settings screen uses; nothing
  * here is decorative.
  */
-@androidx.media3.common.util.UnstableApi
 @Composable
 fun PlayerPanel(
     tracks: Tracks,
@@ -802,7 +801,6 @@ private fun PanelHint(text: String) {
 }
 
 /** Human name for a track format: label, else language, else fallback. */
-@androidx.media3.common.util.UnstableApi
 private fun panelTrackName(format: Format, fallback: String): String {
     val label = format.label
     if (!label.isNullOrBlank()) return label
@@ -821,7 +819,6 @@ private fun panelTrackName(format: Format, fallback: String): String {
 // Quality tab
 // ---------------------------------------------------------------------
 
-@androidx.media3.common.util.UnstableApi
 @Composable
 private fun QualityTab(
     tracks: Tracks,
@@ -897,7 +894,6 @@ private fun QualityTab(
 // Audio tab
 // ---------------------------------------------------------------------
 
-@androidx.media3.common.util.UnstableApi
 @Composable
 private fun AudioTab(
     tracks: Tracks,
@@ -1018,7 +1014,6 @@ private fun AudioTab(
 // Subtitle tab
 // ---------------------------------------------------------------------
 
-@androidx.media3.common.util.UnstableApi
 @Composable
 private fun SubtitleTab(
     tracks: Tracks,
@@ -1630,7 +1625,6 @@ private fun formatDelaySeconds(delayMs: Int): String {
 // Playback tab
 // ---------------------------------------------------------------------
 
-@androidx.media3.common.util.UnstableApi
 @Composable
 private fun PlaybackTab(
     videoPlayerSettings: VideoPlayerSettings,

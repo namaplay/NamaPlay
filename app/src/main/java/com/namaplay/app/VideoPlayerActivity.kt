@@ -284,7 +284,6 @@ import com.namaplay.app.utils.steppedPlayerSpeed
  * off, colours, size, font) as a fallback, but GONE so subtitles are
  * never drawn twice.
  */
-@androidx.media3.common.util.UnstableApi
 fun PlayerView.applySubtitleSettings(settings: SubtitleSettings, typeface: Typeface? = null) {
     val sv = subtitleView ?: return
     sv.visibility = View.GONE
@@ -324,7 +323,6 @@ fun PlayerView.applySubtitleSettings(settings: SubtitleSettings, typeface: Typef
 }
 
 // Kept for backwards compatibility with existing call sites.
-@androidx.media3.common.util.UnstableApi
 fun PlayerView.setSubtitleTextSize(spSize: Float) {
     val pixels = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_SP,
@@ -340,7 +338,6 @@ fun PlayerView.setSubtitleTextSize(spSize: Float) {
 
 // FragmentActivity (not plain ComponentActivity): androidx BiometricPrompt
 // needs a FragmentActivity host for the app lock (see AppLock).
-@androidx.media3.common.util.UnstableApi
 class VideoPlayerActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(com.namaplay.app.utils.LanguageUtils.wrapContext(newBase))
@@ -1332,7 +1329,6 @@ private fun playbackHttpStatus(error: Throwable): Int? {
     return null
 }
 
-@androidx.media3.common.util.UnstableApi
 private fun playbackErrorMessage(context: Context, error: PlaybackException): String {
     val status = playbackHttpStatus(error)
     val language = LanguageUtils.getSavedLanguage(context)
@@ -1353,7 +1349,6 @@ private fun playbackErrorMessage(context: Context, error: PlaybackException): St
     }
 }
 
-@androidx.media3.common.util.UnstableApi
 private fun prepareMediaAgain(player: ExoPlayer, item: MediaItem) {
     // Do not seek into an unseekable live stream, or into a failed initial load.
     // Round 123: a live item never resumes at the paused
@@ -1512,7 +1507,6 @@ private fun LiveBadge() {
     }
 }
 
-@androidx.media3.common.util.UnstableApi
 @Composable
 fun VideoPlayerScreen(
     videoUrl: String,

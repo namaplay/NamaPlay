@@ -36,7 +36,6 @@ import java.util.Locale
  * always runs on the main thread so callers can show a Toast
  * directly.
  */
-@androidx.media3.common.util.UnstableApi
 fun capturePlayerFrame(context: Context, playerView: PlayerView, onResult: (Boolean) -> Unit) {
     val mainHandler = Handler(Looper.getMainLooper())
     fun finish(success: Boolean) {

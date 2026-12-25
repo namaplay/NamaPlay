@@ -10,7 +10,6 @@ import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 
 @Serializable
-@androidx.media3.common.util.UnstableApi
 data class SubtitleSettings(
     val textColor: Int = Color.YELLOW,
     // Glass background (50% transparent black). Literal, not

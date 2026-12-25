@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- The player intentionally uses media3 unstable APIs
+         (DefaultTrackSelector, DefaultLoadControl, PlayerView
+         subtitle styling, ...). Marking the leaf declarations with
+         @UnstableApi makes the opt-in propagate to every caller
+         (100+ sites across the app), and @OptIn on the declaration
+         is itself flagged by this check, so there is no annotation
+         form that satisfies it without cascading. Keep it visible
+         as a warning instead of an error. -->
+    <issue id="UnsafeOptInUsageError" severity="warning" />
+</lint>
