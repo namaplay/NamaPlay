@@ -70,18 +70,23 @@ class LiveTvRound125Test {
 
     @Test
     fun largeFontCardTitleReserveContainsGlyphs() {
+        // Superseded geometry: round 125 stretched every line to
+        // 1.9 x fontSize and the info area ballooned. The reserve
+        // is now compact — two typography lines plus the glyph
+        // allowance once (see CardTitleReserveTest for the exact
+        // heights) — still containing the glyphs at large fonts.
         val title = source(
             "src/main/java/com/namaplay/app/components/CardTitleText.kt"
         )
-        assertTrue(title.contains("fun cardTitleLineHeight(style: TextStyle): Dp"))
-        assertTrue(title.contains("style.fontSize.toDp() * 1.9f"))
-        assertTrue(title.contains("style.fontSize * 1.9f"))
+        assertTrue(title.contains("fun cardTitleReserveHeight(style: TextStyle): Dp"))
+        assertTrue(title.contains("CARD_GLYPH_LINE_FACTOR = 1.62f"))
+        assertFalse(title.contains("1.9f"))
         listOf(
             "src/main/java/com/namaplay/app/components/CompactPosterCard.kt",
             "src/main/java/com/namaplay/app/components/ContinueWatchingCard.kt",
             "src/main/java/com/namaplay/app/components/ListView.kt"
         ).forEach { path ->
-            assertTrue(path, source(path).contains("cardTitleLineHeight("))
+            assertTrue(path, source(path).contains("cardTitleReserveHeight("))
         }
     }
 

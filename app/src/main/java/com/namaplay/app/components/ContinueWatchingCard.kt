@@ -155,12 +155,12 @@ fun ContinueWatchingCard(
         TitleLanguage.usePersianTitles(), entry.title, entry.faTitle
     )
     // Round 11 — uniform title area, same rule as CompactPosterCard: the
-    // title reserves exactly two bodySmall lines (16sp line height × 2 =
-    // 32dp at fontScale 1.0, via the typography line height so it scales
-    // with the font scale), so one-line and two-line Continue Watching
-    // cards have identical height. There is no year row on this card, so
+    // title reserves two compact bodySmall lines plus the one-time
+    // glyph allowance (35.4dp at fontScale 1.0, scaling with the font
+    // scale — see cardTitleReserveHeight), so one-line and two-line
+    // Continue Watching cards have identical height. No year row here, so
     // no year spacer is added — the reserve is the title only.
-    val titleLineHeight = cardTitleLineHeight(MaterialTheme.typography.bodySmall)
+    val titleReserveHeight = cardTitleReserveHeight(MaterialTheme.typography.bodySmall)
     val favoriteScope = rememberCoroutineScope()
     var menuOpen by remember(entry.key) { mutableStateOf(false) }
     var confirmRemove by remember(entry.key) { mutableStateOf(false) }
@@ -444,7 +444,7 @@ fun ContinueWatchingCard(
                 // Persian title in English UI wraps to two lines
                 // instead of ellipsising on one with its start
                 // clipped.
-                CardTitleReserve(lineHeight = titleLineHeight) { titleModifier ->
+                CardTitleReserve(reserveHeight = titleReserveHeight) { titleModifier ->
                     CardTitleText(
                         displayTitle,
                         style = MaterialTheme.typography.bodySmall,

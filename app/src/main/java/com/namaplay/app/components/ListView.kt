@@ -257,10 +257,13 @@ fun PosterListRow(
                 // meta/type lines sit on the same baseline in every
                 // row whether the title takes one line or two. The
                 // 76dp poster's 114dp height still drives the row:
-                // reserve (40dp) + meta + type + gaps stays under
-                // it at fontScale 1.0. See CardTitleText.kt.
-                val titleLineHeight = cardTitleLineHeight(MaterialTheme.typography.titleSmall)
-                CardTitleReserve(lineHeight = titleLineHeight) { titleModifier ->
+                // compact reserve (42.7dp) + meta + type + gaps
+                // stays under it at fontScale 1.0; at large font
+                // sizes the column grows only by the real text
+                // height, with no glyph overlap. See
+                // CardTitleText.kt.
+                val titleReserveHeight = cardTitleReserveHeight(MaterialTheme.typography.titleSmall)
+                CardTitleReserve(reserveHeight = titleReserveHeight) { titleModifier ->
                     CardTitleText(displayTitle,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,

@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
@@ -100,23 +101,60 @@ fun normalizeCardTitle(text: String): String = text
 
 
 /**
- * Round 125: the line height a card title really needs. The
- * typography lineHeight (20sp on a 14sp bodyMedium) is tighter
- * than Vazirmatn's glyphs: at large app/system font sizes the
- * unbounded title text drew past its two-line reserve and over
- * the year/country row below it (Jason's circled screenshot).
- * Reserve and render at max(lineHeight, 1.9 x fontSize) so
- * the reserve always contains the glyphs, fa and en, at any
- * font scale; the info area grows instead of overlapping.
+ * Compact card geometry (grid and list alike).
+ *
+ * The typography lineHeight is the baseline-to-baseline distance
+ * and stays exactly as designed (20sp on a 14sp bodyMedium) — it
+ * is what makes the card read as a standard compact card. What
+ * round 125 got wrong was inflating that distance itself to
+ * 1.9 x fontSize on every line: the two title lines drifted far
+ * apart, a one-line title left a huge empty second line, and the
+ * year row grew too, so the whole info area ballooned.
+ *
+ * The actual large-font fault was narrower: the bundled fonts'
+ * natural glyph line (ascent + descent) is taller than the
+ * typography lineHeight — up to 1.611 x fontSize for Gandom,
+ * 1.562 x for Vazirmatn/Sahel/Samim, 1.5 x for Poppins, less for
+ * the other English families — so at large/extra-large font
+ * sizes the first line's ascenders and the last line's
+ * descenders drew past the measured two-line box and into the
+ * row below. That overflow exists once per title, not once per
+ * line: a two-line title needs first-line ascent + one
+ * baseline distance + last-line descent, i.e.
+ * lineHeight + max(lineHeight, 1.62 x fontSize). The 1.62 factor
+ * is the tallest bundled family's natural line rounded up, the
+ * same in fa and en, so every card keeps one uniform height at
+ * any font scale and no glyph reaches the row below.
  */
+internal const val CARD_GLYPH_LINE_FACTOR = 1.62f
+
+/** Two-line title reserve height, in the same unit as the inputs. */
+internal fun cardTitleReserveHeight(fontSize: Float, lineHeight: Float): Float =
+    lineHeight + maxOf(lineHeight, fontSize * CARD_GLYPH_LINE_FACTOR)
+
+/** One meta line (year/country) height: its natural glyph line. */
+internal fun cardMetaLineHeight(fontSize: Float, lineHeight: Float): Float =
+    maxOf(lineHeight, fontSize * CARD_GLYPH_LINE_FACTOR)
+
 @Composable
-fun cardTitleLineHeight(style: TextStyle): Dp {
+fun cardTitleReserveHeight(style: TextStyle): Dp {
     val density = LocalDensity.current
     return with(density) {
-        maxOf(
-            style.lineHeight.toDp(),
-            style.fontSize.toDp() * 1.9f
-        )
+        cardTitleReserveHeight(
+            fontSize = style.fontSize.toDp().value,
+            lineHeight = style.lineHeight.toDp().value
+        ).dp
+    }
+}
+
+@Composable
+fun cardMetaLineHeight(style: TextStyle): Dp {
+    val density = LocalDensity.current
+    return with(density) {
+        cardMetaLineHeight(
+            fontSize = style.fontSize.toDp().value,
+            lineHeight = style.lineHeight.toDp().value
+        ).dp
     }
 }
 
@@ -138,9 +176,11 @@ fun CardTitleText(
     val display = normalizeCardTitle(text)
     val direction = titleScriptDirection(display)
     val titleStyle = style.copy(
-        // Round 125: render at the reserved line height (see
-        // cardTitleLineHeight) so tall glyphs stay inside it.
-        lineHeight = if (style.lineHeight.value >= style.fontSize.value * 1.9f) style.lineHeight else style.fontSize * 1.9f,
+        // The typography lineHeight is kept as-is: compact,
+        // standard baseline spacing. Glyph overflow past the
+        // measured box is absorbed once by the reserve height
+        // (see cardTitleReserveHeight), never by stretching
+        // every line.
         textAlign = TextAlign.Start,
         textDirection = when (direction) {
             LayoutDirection.Rtl -> TextDirection.Rtl
@@ -177,21 +217,23 @@ fun CardTitleText(
 
 /**
  * The uniform two-line title reserve (round 11 geometry, round 78
- * item 6): the box reports exactly two title lines so every card
- * in a row keeps the same info-area height and the year/country
- * line stays pinned, while the title inside measures with an
- * unbounded height — an exact-height constraint on the Text itself
- * is what squeezed long titles back to one ellipsised line.
- * [lineHeight] is the title style's line height in dp (already
- * font-scale aware at the call site).
+ * item 6): the box reports the compact two-line reserve height
+ * ([cardTitleReserveHeight]: two typography lines plus the
+ * one-time glyph-overflow allowance) so every card in a row keeps
+ * the same info-area height and the year/country line stays
+ * pinned, while the title inside measures with an unbounded
+ * height — an exact-height constraint on the Text itself is what
+ * squeezed long titles back to one ellipsised line. The title is
+ * top-aligned, so a one-line title sits at the top and only the
+ * unused second line is empty, exactly as a standard card.
  */
 @Composable
 fun CardTitleReserve(
-    lineHeight: Dp,
+    reserveHeight: Dp,
     modifier: Modifier = Modifier,
     title: @Composable (Modifier) -> Unit
 ) {
-    Box(modifier.fillMaxWidth().height(lineHeight * 2)) {
+    Box(modifier.fillMaxWidth().height(reserveHeight)) {
         title(
             Modifier.fillMaxWidth()
                 .wrapContentHeight(align = Alignment.Top, unbounded = true)

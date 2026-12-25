@@ -1149,13 +1149,14 @@ private fun SubtitleTab(
         }
     }
 
-    // Delay + file encoding. Round 113: real spacing from the
-    // preset card above (it sat flush against it); the subtitle
-    // appearance card below keeps its section-label spacing from
-    // this delay card.
-    Spacer(Modifier.height(12.dp))
+    // Delay and file encoding are separate titled cards (player
+    // settings census): each is its own setting, so neither sits
+    // as an untitled row inside the other's card. Order, bounds,
+    // step, lock gating and writes are unchanged.
+    PanelSectionLabel(
+        stringResource(R.string.player_subtitle_delay), Icons.Default.Timer
+    )
     PanelCard {
-        Spacer(Modifier.height(4.dp))
         PanelStepperRow(
             label = stringResource(R.string.player_subtitle_delay),
             valueText = stringResource(
@@ -1201,13 +1202,12 @@ private fun SubtitleTab(
                 }
             }
         }
-        Text(
-            stringResource(R.string.player_subtitle_encoding),
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        )
+    }
+    PanelSectionLabel(
+        stringResource(R.string.player_subtitle_encoding),
+        Icons.Default.Subtitles
+    )
+    PanelCard {
         PanelChipRow {
             SubtitleEncoding.entries.forEach { encoding ->
                 PanelChoiceChip(
@@ -1748,14 +1748,20 @@ private fun PlaybackTab(
         }
     }
 
-    // Player-controls concept (round 112, own design): quick
-    // seek, controls opacity, long-press speed, subtitle rise,
-    // PiP lock — all persisted in VideoPlayerSettings.
-    PanelSectionLabel(
-        stringResource(R.string.player_controls_section), Icons.Default.Tune
-    )
-    PanelCard {
-        if (!isLiveTv) {
+    // Player controls (round 112, own design; split by the
+    // player settings census): quick seek (+ its icons toggle,
+    // the one related pair), controls opacity, long-press speed,
+    // subtitle rise and PiP lock each get their own titled card,
+    // in the original order — all persisted in
+    // VideoPlayerSettings. Live TV hiding is unchanged: quick
+    // seek/icons, long-press speed and subtitle rise stay hidden;
+    // opacity and PiP lock stay shown.
+    if (!isLiveTv) {
+        PanelSectionLabel(
+            stringResource(R.string.player_quick_seek),
+            Icons.Default.FastForward
+        )
+        PanelCard {
             PanelToggleRow(
                 icon = Icons.Default.FastForward,
                 label = stringResource(R.string.player_quick_seek),
@@ -1789,6 +1795,11 @@ private fun PlaybackTab(
                 )
             }
         }
+    }
+    PanelSectionLabel(
+        stringResource(R.string.player_controls_opacity), Icons.Default.Tune
+    )
+    PanelCard {
         PanelStepperRow(
             label = stringResource(R.string.player_controls_opacity),
             valueText = "${(videoPlayerSettings.controlsOpacity * 100).roundToInt()}%"
@@ -1815,7 +1826,13 @@ private fun PlaybackTab(
                 )
             }
         )
-        if (!isLiveTv) {
+    }
+    if (!isLiveTv) {
+        PanelSectionLabel(
+            stringResource(R.string.player_long_press_speed),
+            Icons.Default.Speed
+        )
+        PanelCard {
             PanelStepperRow(
                 label = stringResource(R.string.player_long_press_speed),
                 valueText = formatPlaybackSpeed(
@@ -1844,6 +1861,12 @@ private fun PlaybackTab(
                     )
                 }
             )
+        }
+        PanelSectionLabel(
+            stringResource(R.string.player_subtitle_rise),
+            Icons.Default.Subtitles
+        )
+        PanelCard {
             PanelToggleRow(
                 icon = Icons.Default.Subtitles,
                 label = stringResource(R.string.player_subtitle_rise),
@@ -1856,6 +1879,11 @@ private fun PlaybackTab(
                 )
             }
         }
+    }
+    PanelSectionLabel(
+        stringResource(R.string.player_pip_lock), Icons.Default.Lock
+    )
+    PanelCard {
         PanelToggleRow(
             icon = Icons.Default.Lock,
             label = stringResource(R.string.player_pip_lock),

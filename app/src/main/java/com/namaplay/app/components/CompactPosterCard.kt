@@ -329,7 +329,7 @@ fun PosterFavoriteDialogs(state: PosterFavoriteState) {
  * (Home popular rows, details "similar titles"): 140 -> 152dp on
  * phones, 170 -> 184dp on TV (~+8%). One shared pair of widths so the
  * rows can never drift apart again; the card itself (2:3 poster,
- * fixed 58dp info area at fontScale 1.0, year pinned to the bottom)
+ * fixed compact info area, year pinned to the bottom)
  * is unchanged, only the row cell is wider, so titles get more room
  * per line instead of clipping sooner.
  */
@@ -380,7 +380,7 @@ fun CompactPosterCard(
     entranceIndex: Int? = null,
     // Round 69, item 3 — production country on the card, on the
     // existing year line (opposite end from the year), so the
-    // uniform 58dp info area and the year pin are unchanged.
+    // uniform info area and the year pin are unchanged.
     // Empty (default) renders exactly the pre-round-69 line.
     countries: List<Country> = emptyList()
 ) {
@@ -397,9 +397,10 @@ fun CompactPosterCard(
     // and its own log warned cards would then differ by up to one title
     // line — which is exactly the ragged look Jason reported. The uniform
     // height is restored, but with the reserve computed from the real
-    // typography line heights (bodyMedium 20sp × 2 + 2dp + labelSmall 16sp
-    // = 58dp at fontScale 1.0), not a loose guess: the title takes a
-    // 2-line-high box (top-aligned, so a one-line title sits at the top)
+    // typography (compact standard layout: bodyMedium title reserve
+    // 42.7dp + 2dp + labelSmall year line 17.8dp = 62.5dp at fontScale
+    // 1.0 — see cardTitleReserveHeight), not a loose guess: the title
+    // takes a 2-line-high box (top-aligned, one-line title at the top)
     // and the year is pinned to the bottom edge of the info area, with
     // an empty year-height spacer when the year is unknown. One-line
     // titles therefore have no floating gap in the middle — the only gap
@@ -410,13 +411,13 @@ fun CompactPosterCard(
     // Round 27: the default title steps up to bodyMedium (was bodySmall),
     // so a grid card reads at a glance like the Home rows do — Home
     // already used bodyMedium since round 25, and now both variants share
-    // the same 58dp info area. The reserve is still derived from the real
+    // the same info area. The reserve is still derived from the real
     // line heights, so the uniform-height guarantee of round 11 holds for
     // either style (a caller-passed titleStyle still drives the reserve).
     val resolvedTitleStyle = titleStyle ?: typography.bodyMedium
-    val titleLineHeight = cardTitleLineHeight(resolvedTitleStyle)
-    val yearLineHeight = cardTitleLineHeight(typography.labelSmall)
-    val infoHeight = titleLineHeight * 2 + 2.dp + yearLineHeight
+    val titleReserveHeight = cardTitleReserveHeight(resolvedTitleStyle)
+    val yearLineHeight = cardMetaLineHeight(typography.labelSmall)
+    val infoHeight = titleReserveHeight + 2.dp + yearLineHeight
     // Title language (Settings): Persian title when the provider supplies one.
     val displayTitle = TitleLanguage.displayTitle(TitleLanguage.usePersianTitles(), title, faTitle)
     val shape = RoundedCornerShape(cardCornerRadius)
@@ -551,7 +552,7 @@ fun CompactPosterCard(
                 // uniform two-line height (year pinned below) while
                 // the text measures unbounded inside it. See
                 // CardTitleText.kt.
-                CardTitleReserve(lineHeight = titleLineHeight) { titleModifier ->
+                CardTitleReserve(reserveHeight = titleReserveHeight) { titleModifier ->
                     CardTitleText(displayTitle, style = resolvedTitleStyle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
@@ -576,7 +577,7 @@ fun CompactPosterCard(
                 // its name inside it: truncation priority is country
                 // name first, then nothing — year and gap never
                 // shrink, the flag keeps its size at the group's
-                // start side, and the 58dp info area / year pin are
+                // start side, and the info area / year pin are
                 // unchanged. With the year hidden (round 70,
                 // item 2) or unknown, no gap is reserved and the
                 // country still sits at the same far end; with the
@@ -738,7 +739,7 @@ fun CompactPosterCard(
  * poster) — its bottom corners were visibly rounder than the poster and
  * than every grid card, which is what Jason arrowed. It now renders the
  * exact same card as the grids (16dp card, concentric 10dp poster, 6dp
- * inset, bodyMedium title, 58dp info area at fontScale 1.0); the wrapper
+ * inset, bodyMedium title, same compact info area); the wrapper
  * stays so Home call sites keep their name. */
 @Composable
 fun HomePosterCard(
@@ -779,14 +780,14 @@ fun CompactPosterPlaceholder(
         colors.onSurface.copy(alpha = 0.16f), colors.surfaceVariant),
         start = Offset(offset, 0f), end = Offset(offset + 220f, 240f))
     // Round 11: the placeholder mirrors the real card's info area
-    // exactly (same typography-derived heights: two title lines + 2dp +
-    // year line, 58dp at fontScale 1.0 with the round-27 bodyMedium
+    // exactly (same typography-derived heights: title reserve + 2dp +
+    // year line, 62.5dp at fontScale 1.0 with the round-27 bodyMedium
     // title), so the grid does not jump when a card loads — for
     // one-line and two-line titles alike.
     val typography = MaterialTheme.typography
-    val titleLineHeight = cardTitleLineHeight(typography.bodyMedium)
-    val yearLineHeight = cardTitleLineHeight(typography.labelSmall)
-    val infoHeight = titleLineHeight * 2 + 2.dp + yearLineHeight
+    val titleReserveHeight = cardTitleReserveHeight(typography.bodyMedium)
+    val yearLineHeight = cardMetaLineHeight(typography.labelSmall)
+    val infoHeight = titleReserveHeight + 2.dp + yearLineHeight
     val cardShape = RoundedCornerShape(LargeCardCornerRadius)
     val posterShape = RoundedCornerShape(
         concentricInnerRadius(LargeCardCornerRadius, innerPadding))
@@ -798,7 +799,7 @@ fun CompactPosterPlaceholder(
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // Shimmer bars take a small radius too — square bars inside
                 // a rounded card were the placeholder's own corner step.
-                Spacer(Modifier.fillMaxWidth(0.85f).height(titleLineHeight * 2)
+                Spacer(Modifier.fillMaxWidth(0.85f).height(titleReserveHeight)
                     .clip(RoundedCornerShape(6.dp)).background(brush))
                 Spacer(Modifier.fillMaxWidth(0.45f).height(yearLineHeight)
                     .clip(RoundedCornerShape(6.dp)).background(brush))
