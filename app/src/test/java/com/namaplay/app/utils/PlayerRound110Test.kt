@@ -60,7 +60,7 @@ class PlayerRound110Test {
         assertTrue(player.contains("if (!playerForeground) return@LaunchedEffect"))
         // Sustained-playing reset + fresh budget per source.
         assertTrue(player.contains("shouldResetAutoRetry"))
-        assertTrue(player.contains("remember(videoUrl, sourceType)"))
+        assertTrue(player.contains("remember(effectiveVideoUrl, sourceType)"))
     }
 
     @Test
