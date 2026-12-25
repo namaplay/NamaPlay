@@ -33,7 +33,7 @@ jobs:
           test -f gradle/wrapper/gradle-wrapper.jar
           test -f gradle/wrapper/gradle-wrapper.jar.sha256
           (cd gradle/wrapper && sha256sum -c gradle-wrapper.jar.sha256)
-      - name: Build debug and release APKs, run unit tests
+      - name: Build debug and release APKs, run unit tests and lint
         shell: bash
         run: |
           # Surface compiler/test failures as check annotations. Job log downloads
@@ -41,10 +41,12 @@ jobs:
           # Without the production keystore, the app uses its debug signing
           # fallback for this release APK; only the release workflow publishes.
           set +e
-          ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest --stacktrace -x lint 2>&1 | tee android-check.log
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintRelease --stacktrace 2>&1 | tee android-check.log
           result=${PIPESTATUS[0]}
           set -e
           if [ "$result" -ne 0 ]; then
+            # Print the full lint report so every lint error is visible in the log.
+            cat app/build/reports/lint-results-release.txt 2>/dev/null || true
             grep -Ei '(^e: |^.* error:| FAILED|^FAILURE:|^.*AssertionError|^.*Exception:)' android-check.log \
               | head -60 | while IFS= read -r line; do
                 echo "::error::$line"
