@@ -20,7 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.List
@@ -219,7 +219,7 @@ fun PosterListRow(
                                 .size(28.dp)
                                 .background(Color.Black.copy(alpha = 0.72f), CircleShape)
                         ) {
-                            Icon(Icons.Default.Favorite,
+                            Icon(Icons.Default.Bookmark,
                                 contentDescription = stringResource(R.string.content_favorite),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp))
@@ -347,7 +347,7 @@ fun PosterListRow(
                     leadingIcon = {
                         MenuActionIcon(
                             if (favoriteMenu.isFavorite) Icons.Default.Delete
-                            else Icons.Default.Favorite,
+                            else Icons.Default.Bookmark,
                             destructive = favoriteMenu.isFavorite
                         )
                     },

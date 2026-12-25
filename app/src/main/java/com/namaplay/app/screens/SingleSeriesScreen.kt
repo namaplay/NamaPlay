@@ -40,9 +40,9 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import com.namaplay.app.downloads.DownloadCatalogueRef
@@ -162,7 +162,9 @@ import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.formatDurationText
 import com.namaplay.app.utils.formatYear
-import com.namaplay.app.utils.formatQuality
+import com.namaplay.app.utils.formatSourceQualityLabel
+import com.namaplay.app.utils.rememberExactSourceSize
+import com.namaplay.app.utils.shouldProbeExactSize
 import com.namaplay.app.utils.isNullLiteral
 import com.namaplay.app.utils.localizeDigits
 import kotlinx.coroutines.Dispatchers
@@ -408,6 +410,9 @@ fun SingleSeriesScreen(
             },
             showDownloadAndCopy = false,
             showPlayOptions = true,
+            // Round 122: episode source — refine the approximate
+            // per-quality size to this episode's exact size.
+            probeExactSize = true,
             downloadTitle = episodeDownloadTitle(
                 seriesTitle = TitleLanguage.displayTitle(
                     TitleLanguage.usePersianTitles(),
@@ -442,6 +447,8 @@ fun SingleSeriesScreen(
     if (showDownloadMenu && downloadSources.isNotEmpty()) {
         DownloadMenu(
             sources = downloadSources,
+            // Round 122: episode sources refine to exact sizes.
+            episodeContext = true,
             title = downloadTitle,
             posterUrl = downloadPosterUrl,
             catalogueRef = downloadCatalogueRef,
@@ -624,12 +631,19 @@ fun SourceOptionsDialog(
                             modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         // Round 13: file size from the series description's
-                        // "حجم:" line, when known.
-                        val sizeSuffix = CacheUtils.formatSourceSize(source, language)
+                        // "حجم:" line, when known. Round 122: that is a
+                        // per-quality value, labelled approximate (≈,
+                        // range kept) until this source's exact size
+                        // is probed; failure keeps the fallback.
+                        val exactSize = rememberExactSourceSize(
+                            source, shouldProbeExactSize(source, episodeContext = true)
+                        )
+                        val sizeSuffix = CacheUtils
+                            .formatSourceSize(source, language, exactSize)
                             ?.let { " · $it" }.orEmpty()
                         // Round 113, item 2: formatted, never raw —
                         // an embedded "null" token showed verbatim.
-                        val qualityLabel = formatQuality(source.quality, language)
+                        val qualityLabel = formatSourceQualityLabel(source, language)
                         Text((if (qualityLabel.isNotBlank())
                             stringResource(R.string.play_quality, qualityLabel)
                             else stringResource(R.string.play_episode))
@@ -669,6 +683,9 @@ private fun episodeDownloadTitle(
 @Composable
 fun DownloadMenu(
     sources: List<Source>,
+    // Round 122: true when [sources] are one episode's links,
+    // so their approximate per-quality sizes refine to exact.
+    episodeContext: Boolean = false,
     // Round 100: title/poster for the Downloads section, threaded
     // from the movie / series caller through to the download options.
     title: String,
@@ -688,6 +705,7 @@ fun DownloadMenu(
     selectedSource?.let { source ->
         SourceDownloadOptions(
             source = source,
+            episodeContext = episodeContext,
             title = title,
             posterUrl = posterUrl,
             catalogueRef = catalogueRef,
@@ -733,10 +751,17 @@ fun DownloadMenu(
                             modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         // Round 13: file size from the description's
-                        // "حجم:" line, when known.
-                        val sizeSuffix = CacheUtils.formatSourceSize(source, language)
+                        // "حجم:" line, when known. Round 122: episode
+                        // sizes are per-quality approximations (≈,
+                        // range kept) until the exact probed size
+                        // lands; a teaser probes its exact size too.
+                        val exactSize = rememberExactSourceSize(
+                            source, shouldProbeExactSize(source, episodeContext)
+                        )
+                        val sizeSuffix = CacheUtils
+                            .formatSourceSize(source, language, exactSize)
                             ?.let { " · $it" }.orEmpty()
-                        val qualityLabel = formatQuality(source.quality, language)
+                        val qualityLabel = formatSourceQualityLabel(source, language)
                         Text((if (qualityLabel.isNotBlank())
                             stringResource(R.string.media_source_option, index + 1, qualityLabel)
                             else stringResource(R.string.media_link_without_quality, index + 1))
@@ -1222,7 +1247,7 @@ fun SeriesDetailsContent(
                         .tvFocusBorder(CircleShape)
                 ) {
                     Icon(
-                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = stringResource(R.string.content_favorite),
                         tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )

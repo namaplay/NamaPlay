@@ -115,6 +115,7 @@ import com.namaplay.app.utils.bitrateLabel
 import com.namaplay.app.utils.codecLabel
 import com.namaplay.app.utils.formatPlaybackSpeed
 import com.namaplay.app.utils.formatQuality
+import com.namaplay.app.utils.livePlayerVisibility
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.rememberAppFontSize
 import com.namaplay.app.utils.resolutionLabel
@@ -157,13 +158,44 @@ fun PlayerPanel(
     sleepRemainingMinutes: Int,
     onSleepOptionChanged: (SleepTimerOption) -> Unit,
     playbackInfo: PlaybackInfoSnapshot,
+    // Round 122: Live TV hides inapplicable tabs/controls.
+    isLiveTv: Boolean = false,
     onDismiss: () -> Unit,
     onInteraction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isTv = remember(context) { DeviceUtils.isTv(context) }
     val appLanguage = LanguageUtils.getSavedLanguage(context)
-    var tab by remember { mutableStateOf(PlayerPanelTab.QUALITY) }
+    // Round 122: quality only with >1 video track on Live TV,
+    // subtitle never on Live TV; Audio/Playback always stay
+    // (boost/night, sleep/opacity/PiP live there).
+    val visibility = livePlayerVisibility(
+        isLiveTv = isLiveTv,
+        videoTrackCount = tracks.groups
+            .filter { it.type == C.TRACK_TYPE_VIDEO }
+            .sumOf { it.length },
+        audioTrackCount = tracks.groups
+            .filter { it.type == C.TRACK_TYPE_AUDIO }
+            .sumOf { it.length }
+    )
+    val visibleTabs = buildList {
+        if (visibility.showQualityTab) add(PlayerPanelTab.QUALITY)
+        add(PlayerPanelTab.AUDIO)
+        if (visibility.showSubtitleTab) add(PlayerPanelTab.SUBTITLE)
+        add(PlayerPanelTab.PLAYBACK)
+    }
+    var tab by remember {
+        mutableStateOf(
+            if (isLiveTv) PlayerPanelTab.AUDIO
+            else PlayerPanelTab.QUALITY
+        )
+    }
+    // Tracks arrive after the panel opens: if the current tab
+    // turns out hidden (single-quality live stream), fall back
+    // to the first visible tab instead of an empty panel.
+    LaunchedEffect(visibleTabs) {
+        if (tab !in visibleTabs) tab = visibleTabs.first()
+    }
     // Round 119: one scroll state PER TAB. A single shared
     // state carried the offset across tabs, so opening e.g.
     // Playback after scrolling Subtitle landed mid-list (or
@@ -263,22 +295,31 @@ fun PlayerPanel(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PanelTabChip(
-                    label = stringResource(R.string.player_panel_quality),
-                    icon = Icons.Default.HighQuality,
-                    selected = tab == PlayerPanelTab.QUALITY,
-                    modifier = Modifier.focusRequester(firstTabFocus)
-                ) { onInteraction(); tab = PlayerPanelTab.QUALITY }
+                if (visibility.showQualityTab) {
+                    PanelTabChip(
+                        label = stringResource(R.string.player_panel_quality),
+                        icon = Icons.Default.HighQuality,
+                        selected = tab == PlayerPanelTab.QUALITY,
+                        modifier = Modifier.focusRequester(firstTabFocus)
+                    ) { onInteraction(); tab = PlayerPanelTab.QUALITY }
+                }
                 PanelTabChip(
                     label = stringResource(R.string.player_panel_audio),
                     icon = Icons.Default.Audiotrack,
-                    selected = tab == PlayerPanelTab.AUDIO
+                    selected = tab == PlayerPanelTab.AUDIO,
+                    modifier = if (visibility.showQualityTab) {
+                        Modifier
+                    } else {
+                        Modifier.focusRequester(firstTabFocus)
+                    }
                 ) { onInteraction(); tab = PlayerPanelTab.AUDIO }
-                PanelTabChip(
-                    label = stringResource(R.string.player_panel_subtitle),
-                    icon = Icons.Default.Subtitles,
-                    selected = tab == PlayerPanelTab.SUBTITLE
-                ) { onInteraction(); tab = PlayerPanelTab.SUBTITLE }
+                if (visibility.showSubtitleTab) {
+                    PanelTabChip(
+                        label = stringResource(R.string.player_panel_subtitle),
+                        icon = Icons.Default.Subtitles,
+                        selected = tab == PlayerPanelTab.SUBTITLE
+                    ) { onInteraction(); tab = PlayerPanelTab.SUBTITLE }
+                }
                 PanelTabChip(
                     label = stringResource(R.string.player_panel_playback),
                     icon = Icons.Default.PlayCircle,
@@ -298,7 +339,9 @@ fun PlayerPanel(
                     )
                     PlayerPanelTab.AUDIO -> AudioTab(
                         tracks, trackSelector, videoPlayerSettings,
-                        onVideoPlayerSettingsChanged, appLanguage, onInteraction
+                        onVideoPlayerSettingsChanged, appLanguage, onInteraction,
+                        showTrackSelector =
+                            visibility.showAudioTrackSelector
                     )
                     PlayerPanelTab.SUBTITLE -> SubtitleTab(
                         tracks, trackSelector, subtitleSettings,
@@ -312,7 +355,9 @@ fun PlayerPanel(
                         playbackSpeed, speedOptions, onPlaybackSpeedChanged,
                         sleepOption,
                         sleepRemainingMinutes, onSleepOptionChanged,
-                        playbackInfo, appLanguage, onInteraction
+                        playbackInfo, appLanguage, onInteraction,
+                        isLiveTv = isLiveTv,
+                        showQualityInfo = visibility.showQualityTab
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -856,48 +901,53 @@ private fun AudioTab(
     videoPlayerSettings: VideoPlayerSettings,
     onVideoPlayerSettingsChanged: (VideoPlayerSettings) -> Unit,
     appLanguage: String,
-    onInteraction: () -> Unit
+    onInteraction: () -> Unit,
+    // Round 122: single-track live stream = no selector;
+    // boost/night below stay.
+    showTrackSelector: Boolean = true
 ) {
     val context = LocalContext.current
     val audioGroups = remember(tracks) {
         tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
     }
-    PanelSectionLabel(stringResource(R.string.audio_tracks), Icons.Default.Audiotrack)
-    PanelCard {
-        PanelSelectRow(
-            label = stringResource(R.string.none),
-            selected = audioGroups.none { it.isSelected }
-        ) {
-            onInteraction()
-            trackSelector?.setParameters(
-                trackSelector.buildUponParameters()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-            )
-        }
-        audioGroups.forEachIndexed { groupIndex, group ->
-            for (i in 0 until group.length) {
-                val format = group.getTrackFormat(i)
-                val fallback = LanguageUtils.wrapContext(context).getString(
-                    R.string.player_track_number,
-                    "${groupIndex + 1}.${i + 1}".localizeDigits(appLanguage)
+    if (showTrackSelector) {
+        PanelSectionLabel(stringResource(R.string.audio_tracks), Icons.Default.Audiotrack)
+        PanelCard {
+            PanelSelectRow(
+                label = stringResource(R.string.none),
+                selected = audioGroups.none { it.isSelected }
+            ) {
+                onInteraction()
+                trackSelector?.setParameters(
+                    trackSelector.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 )
-                PanelSelectRow(
-                    label = audioTrackLabel(
-                        panelTrackName(format, fallback),
-                        format.sampleMimeType, format.channelCount,
-                        format.sampleRate
-                    ).localizeDigits(appLanguage),
-                    selected = group.isTrackSelected(i),
-                    enabled = group.isTrackSupported(i)
-                ) {
-                    onInteraction()
-                    trackSelector?.setParameters(
-                        trackSelector.buildUponParameters()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                            .setOverrideForType(
-                                TrackSelectionOverride(group.mediaTrackGroup, i)
-                            )
+            }
+            audioGroups.forEachIndexed { groupIndex, group ->
+                for (i in 0 until group.length) {
+                    val format = group.getTrackFormat(i)
+                    val fallback = LanguageUtils.wrapContext(context).getString(
+                        R.string.player_track_number,
+                        "${groupIndex + 1}.${i + 1}".localizeDigits(appLanguage)
                     )
+                    PanelSelectRow(
+                        label = audioTrackLabel(
+                            panelTrackName(format, fallback),
+                            format.sampleMimeType, format.channelCount,
+                            format.sampleRate
+                        ).localizeDigits(appLanguage),
+                        selected = group.isTrackSelected(i),
+                        enabled = group.isTrackSupported(i)
+                    ) {
+                        onInteraction()
+                        trackSelector?.setParameters(
+                            trackSelector.buildUponParameters()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                                .setOverrideForType(
+                                    TrackSelectionOverride(group.mediaTrackGroup, i)
+                                )
+                        )
+                    }
                 }
             }
         }
@@ -1578,8 +1628,12 @@ private fun PlaybackTab(
     onSleepOptionChanged: (SleepTimerOption) -> Unit,
     playbackInfo: PlaybackInfoSnapshot,
     appLanguage: String,
-    onInteraction: () -> Unit
+    onInteraction: () -> Unit,
+    // Round 122 Live TV: no speed/autoplay/seek/subtitle-rise.
+    isLiveTv: Boolean = false,
+    showQualityInfo: Boolean = true
 ) {
+    if (!isLiveTv) {
     PanelSectionLabel(stringResource(R.string.playback_speed), Icons.Default.Speed)
     PanelCard {
         // Round 115: same 0.25x..4.0x presets as the speed
@@ -1616,10 +1670,14 @@ private fun PlaybackTab(
         }
     }
 
+    }
+
     PanelSectionLabel(stringResource(R.string.player_sleep_timer), Icons.Default.Timer)
     PanelCard {
         PanelChipRow {
-            SleepTimerOption.entries.forEach { option ->
+            SleepTimerOption.entries
+                .filter { !isLiveTv || !it.isEndOfEpisode }
+                .forEach { option ->
                 PanelChoiceChip(
                     label = when {
                         option == SleepTimerOption.OFF ->
@@ -1642,41 +1700,43 @@ private fun PlaybackTab(
         }
     }
 
-    PanelSectionLabel(stringResource(R.string.player_seek_amount), Icons.Default.FastForward)
-    PanelCard {
-        PanelStepperRow(
-            label = stringResource(R.string.player_seek_amount),
-            valueText = stringResource(
-                R.string.player_seek_seconds_value,
-                videoPlayerSettings.seekTimeSeconds
-            ).localizeDigits(appLanguage),
-            canDecrease = videoPlayerSettings.seekTimeSeconds >
-                VideoPlayerSettings.SEEK_MIN_SECONDS,
-            canIncrease = videoPlayerSettings.seekTimeSeconds <
-                VideoPlayerSettings.SEEK_MAX_SECONDS,
-            onDecrease = {
-                onInteraction()
-                onVideoPlayerSettingsChanged(
-                    videoPlayerSettings.copy(
-                        seekTimeSeconds = (videoPlayerSettings.seekTimeSeconds - 1)
-                            .coerceAtLeast(VideoPlayerSettings.SEEK_MIN_SECONDS),
-                        quickSeekSeconds = (videoPlayerSettings.seekTimeSeconds - 1)
-                            .coerceAtLeast(VideoPlayerSettings.SEEK_MIN_SECONDS)
+    if (!isLiveTv) {
+        PanelSectionLabel(stringResource(R.string.player_seek_amount), Icons.Default.FastForward)
+        PanelCard {
+            PanelStepperRow(
+                label = stringResource(R.string.player_seek_amount),
+                valueText = stringResource(
+                    R.string.player_seek_seconds_value,
+                    videoPlayerSettings.seekTimeSeconds
+                ).localizeDigits(appLanguage),
+                canDecrease = videoPlayerSettings.seekTimeSeconds >
+                    VideoPlayerSettings.SEEK_MIN_SECONDS,
+                canIncrease = videoPlayerSettings.seekTimeSeconds <
+                    VideoPlayerSettings.SEEK_MAX_SECONDS,
+                onDecrease = {
+                    onInteraction()
+                    onVideoPlayerSettingsChanged(
+                        videoPlayerSettings.copy(
+                            seekTimeSeconds = (videoPlayerSettings.seekTimeSeconds - 1)
+                                .coerceAtLeast(VideoPlayerSettings.SEEK_MIN_SECONDS),
+                            quickSeekSeconds = (videoPlayerSettings.seekTimeSeconds - 1)
+                                .coerceAtLeast(VideoPlayerSettings.SEEK_MIN_SECONDS)
+                        )
                     )
-                )
-            },
-            onIncrease = {
-                onInteraction()
-                onVideoPlayerSettingsChanged(
-                    videoPlayerSettings.copy(
-                        seekTimeSeconds = (videoPlayerSettings.seekTimeSeconds + 1)
-                            .coerceAtMost(VideoPlayerSettings.SEEK_MAX_SECONDS),
-                        quickSeekSeconds = (videoPlayerSettings.seekTimeSeconds + 1)
-                            .coerceAtMost(VideoPlayerSettings.SEEK_MAX_SECONDS)
+                },
+                onIncrease = {
+                    onInteraction()
+                    onVideoPlayerSettingsChanged(
+                        videoPlayerSettings.copy(
+                            seekTimeSeconds = (videoPlayerSettings.seekTimeSeconds + 1)
+                                .coerceAtMost(VideoPlayerSettings.SEEK_MAX_SECONDS),
+                            quickSeekSeconds = (videoPlayerSettings.seekTimeSeconds + 1)
+                                .coerceAtMost(VideoPlayerSettings.SEEK_MAX_SECONDS)
+                        )
                     )
-                )
-            }
-        )
+                }
+            )
+        }
     }
 
     // Player-controls concept (round 112, own design): quick
@@ -1686,37 +1746,39 @@ private fun PlaybackTab(
         stringResource(R.string.player_controls_section), Icons.Default.Tune
     )
     PanelCard {
-        PanelToggleRow(
-            icon = Icons.Default.FastForward,
-            label = stringResource(R.string.player_quick_seek),
-            description = stringResource(R.string.player_quick_seek_desc),
-            checked = videoPlayerSettings.quickSeekEnabled
-        ) { checked ->
-            onInteraction()
-            onVideoPlayerSettingsChanged(
-                videoPlayerSettings.copy(quickSeekEnabled = checked)
-            )
-        }
-        // Round 119: no second "quick seek time" stepper —
-        // the seek amount above is the one amount for the
-        // seek bar, TV keys and double-tap/icons alike (both
-        // stored fields are still written together there).
-        // Round 113: directly under the double-tap quick-seek
-        // setting — show/hide the back/forward seek icons after a
-        // double tap (one tap on the video hides them again).
-        PanelToggleRow(
-            icon = Icons.Default.FastForward,
-            label = stringResource(R.string.player_quick_seek_icons),
-            description = stringResource(
-                R.string.player_quick_seek_icons_desc
-            ),
-            checked = videoPlayerSettings.quickSeekShowIcons,
-            enabled = videoPlayerSettings.quickSeekEnabled
-        ) { checked ->
-            onInteraction()
-            onVideoPlayerSettingsChanged(
-                videoPlayerSettings.copy(quickSeekShowIcons = checked)
-            )
+        if (!isLiveTv) {
+            PanelToggleRow(
+                icon = Icons.Default.FastForward,
+                label = stringResource(R.string.player_quick_seek),
+                description = stringResource(R.string.player_quick_seek_desc),
+                checked = videoPlayerSettings.quickSeekEnabled
+            ) { checked ->
+                onInteraction()
+                onVideoPlayerSettingsChanged(
+                    videoPlayerSettings.copy(quickSeekEnabled = checked)
+                )
+            }
+            // Round 119: no second "quick seek time" stepper —
+            // the seek amount above is the one amount for the
+            // seek bar, TV keys and double-tap/icons alike (both
+            // stored fields are still written together there).
+            // Round 113: directly under the double-tap quick-seek
+            // setting — show/hide the back/forward seek icons after a
+            // double tap (one tap on the video hides them again).
+            PanelToggleRow(
+                icon = Icons.Default.FastForward,
+                label = stringResource(R.string.player_quick_seek_icons),
+                description = stringResource(
+                    R.string.player_quick_seek_icons_desc
+                ),
+                checked = videoPlayerSettings.quickSeekShowIcons,
+                enabled = videoPlayerSettings.quickSeekEnabled
+            ) { checked ->
+                onInteraction()
+                onVideoPlayerSettingsChanged(
+                    videoPlayerSettings.copy(quickSeekShowIcons = checked)
+                )
+            }
         }
         PanelStepperRow(
             label = stringResource(R.string.player_controls_opacity),
@@ -1744,44 +1806,46 @@ private fun PlaybackTab(
                 )
             }
         )
-        PanelStepperRow(
-            label = stringResource(R.string.player_long_press_speed),
-            valueText = formatPlaybackSpeed(
-                videoPlayerSettings.longPressSpeed, appLanguage
-            ),
-            canDecrease = videoPlayerSettings.longPressSpeed >
-                VideoPlayerSettings.LONG_PRESS_SPEED_MIN,
-            canIncrease = videoPlayerSettings.longPressSpeed <
-                VideoPlayerSettings.LONG_PRESS_SPEED_MAX,
-            onDecrease = {
+        if (!isLiveTv) {
+            PanelStepperRow(
+                label = stringResource(R.string.player_long_press_speed),
+                valueText = formatPlaybackSpeed(
+                    videoPlayerSettings.longPressSpeed, appLanguage
+                ),
+                canDecrease = videoPlayerSettings.longPressSpeed >
+                    VideoPlayerSettings.LONG_PRESS_SPEED_MIN,
+                canIncrease = videoPlayerSettings.longPressSpeed <
+                    VideoPlayerSettings.LONG_PRESS_SPEED_MAX,
+                onDecrease = {
+                    onInteraction()
+                    onVideoPlayerSettingsChanged(
+                        videoPlayerSettings.copy(
+                            longPressSpeed = (videoPlayerSettings.longPressSpeed - 0.25f)
+                                .coerceAtLeast(VideoPlayerSettings.LONG_PRESS_SPEED_MIN)
+                        )
+                    )
+                },
+                onIncrease = {
+                    onInteraction()
+                    onVideoPlayerSettingsChanged(
+                        videoPlayerSettings.copy(
+                            longPressSpeed = (videoPlayerSettings.longPressSpeed + 0.25f)
+                                .coerceAtMost(VideoPlayerSettings.LONG_PRESS_SPEED_MAX)
+                        )
+                    )
+                }
+            )
+            PanelToggleRow(
+                icon = Icons.Default.Subtitles,
+                label = stringResource(R.string.player_subtitle_rise),
+                description = stringResource(R.string.player_subtitle_rise_desc),
+                checked = videoPlayerSettings.subtitleRiseWithControls
+            ) { checked ->
                 onInteraction()
                 onVideoPlayerSettingsChanged(
-                    videoPlayerSettings.copy(
-                        longPressSpeed = (videoPlayerSettings.longPressSpeed - 0.25f)
-                            .coerceAtLeast(VideoPlayerSettings.LONG_PRESS_SPEED_MIN)
-                    )
-                )
-            },
-            onIncrease = {
-                onInteraction()
-                onVideoPlayerSettingsChanged(
-                    videoPlayerSettings.copy(
-                        longPressSpeed = (videoPlayerSettings.longPressSpeed + 0.25f)
-                            .coerceAtMost(VideoPlayerSettings.LONG_PRESS_SPEED_MAX)
-                    )
+                    videoPlayerSettings.copy(subtitleRiseWithControls = checked)
                 )
             }
-        )
-        PanelToggleRow(
-            icon = Icons.Default.Subtitles,
-            label = stringResource(R.string.player_subtitle_rise),
-            description = stringResource(R.string.player_subtitle_rise_desc),
-            checked = videoPlayerSettings.subtitleRiseWithControls
-        ) { checked ->
-            onInteraction()
-            onVideoPlayerSettingsChanged(
-                videoPlayerSettings.copy(subtitleRiseWithControls = checked)
-            )
         }
         PanelToggleRow(
             icon = Icons.Default.Lock,
@@ -1798,7 +1862,9 @@ private fun PlaybackTab(
 
     PanelSectionLabel(stringResource(R.string.player_buffer_preset), Icons.Default.Storage)
     PanelCard {
-        BufferPreset.entries.forEach { preset ->
+        BufferPreset.entries
+            .filter { !isLiveTv || it != BufferPreset.FREQUENT_SEEKING }
+            .forEach { preset ->
             PanelSelectRow(
                 label = stringResource(
                     when (preset) {
@@ -1863,17 +1929,20 @@ private fun PlaybackTab(
             stringResource(R.string.player_info_buffered),
             "${playbackInfo.bufferedPercent}%".localizeDigits(appLanguage)
         )
-        PanelInfoRow(
-            stringResource(R.string.player_info_position),
-            (formatPanelTime(playbackInfo.positionMs) + " / " +
-                formatPanelTime(playbackInfo.durationMs))
-                .localizeDigits(appLanguage)
-        )
-        PanelInfoRow(
-            stringResource(R.string.player_info_speed),
-            formatPlaybackSpeed(playbackInfo.speed, appLanguage)
-        )
+        if (!isLiveTv) {
+            PanelInfoRow(
+                stringResource(R.string.player_info_position),
+                (formatPanelTime(playbackInfo.positionMs) + " / " +
+                    formatPanelTime(playbackInfo.durationMs))
+                    .localizeDigits(appLanguage)
+            )
+            PanelInfoRow(
+                stringResource(R.string.player_info_speed),
+                formatPlaybackSpeed(playbackInfo.speed, appLanguage)
+            )
+        }
         playbackInfo.sourceQuality
+            ?.takeIf { showQualityInfo }
             ?.let { formatQuality(it, appLanguage) }
             ?.takeIf { it.isNotBlank() }?.let { quality ->
             PanelInfoRow(

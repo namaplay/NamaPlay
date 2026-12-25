@@ -30,7 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -508,7 +508,7 @@ fun CompactPosterCard(
                                 .size(32.dp)
                                 .background(Color.Black.copy(alpha = 0.72f), CircleShape)
                         ) {
-                            Icon(Icons.Default.Favorite,
+                            Icon(Icons.Default.Bookmark,
                                 contentDescription = stringResource(R.string.content_favorite),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp))
@@ -695,7 +695,7 @@ fun CompactPosterCard(
                     leadingIcon = {
                         MenuActionIcon(
                             if (favoriteMenu.isFavorite) Icons.Default.Delete
-                            else Icons.Default.Favorite,
+                            else Icons.Default.Bookmark,
                             destructive = favoriteMenu.isFavorite
                         )
                     },

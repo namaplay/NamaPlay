@@ -35,7 +35,12 @@ import com.namaplay.app.downloads.DownloadStatus
 import com.namaplay.app.downloads.downloadQualityLabel
 import com.namaplay.app.downloads.refreshSourceBeforeDownload
 import kotlinx.coroutines.launch
+import com.namaplay.app.utils.CacheUtils
 import com.namaplay.app.utils.DownloadUtils
+import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.utils.formatSourceQualityLabel
+import com.namaplay.app.utils.rememberExactSourceSize
+import com.namaplay.app.utils.shouldProbeExactSize
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.ui.theme.DialogShape
 import com.namaplay.app.ui.theme.LocalVisualStyle
@@ -63,6 +68,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 @Composable
 fun SourceDownloadOptions(
     source: Source,
+    // Round 122: true when [source] is one episode's link, so
+    // its approximate per-quality size refines to exact here.
+    episodeContext: Boolean = false,
     title: String,
     posterUrl: String?,
     // Round 100 (addition): catalogue identity from the movie /
@@ -147,9 +155,24 @@ fun SourceDownloadOptions(
         )
         return
     }
+    // Round 122: the dialog names what is being downloaded —
+    // quality (a teaser's numeric quality when reliably known)
+    // and size: exact when probed, otherwise the existing
+    // approximate per-quality size/range (≈, never hidden
+    // while probing or on failure).
+    val language = LanguageUtils.getSavedLanguage(context)
+    val exactSize = rememberExactSourceSize(
+        source, shouldProbeExactSize(source, episodeContext)
+    )
+    val sizeText = CacheUtils.formatSourceSize(source, language, exactSize)
+    val qualityText = formatSourceQualityLabel(source, language)
+        .takeIf { it.isNotBlank() }
+    val detailText = listOfNotNull(qualityText, sizeText)
+        .joinToString(" · ").takeIf { it.isNotBlank() }
     DownloadOptionsDialog(
         onDismiss = onDismiss,
         busy = refreshing,
+        detailText = detailText,
         onDownloadInApp = {
             withFreshSource { fresh ->
                 when (val result = DownloadManager.enqueueResult(
@@ -232,17 +255,30 @@ fun DownloadOptionsDialog(
     // Round 106: true while the chosen link is being refreshed;
     // actions and dismissal wait so no tap can consume the stale
     // link or strand the refresh half-done.
-    busy: Boolean = false
+    busy: Boolean = false,
+    // Round 122: "720 · ≈627 MB" / «تیزر · ۷۲۰ · ۴۵ MB» line
+    // under the hint; null keeps the old hint-only dialog.
+    detailText: String? = null
 ) {
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { DialogTitle(stringResource(R.string.download_options_title),
             Icons.Default.Download) },
-        text = { Text(stringResource(
-            if (busy) R.string.download_refreshing_link
-            else R.string.download_options_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(
+                    if (busy) R.string.download_refreshing_link
+                    else R.string.download_options_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!detailText.isNullOrBlank()) {
+                    Text(detailText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        },
         confirmButton = {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)

@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 class LiveTvViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = IptvRepository()
     private var loadJob: Job? = null
+    private var loadGeneration = 0
 
     /** Mode [allChannels] belongs to; a refresh failure keeps its
      * channels, a mode change must not show the old playlist. */
@@ -163,6 +164,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Show only the favorite channels */
     fun selectFavorites() {
+        loadGeneration++
         loadJob?.cancel()
         browseMode = TvBrowseMode.FAVORITES
         selectedGroup = null
@@ -181,7 +183,9 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Reset to the default Persian channel list */
     fun selectPersianDefault() {
-        if (browseMode == TvBrowseMode.PERSIAN && allChannels.isNotEmpty()) {
+        if (browseMode == TvBrowseMode.PERSIAN &&
+            (allChannels.isNotEmpty() || isLoading)
+        ) {
             selectedPersianCategory = null
             applyFilters()
             return
@@ -195,6 +199,14 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Select a country from the country picker */
     fun selectCountry(country: String) {
+        if (browseMode == TvBrowseMode.COUNTRY &&
+            selectedCountry == country &&
+            (allChannels.isNotEmpty() || isLoading)
+        ) {
+            selectedGroup = country
+            applyFilters()
+            return
+        }
         browseMode = TvBrowseMode.COUNTRY
         selectedCountry = country
         selectedGroup = country
@@ -204,6 +216,14 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Select a category from the category picker */
     fun selectCategory(category: String) {
+        if (browseMode == TvBrowseMode.CATEGORY &&
+            selectedCategory == category &&
+            (allChannels.isNotEmpty() || isLoading)
+        ) {
+            selectedGroup = category
+            applyFilters()
+            return
+        }
         browseMode = TvBrowseMode.CATEGORY
         selectedCategory = category
         selectedGroup = category
@@ -233,9 +253,9 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Loads country names for the picker (cached playlist reused for channels) */
     fun ensureCountryListLoaded() {
         if (countryList.isNotEmpty() || isCountryListLoading) return
+        isCountryListLoading = true
         countryListJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
-            isCountryListLoading = true
             try {
                 val list = repository.getChannels(IptvRepository.COUNTRY_PLAYLIST_URL)
                 if (countryListJob !== self) return@launch
@@ -264,9 +284,9 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Loads category names for the picker (cached playlist reused for channels) */
     fun ensureCategoryListLoaded() {
         if (categoryList.isNotEmpty() || isCategoryListLoading) return
+        isCategoryListLoading = true
         categoryListJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
-            isCategoryListLoading = true
             try {
                 val list = repository.getChannels(IptvRepository.CATEGORY_PLAYLIST_URL)
                 if (categoryListJob !== self) return@launch
@@ -292,7 +312,10 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
             selectFavorites()
             return
         }
+        val generation = ++loadGeneration
         loadJob?.cancel()
+        isLoading = true
+        errorMessage = null
         // Round 65, item 2: refreshing the loaded playlist keeps
         // its channels visible (and under an inline error if the
         // refresh fails); switching mode clears the old playlist.
@@ -303,8 +326,6 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         loadJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
             val mode = browseMode
-            isLoading = true
-            errorMessage = null
             try {
                 val url = when (mode) {
                     TvBrowseMode.PERSIAN -> IptvRepository.PERSIAN_PLAYLIST_URL
@@ -315,7 +336,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                 val result = repository.getChannels(url, forceRefresh)
                 // Superseded (mode switch / retry) while fetching: the
                 // newer job owns the state now.
-                if (loadJob !== self) return@launch
+                if (loadJob !== self || generation != loadGeneration) return@launch
                 loadedMode = mode
                 // Round 110: a fresh playlist heals stale
                 // favourite stream URLs (strict id+name match,
@@ -351,7 +372,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                 // and the current channels stay as they are.
                 throw cancelled
             } catch (e: Exception) {
-                if (loadJob === self) {
+                if (loadJob === self && generation == loadGeneration) {
                     errorMessage = LanguageUtils.getLocalizedString(
                         getApplication(), R.string.error_check_connection
                     )
@@ -362,7 +383,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } finally {
                 // A stale job must not clear a newer load's spinner.
-                if (loadJob === self) isLoading = false
+                if (loadJob === self && generation == loadGeneration) isLoading = false
             }
         }
     }

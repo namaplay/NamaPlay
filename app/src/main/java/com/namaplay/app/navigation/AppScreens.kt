@@ -5,7 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
@@ -121,7 +121,7 @@ sealed class AppScreens(
     data object Favorites : AppScreens(
         route = "favorites",
         resourceId = R.string.favorites,
-        icon = Icons.Default.Favorite,
+        icon = Icons.Default.Bookmark,
         showBottomBar = true
     )
 

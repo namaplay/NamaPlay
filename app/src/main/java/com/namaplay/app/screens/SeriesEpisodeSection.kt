@@ -72,6 +72,8 @@ import com.namaplay.app.utils.formatQuality
 import com.namaplay.app.utils.isNullLiteral
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
+import com.namaplay.app.utils.rememberExactSourceSize
+import com.namaplay.app.utils.shouldProbeExactSize
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import com.namaplay.app.components.DialogTitle
@@ -330,8 +332,21 @@ private fun SeasonDownloadPicker(
                             // Round 13: file size from the series
                             // description's "حجم:" line for the selected
                             // quality (a range when episodes vary).
-                            val sizeSuffix = episode.sources.firstOrNull()
-                                ?.let { CacheUtils.formatSourceSize(it, language) }
+                            // Round 122: that value is one per-quality
+                            // size copied to every episode, so it is
+                            // labelled approximate (≈, range kept)
+                            // and replaced by this episode's exact
+                            // probed size when it lands; probe
+                            // failure keeps the approximate fallback.
+                            val pickerSource = episode.sources.firstOrNull()
+                            val pickerExact = rememberExactSourceSize(
+                                pickerSource,
+                                pickerSource?.let {
+                                    shouldProbeExactSize(it, episodeContext = true)
+                                } == true
+                            )
+                            val sizeSuffix = pickerSource
+                                ?.let { CacheUtils.formatSourceSize(it, language, pickerExact) }
                                 ?.let { ltrSizeSuffix(it) }.orEmpty()
                             Text((if (hasNamedQuality && episode.sources.size == 1)
                                 stringResource(R.string.episode_quality_available, formatQuality(episode.sources.first().quality, language))
@@ -456,8 +471,20 @@ fun SeriesEpisodeRow(
                     // Round 13: file size of the selected source, from
                     // the series description's "حجم:" line (a range when
                     // episodes vary); nothing when unknown.
-                    val sizeSuffix = sourcesForAction.firstOrNull()
-                        ?.let { CacheUtils.formatSourceSize(it, language) }
+                    // Round 122: the description value is per-quality,
+                    // not per-episode — labelled approximate (≈,
+                    // range kept visible) until this visible row's
+                    // exact size is probed (bounded, cached,
+                    // non-blocking); failure keeps the fallback.
+                    val rowSource = sourcesForAction.firstOrNull()
+                    val rowExact = rememberExactSourceSize(
+                        rowSource,
+                        rowSource?.let {
+                            shouldProbeExactSize(it, episodeContext = true)
+                        } == true
+                    )
+                    val sizeSuffix = rowSource
+                        ?.let { CacheUtils.formatSourceSize(it, language, rowExact) }
                         ?.let { ltrSizeSuffix(it) }.orEmpty()
                     // Quality numbers (and an episode runtime, if the API ever
                     // sends one) render in Persian digits in FA locale.

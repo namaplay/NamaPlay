@@ -124,7 +124,7 @@
     <string name="favorites_sort_rating_low">Rating: low to high</string>
     <string name="favorites_sort_rating_high">Rating: high to low</string>
     <string name="favorites_count">%1$d titles</string>
-    <string name="favorites_empty_hint">Tap the heart on a movie or series to add it here.</string>
+    <string name="favorites_empty_hint">Tap the bookmark on a movie or series to add it here.</string>
     <string name="favorites_playlist_empty_hint">This playlist is empty. Add titles from a card menu.</string>
     <string name="favorites_search">Search bookmarks</string>
     <string name="favorites_search_hint">Search bookmarks…</string>
@@ -162,7 +162,7 @@
     <string name="tv_add_favorite">Add to bookmarks</string>
     <string name="tv_remove_favorite">Remove from bookmarks</string>
     <string name="tv_no_favorites">No bookmarked channels yet</string>
-    <string name="tv_no_favorites_hint">Tap the star to add a channel</string>
+    <string name="tv_no_favorites_hint">Tap the bookmark to add a channel</string>
 
     <!-- Settings screen -->
     <string name="theme_settings">Theme Settings</string>

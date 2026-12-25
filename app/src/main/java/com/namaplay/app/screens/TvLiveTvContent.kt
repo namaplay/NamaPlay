@@ -23,7 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -232,7 +232,7 @@ internal fun TvLiveTvContent(
                 Column(Modifier.fillMaxWidth().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     if (viewModel.browseMode == TvBrowseMode.FAVORITES) {
-                        Icon(Icons.Outlined.StarBorder, contentDescription = null,
+                        Icon(Icons.Outlined.BookmarkBorder, contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(48.dp))
                         Spacer(Modifier.height(12.dp))

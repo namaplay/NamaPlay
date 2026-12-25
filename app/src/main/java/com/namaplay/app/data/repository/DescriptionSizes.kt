@@ -1079,8 +1079,18 @@ internal fun List<Season>.withSeriesDescriptionSizes(description: String?): List
                 when {
                     mapped == null -> source.withEmbeddedSize()
                     source.size != null -> source.withEmbeddedSize()
-                    else -> source.copy(size = mapped.bytes, sizeMax = mapped.maxBytes)
-                        .withEmbeddedSize()
+                    // Round 122: this is the description's one
+                    // per-quality size/range, copied to every
+                    // episode — approximate for THIS episode,
+                    // however exact it looks. It stays visible
+                    // as the fallback (never removed); the UI
+                    // labels it approximate and replaces it
+                    // with the probed exact size when that
+                    // lands (SourceSizeProbe).
+                    else -> source.copy(
+                        size = mapped.bytes, sizeMax = mapped.maxBytes,
+                        sizeIsApproximate = true
+                    ).withEmbeddedSize()
                 }
             })
         })

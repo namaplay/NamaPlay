@@ -47,8 +47,8 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
 import com.namaplay.app.ui.theme.LocalVisualStyle
 import com.namaplay.app.ui.theme.NamaMotion
@@ -383,7 +383,7 @@ fun LiveTvScreen(
                             modifier = Modifier.padding(24.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.StarBorder,
+                                imageVector = Icons.Outlined.BookmarkBorder,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(48.dp)
@@ -729,7 +729,7 @@ internal fun ChannelCard(
                             .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                     ) {
                     Icon(
-                        imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarBorder,
+                        imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
                         contentDescription = stringResource(
                             if (isFavorite) R.string.tv_remove_favorite else R.string.tv_add_favorite
                         ),
@@ -1020,7 +1020,7 @@ internal fun LiveTvBrowseButtons(
                 isTv = isTv,
                 modifier = itemModifier(buttonId),
                 leadingIcon = if (viewModel.browseMode == TvBrowseMode.FAVORITES)
-                    Icons.Default.Star else Icons.Outlined.StarBorder,
+                    Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
                 label = { color ->
                     Text(
                         text = (stringResource(R.string.tv_favorites) +

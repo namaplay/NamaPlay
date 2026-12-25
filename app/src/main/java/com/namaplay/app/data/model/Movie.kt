@@ -52,7 +52,14 @@ data class Source(
     // Round 13: upper bound of a provider-stated per-episode size range
     // ("کیفیت 480 ( 187-----211 مگابایت )"); null for a single size.
     // Rendered as a range by CacheUtils.formatSourceSize.
-    val sizeMax: Long? = null
+    val sizeMax: Long? = null,
+    // Round 122: true when [size]/[sizeMax] is the series
+    // description's ONE per-quality value copied onto every
+    // episode (see withSeriesDescriptionSizes) — an approximate
+    // size, labelled as such until the exact per-episode size
+    // is probed from the file server (SourceSizeProbe). An
+    // API/embedded size is the source's own and stays false.
+    val sizeIsApproximate: Boolean = false
 )
 
 @Serializable

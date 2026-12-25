@@ -52,8 +52,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
@@ -1093,7 +1093,7 @@ fun FavoritesScreen(navController: NavController) {
                 ) {
                     CompactLibraryTab(
                         text = stringResource(R.string.favorites), selected = !showHistory,
-                        icon = Icons.Default.Favorite,
+                        icon = Icons.Default.Bookmark,
                         onClick = { showHistory = false },
                         modifier = Modifier.tvFocusItem("favorite-tab-playlists").weight(1f)
                     )
@@ -2137,7 +2137,7 @@ fun FavoritesScreen(navController: NavController) {
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.FavoriteBorder,
+                                    imageVector = Icons.Default.BookmarkBorder,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(38.dp)

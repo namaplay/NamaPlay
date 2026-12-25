@@ -29,6 +29,11 @@ object MovieSourceGroups {
             else -> ""
         }
         val kind = when {
+            // Round 122: a teaser is its own kind — «تیزر 720»
+            // must never merge into the real plain-720 group
+            // (same number, no sub/dub word), which hid the
+            // teaser inside the film's links and vice versa.
+            isTrailerQuality(clean) -> "teaser"
             "دوبله" in clean -> "dub"
             "زیرنویس" in clean -> "sub"
             else -> ""

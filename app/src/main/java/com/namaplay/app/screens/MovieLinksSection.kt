@@ -53,6 +53,9 @@ import com.namaplay.app.data.model.Source
 import com.namaplay.app.utils.CacheUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.formatQuality
+import com.namaplay.app.utils.formatSourceQualityLabel
+import com.namaplay.app.utils.rememberExactSourceSize
+import com.namaplay.app.utils.shouldProbeExactSize
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
 import androidx.compose.material.icons.filled.Link
@@ -171,7 +174,17 @@ fun MovieLinksSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            formatQuality(quality, language),
+                            // Round 122: a teaser group header
+                            // carries the numeric quality when
+                            // the label or (reliably) the URL
+                            // names one («تیزر · ۷۲۰»); other
+                            // groups render exactly as before.
+                            if (group.sources.all { isTrailerQuality(it.quality) } &&
+                                group.sources.map {
+                                    formatSourceQualityLabel(it, language)
+                                }.distinct().size == 1
+                            ) formatSourceQualityLabel(group.sources.first(), language)
+                            else formatQuality(quality, language),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -216,7 +229,13 @@ fun MovieLinksSection(
                             Text(if (group.quality == null)
                                 stringResource(R.string.movie_direct_link_number, index + 1)
                                     .localizeDigitsPreservingCodeTokens(language)
-                                else stringResource(R.string.media_link_number, index + 1, formatQuality(group.quality, language))
+                                else stringResource(R.string.media_link_number, index + 1,
+                                    // Round 122: teaser rows name
+                                    // their numeric quality when
+                                    // known (label/URL), never invented.
+                                    if (isTrailerQuality(source.quality))
+                                        formatSourceQualityLabel(source, language)
+                                    else formatQuality(group.quality, language))
                                     .localizeDigitsPreservingCodeTokens(language),
                                 // Round 22 (E): the row used plain
                                 // localizeDigits after formatQuality,
@@ -239,7 +258,16 @@ fun MovieLinksSection(
                             // Round 13: file size from the description's
                             // "حجم:" line (or the API, if it ever sends
                             // one); nothing shows when no size is known.
-                            CacheUtils.formatSourceSize(source, language)?.let { sizeText ->
+                            // Round 122: a teaser has no description
+                            // size (its label carries no numeric
+                            // quality to match), so its exact size
+                            // is probed from the file server,
+                            // non-blocking; failure shows nothing.
+                            val exactSize = rememberExactSourceSize(
+                                source, shouldProbeExactSize(source, episodeContext = false)
+                            )
+                            CacheUtils.formatSourceSize(source, language, exactSize)
+                                ?.let { sizeText ->
                                 Spacer(Modifier.width(8.dp))
                                 CompositionLocalProvider(
                                     LocalLayoutDirection provides LayoutDirection.Ltr

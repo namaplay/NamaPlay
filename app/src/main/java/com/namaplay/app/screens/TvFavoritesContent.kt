@@ -29,7 +29,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
@@ -386,7 +386,7 @@ internal fun TvFavoritesContent(
                                     }
                                     .tvFocusItem("favorites-empty")
                                     .tvBringIntoViewOnFocus().tvFocusBorder(CircleShape)) {
-                                Icon(Icons.Default.Favorite, contentDescription = null)
+                                Icon(Icons.Default.Bookmark, contentDescription = null)
                                 Text(stringResource(R.string.browse_movies),
                                     modifier = Modifier.padding(start = 8.dp))
                             }
@@ -731,7 +731,7 @@ private fun TvFavoritesTabs(
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         LibraryTabButton(
             text = stringResource(R.string.favorites), selected = !showHistory,
-            icon = Icons.Default.Favorite,
+            icon = Icons.Default.Bookmark,
             onClick = { onTabSelected(false) },
             modifier = Modifier.focusRequester(favoritesTab)
                 .focusProperties {
@@ -777,7 +777,7 @@ private fun TvFavoriteGroups(
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Favorite, contentDescription = null,
+                Icon(Icons.Default.Bookmark, contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                 Text(stringResource(R.string.playlists), style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(start = 8.dp).weight(1f))

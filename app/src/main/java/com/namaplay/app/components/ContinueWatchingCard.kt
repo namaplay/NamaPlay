@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -377,7 +377,7 @@ fun ContinueWatchingCard(
                                     .size(32.dp)
                                     .background(Color.Black.copy(alpha = 0.72f), CircleShape)
                             ) {
-                                Icon(Icons.Default.Favorite,
+                                Icon(Icons.Default.Bookmark,
                                     contentDescription = stringResource(R.string.content_favorite),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp))

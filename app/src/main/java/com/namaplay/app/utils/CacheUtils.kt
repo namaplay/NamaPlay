@@ -191,9 +191,28 @@ object CacheUtils {
                          language: String = LanguageUtils.LANGUAGE_ENGLISH): String? {
         val size = source.size ?: return null
         val max = source.sizeMax
-        if (max == null || max <= size) return formatSize(size, language)
-        return formatSizeRange(size, max, language)
+        val text = if (max == null || max <= size) formatSize(size, language)
+            else formatSizeRange(size, max, language)
+        // Round 122: a per-quality description size copied onto
+        // every episode is approximate for this episode — the
+        // "≈" says so wherever it renders, and the size/range
+        // itself stays visible as the fallback until the exact
+        // probed size replaces it.
+        return if (source.sizeIsApproximate) "≈$text" else text
     }
+
+    /**
+     * Round 122: [formatSourceSize] refined by an exact probed
+     * size ([SourceSizeProbe]) when one has landed — the exact
+     * value with no approximate mark. Until then (and on probe
+     * failure) the existing size/range renders unchanged,
+     * approximate mark included: the fallback is never hidden
+     * while waiting.
+     */
+    fun formatSourceSize(source: com.namaplay.app.data.model.Source,
+                         language: String, exactBytes: Long?): String? =
+        if (exactBytes != null && exactBytes > 0) formatSize(exactBytes, language)
+        else formatSourceSize(source, language)
 
     /** "187–211 MB" / "881 MB–1.2 GB" (see [formatSourceSize]). */
     fun formatSizeRange(minBytes: Long, maxBytes: Long,

@@ -124,7 +124,7 @@
     <string name="favorites_sort_rating_low">امتیاز: کم به زیاد</string>
     <string name="favorites_sort_rating_high">امتیاز: زیاد به کم</string>
     <string name="favorites_count">%1$d عنوان</string>
-    <string name="favorites_empty_hint">روی قلب یک فیلم یا سریال بزنید تا اینجا اضافه شود.</string>
+    <string name="favorites_empty_hint">روی نشانک یک فیلم یا سریال بزنید تا اینجا اضافه شود.</string>
     <string name="favorites_playlist_empty_hint">این فهرست پخش خالی است. از منوی یک کارت عنوان اضافه کنید.</string>
     <string name="favorites_search">جستجو در نشانک‌ها</string>
     <string name="favorites_search_hint">جستجو در نشانک‌ها…</string>
@@ -162,7 +162,7 @@
     <string name="tv_add_favorite">افزودن به نشانک‌ها</string>
     <string name="tv_remove_favorite">حذف از نشانک‌ها</string>
     <string name="tv_no_favorites">هنوز شبکه‌ای به نشانک‌ها اضافه نشده</string>
-    <string name="tv_no_favorites_hint">ستارهٔ شبکه را بزنید تا اضافه شود</string>
+    <string name="tv_no_favorites_hint">نشانک شبکه را بزنید تا اضافه شود</string>
 
     <!-- Settings screen -->
     <string name="theme_settings">تنظیمات تم</string>

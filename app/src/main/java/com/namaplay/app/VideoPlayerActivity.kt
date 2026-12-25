@@ -365,6 +365,9 @@ class VideoPlayerActivity : FragmentActivity() {
         // No catalogue ids / history URL travel with it, so
         // playbackEntry stays null and download playback never
         // creates or moves a Continue Watching / Home entry.
+        // Round 122: Live TV session — inapplicable player
+        // controls (subtitles, episodes, speed, seeking) hide.
+        const val EXTRA_IS_LIVE_TV = "is_live_tv"
         const val EXTRA_DOWNLOAD_ID = "download_id"
         const val EXTRA_DOWNLOAD_RESUME_MS = "download_resume_ms"
         // Round 119: session carryover to the next/previous
@@ -405,6 +408,7 @@ class VideoPlayerActivity : FragmentActivity() {
         fun startLiveTv(context: Context, videoUrl: String, userAgent: String? = null, referer: String? = null) {
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                 putExtra(EXTRA_VIDEO_URL, videoUrl)
+                putExtra(EXTRA_IS_LIVE_TV, true)
                 if (!userAgent.isNullOrBlank()) putExtra(EXTRA_USER_AGENT, userAgent)
                 if (!referer.isNullOrBlank()) putExtra(EXTRA_REFERER, referer)
             }
@@ -507,6 +511,7 @@ class VideoPlayerActivity : FragmentActivity() {
     // Round 103: non-null only for download playback, which has
     // no playbackEntry and saves onto the download record only.
     private var downloadId: String? = null
+    private var isLiveTv: Boolean = false
     private var hasPlayedMedia = false
     private var playerInitialized = false
 
@@ -858,6 +863,7 @@ class VideoPlayerActivity : FragmentActivity() {
         // streamed next episode can come out of it.
         downloadId = intent.getStringExtra(EXTRA_DOWNLOAD_ID)
             ?.takeIf { it.isNotBlank() }
+        isLiveTv = intent.getBooleanExtra(EXTRA_IS_LIVE_TV, false)
         val isDownload = downloadId != null
         seriesId = if (isDownload) null else
             intent.getIntExtra(EXTRA_SERIES_ID, -1).takeIf { it != -1 }
@@ -944,6 +950,7 @@ class VideoPlayerActivity : FragmentActivity() {
                                 referer = streamReferer,
                                 sourceType = sourceType,
                                 playbackEntry = playbackEntry,
+                                isLiveTv = isLiveTv,
                                 downloadPlayback = downloadId != null,
                                 downloadResumeMs = intent.getLongExtra(
                                     EXTRA_DOWNLOAD_RESUME_MS, 0L
@@ -1076,7 +1083,8 @@ class VideoPlayerActivity : FragmentActivity() {
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND,
                     KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        if (!player.isCurrentMediaItemSeekable) {
+                        // Round 122: no seeking on Live TV.
+                        if (isLiveTv || !player.isCurrentMediaItemSeekable) {
                             showControlsState.value = true
                             return true
                         }
@@ -1447,6 +1455,8 @@ fun VideoPlayerScreen(
     referer: String? = null,
     sourceType: String? = null,
     playbackEntry: PlaybackRecord? = null,
+    // Round 122: Live TV hides inapplicable controls.
+    isLiveTv: Boolean = false,
     // Round 103 download playback: [playbackEntry] is null, the
     // resume position comes from the download record (null =
     // from the start / finished replay), periodic saves still
@@ -1601,7 +1611,11 @@ fun VideoPlayerScreen(
     var wasPlayingBeforeSeek by remember { mutableStateOf(false) }
     var playbackSpeed by remember {
         // Round 119: speed carries to the next episode too.
-        mutableStateOf(carryover.sanitized().playbackSpeed)
+        // Round 122: Live TV always plays at 1x.
+        mutableStateOf(
+            if (isLiveTv) 1.0f
+            else carryover.sanitized().playbackSpeed
+        )
     }
     var speedBeforeHold by remember { mutableStateOf(1.0f) }
     // Round 119: the hold's floor — max(current, long-press
@@ -1820,6 +1834,14 @@ fun VideoPlayerScreen(
         if (mediaItem == null) null else try {
             val selector = DefaultTrackSelector(context)
             trackSelector = selector
+            if (isLiveTv) {
+                // Round 122: no subtitles at all on Live TV —
+                // embedded text tracks never render either.
+                selector.setParameters(
+                    selector.buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                )
+            }
 
             // Use the same headers for the stream, redirects and HLS segments.
             val httpDataSourceFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
@@ -2185,10 +2207,12 @@ fun VideoPlayerScreen(
             onPlay = { playFromEndedIfNeeded(); isPlaying = true },
             onPause = { isPlaying = false },
             onSeekTo = { pos ->
-                try { exoPlayer?.seekTo(pos.coerceAtLeast(0L)) } catch (_: Exception) { }
+                if (!isLiveTv) {
+                    try { exoPlayer?.seekTo(pos.coerceAtLeast(0L)) } catch (_: Exception) { }
+                }
             },
-            onNext = { playNextEpisode() },
-            onPrevious = { playPreviousEpisode() },
+            onNext = { if (!isLiveTv) playNextEpisode() },
+            onPrevious = { if (!isLiveTv) playPreviousEpisode() },
             onStop = { isPlaying = false }
         )
     }
@@ -2209,11 +2233,11 @@ fun VideoPlayerScreen(
             playing = isPlaying,
             positionMs = currentPosition,
             speed = playbackSpeed,
-            hasNext = seriesId != null &&
+            hasNext = !isLiveTv && seriesId != null &&
                 (episodeEntries.isEmpty() || nextPlayableEntry(episodeEntries) != null),
             // Round 119: previous is its own gate — enabled on
             // the last episode (and while the list loads).
-            hasPrevious = seriesId != null &&
+            hasPrevious = !isLiveTv && seriesId != null &&
                 (episodeEntries.isEmpty() ||
                     previousPlayableEntry(episodeEntries) != null)
         )
@@ -2367,7 +2391,8 @@ fun VideoPlayerScreen(
                         showControls = true
                         // Round 112: sleep timer "end of episode"
                         // stops here instead of autoplaying on.
-                        val sleepAtEnd = latestSleepOption.isEndOfEpisode
+                        val sleepAtEnd = !isLiveTv &&
+                            latestSleepOption.isEndOfEpisode
                         if (sleepAtEnd) {
                             sleepOption = SleepTimerOption.OFF
                             Toast.makeText(
@@ -2377,7 +2402,7 @@ fun VideoPlayerScreen(
                             ).show()
                         }
                         // Round 102: autoplay next episode.
-                        if (!sleepAtEnd && latestVideoPlayerSettings.autoplayNextEpisode &&
+                        if (!isLiveTv && !sleepAtEnd && latestVideoPlayerSettings.autoplayNextEpisode &&
                             seriesId != null && seasonId != null &&
                             episodeId != null && !autoplayNextStarted) {
                             autoplayNextStarted = true
@@ -2707,6 +2732,7 @@ fun VideoPlayerScreen(
 
     /** Applies the stored subtitle (decoded + re-timed) to the player. */
     fun applyStoredSubtitle(showToast: Boolean) {
+        if (isLiveTv) return
         val player = exoPlayer ?: return
         scope.launch {
             val prepared = withContext(Dispatchers.IO) {
@@ -2789,7 +2815,7 @@ fun VideoPlayerScreen(
     /** Loads an uploaded .srt/.vtt file, persists it for this title. */
     fun loadUploadedSubtitle(uri: Uri) {
         markInteraction()
-        if (exoPlayer == null) return
+        if (isLiveTv || exoPlayer == null) return
         val name = subtitleFileName(uri)
         val mime = subtitleMimeFor(uri, name)
         if (mime == null) {
@@ -2856,7 +2882,7 @@ fun VideoPlayerScreen(
     LaunchedEffect(
         exoPlayer, subtitleSettings.delayMs, subtitleSettings.encoding
     ) {
-        if (exoPlayer == null) return@LaunchedEffect
+        if (isLiveTv || exoPlayer == null) return@LaunchedEffect
         if (!subtitleRestoreDone) {
             subtitleRestoreDone = true
             val stored = withContext(Dispatchers.IO) {
@@ -3073,7 +3099,7 @@ fun VideoPlayerScreen(
     // and keep the same no-controls-pop / rebuffer rules (round 31/32
     // comments in the double-tap handler below).
     fun quickSeekBy(forward: Boolean) {
-        if (isLocked) return
+        if (isLiveTv || isLocked) return
         val player = exoPlayer ?: return
         if (!player.isCurrentMediaItemSeekable) {
             // No seek possible: nothing to show. A double-tap
@@ -3161,7 +3187,7 @@ fun VideoPlayerScreen(
                             // Holding the video temporarily plays at 2x; release
                             // restores the user's previous speed, even on cancel.
                             // A horizontal drag while holding adjusts 2x..4x.
-                            if (exoPlayer?.isPlaying == true && !isSeeking && !isLocked &&
+                            if (!isLiveTv && exoPlayer?.isPlaying == true && !isSeeking && !isLocked &&
                                 !showTrackSelectionDialog && !showSpeedDropdown &&
                                 !showEpisodesSheet && !isHoldingForSpeed) {
                                 speedBeforeHold = playbackSpeed
@@ -3177,7 +3203,7 @@ fun VideoPlayerScreen(
                             }
                         },
                         onDoubleTap = { offset ->
-                            if (isLocked) return@detectTapGestures
+                            if (isLiveTv || isLocked) return@detectTapGestures
                             // Round 112: quick seek can be turned off.
                             if (!videoPlayerSettings.quickSeekEnabled) {
                                 return@detectTapGestures
@@ -3446,12 +3472,12 @@ fun VideoPlayerScreen(
         // Round 76, item 11: subtitles above the video, below every
         // control/indicator, rendered at the exact outline thickness.
         SubtitleOverlay(
-            cues = displayCues,
+            cues = if (isLiveTv) emptyList() else displayCues,
             settings = subtitleSettings,
             fontFamily = subtitleFontFamily,
             // Round 112 census: 8% bottom padding put subtitles
             // behind the footer whenever controls were visible.
-            extraBottomPadding = if (controlsInteractive &&
+            extraBottomPadding = if (!isLiveTv && controlsInteractive &&
                 videoPlayerSettings.subtitleRiseWithControls) {
                 // Round 116: portrait prev/next sit above the
                 // progress bar (one extra 48dp row), so portrait
@@ -3477,7 +3503,7 @@ fun VideoPlayerScreen(
         // hugging the screen edges; at 320dp portrait the
         // centre offset is ~90dp, clearing the 72dp centre
         // disc (round 119) by ~16dp at 320dp wide.
-        val seekSides = if (isLocked || isInPictureInPicture) {
+        val seekSides = if (isLiveTv || isLocked || isInPictureInPicture) {
             emptySet()
         } else {
             seekIconSides(
@@ -4044,7 +4070,7 @@ fun VideoPlayerScreen(
                         // 36dp disc as its neighbours; the
                         // same-season bottom-up sheet it opens
                         // is unchanged.
-                        if (seriesId != null) {
+                        if (!isLiveTv && seriesId != null) {
                             IconButton(
                                 onClick = {
                                     markInteraction()
@@ -4572,7 +4598,7 @@ fun VideoPlayerScreen(
                     // screen. Landscape unchanged: prev/next in
                     // the bottom control row. Ends disable
                     // honestly (dimmed).
-                    if (isPortrait && seriesId != null) {
+                    if (!isLiveTv && isPortrait && seriesId != null) {
                         CompositionLocalProvider(
                             LocalLayoutDirection provides LayoutDirection.Ltr
                         ) {
@@ -4594,64 +4620,67 @@ fun VideoPlayerScreen(
                             }
                         }
                     }
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isPortrait) {
-                                currentTimeText()
-                                Spacer(modifier = Modifier.width(footerGap))
-                            }
+                    // Round 122: no seek bar / times on Live TV.
+                    if (!isLiveTv) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isPortrait) {
+                                    currentTimeText()
+                                    Spacer(modifier = Modifier.width(footerGap))
+                                }
 
-                            Box(modifier = Modifier.weight(1f)) {
-                                // Canvas draws a slim track in a 40dp touch target.
-                                // Round 51, item 1: the indeterminate retrying bar
-                                // that used to replace the seek bar here is deleted
-                                // — the centre BufferingSpinner is the buffering /
-                                // reconnecting indicator now (the «Retrying…» label
-                                // by the duration stays). The seek bar is disabled
-                                // while a retry is in flight, as it was unreachable
-                                // behind that bar before.
-                                PlayerSeekBar(
-                                    positionMs = currentPosition,
-                                    bufferedPositionMs = bufferedPosition,
-                                    durationMs = duration,
-                                    color = Color(videoPlayerSettings.progressColor),
-                                    enabled = controlsInteractive && !isRetrying && duration > 0L &&
-                                        exoPlayer?.isCurrentMediaItemSeekable == true,
-                                    seekStepMs = videoPlayerSettings.seekTimeSeconds * 1000L,
-                                    onSeekStart = {
-                                        markInteraction()
-                                        wasPlayingBeforeSeek = isPlaying
-                                        isSeeking = true
-                                    },
-                                    onSeekPreview = { markInteraction(); currentPosition = it },
-                                    onSeekTo = { position ->
-                                        markInteraction()
-                                        try {
-                                            exoPlayer?.seekTo(position)
-                                            currentPosition = position
-                                        } catch (_: Exception) {
-                                            // A live stream can become unseekable while dragging.
+                                Box(modifier = Modifier.weight(1f)) {
+                                    // Canvas draws a slim track in a 40dp touch target.
+                                    // Round 51, item 1: the indeterminate retrying bar
+                                    // that used to replace the seek bar here is deleted
+                                    // — the centre BufferingSpinner is the buffering /
+                                    // reconnecting indicator now (the «Retrying…» label
+                                    // by the duration stays). The seek bar is disabled
+                                    // while a retry is in flight, as it was unreachable
+                                    // behind that bar before.
+                                    PlayerSeekBar(
+                                        positionMs = currentPosition,
+                                        bufferedPositionMs = bufferedPosition,
+                                        durationMs = duration,
+                                        color = Color(videoPlayerSettings.progressColor),
+                                        enabled = controlsInteractive && !isRetrying && duration > 0L &&
+                                            exoPlayer?.isCurrentMediaItemSeekable == true,
+                                        seekStepMs = videoPlayerSettings.seekTimeSeconds * 1000L,
+                                        onSeekStart = {
+                                            markInteraction()
+                                            wasPlayingBeforeSeek = isPlaying
+                                            isSeeking = true
+                                        },
+                                        onSeekPreview = { markInteraction(); currentPosition = it },
+                                        onSeekTo = { position ->
+                                            markInteraction()
+                                            try {
+                                                exoPlayer?.seekTo(position)
+                                                currentPosition = position
+                                            } catch (_: Exception) {
+                                                // A live stream can become unseekable while dragging.
+                                            }
+                                        },
+                                        onSeekFinished = {
+                                            markInteraction()
+                                            isSeeking = false
+                                            try {
+                                                exoPlayer?.playWhenReady = wasPlayingBeforeSeek
+                                                isPlaying = wasPlayingBeforeSeek
+                                            } catch (_: Exception) {
+                                                // The player may be closing.
+                                            }
                                         }
-                                    },
-                                    onSeekFinished = {
-                                        markInteraction()
-                                        isSeeking = false
-                                        try {
-                                            exoPlayer?.playWhenReady = wasPlayingBeforeSeek
-                                            isPlaying = wasPlayingBeforeSeek
-                                        } catch (_: Exception) {
-                                            // The player may be closing.
-                                        }
-                                    }
-                                )
-                            }
+                                    )
+                                }
 
-                            if (isPortrait) {
-                                Spacer(modifier = Modifier.width(footerGap))
-                                durationAndRetryingText()
+                                if (isPortrait) {
+                                    Spacer(modifier = Modifier.width(footerGap))
+                                    durationAndRetryingText()
+                                }
                             }
                         }
                     }
@@ -4676,7 +4705,7 @@ fun VideoPlayerScreen(
                         // is in the seek row now, so this row starts
                         // with the speed pill. Landscape keeps the
                         // time here, first, exactly as before.
-                        if (!isPortrait) {
+                        if (!isLiveTv && !isPortrait) {
                             // Round 50, item 1: in RTL this row lays
                             // out right-to-left, so emitting the
                             // duration first puts it at the right end
@@ -4690,71 +4719,74 @@ fun VideoPlayerScreen(
                             Spacer(modifier = Modifier.width(footerGap))
                         }
 
-                        // Video speed controls — round 30: a real pill
-                        // (fully rounded, faint white 0.12 edge like the
-                        // glass 1dp border, black fill so it reads over
-                        // video in every style). Round 31: the pill was
-                        // made 48dp tall; round 33: its height follows
-                        // the footer button size (48dp landscape,
-                        // 40dp portrait) and the fill is lighter (0.40).
-                        // Round 36 (item A): wider in portrait only —
-                        // 20dp side padding (was 12dp); landscape
-                        // keeps 12dp.
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .heightIn(min = speedPillHeight)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color.Black.copy(alpha = 0.40f))
-                                .border(
-                                    BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                                    RoundedCornerShape(20.dp)
-                                )
-                                .padding(horizontal = speedPillHPad)
-                        ) {
-                            // Tapping the speed chip opens a small popup dialog
-                            // listing every speed option (a DropdownMenu did not
-                            // show reliably above the full-screen player, and was
-                            // unreachable with a TV remote).
+                        // Round 122: no speed pill on Live TV.
+                        if (!isLiveTv) {
+                            // Video speed controls — round 30: a real pill
+                            // (fully rounded, faint white 0.12 edge like the
+                            // glass 1dp border, black fill so it reads over
+                            // video in every style). Round 31: the pill was
+                            // made 48dp tall; round 33: its height follows
+                            // the footer button size (48dp landscape,
+                            // 40dp portrait) and the fill is lighter (0.40).
+                            // Round 36 (item A): wider in portrait only —
+                            // 20dp side padding (was 12dp); landscape
+                            // keeps 12dp.
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .focusRequester(speedFocusRequester)
                                     .heightIn(min = speedPillHeight)
-                                    .tvFocusBorder(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = controlsInteractive) {
-                                        markInteraction()
-                                        showSpeedDropdown = true
-                                    }
-                                    .padding(if (isTv) 8.dp else 2.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(Color.Black.copy(alpha = 0.40f))
+                                    .border(
+                                        BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                        RoundedCornerShape(20.dp)
+                                    )
+                                    .padding(horizontal = speedPillHPad)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Speed,
-                                    contentDescription = androidx.compose.ui.res.stringResource(R.string.playback_speed),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                // Tapping the speed chip opens a small popup dialog
+                                // listing every speed option (a DropdownMenu did not
+                                // show reliably above the full-screen player, and was
+                                // unreachable with a TV remote).
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .focusRequester(speedFocusRequester)
+                                        .heightIn(min = speedPillHeight)
+                                        .tvFocusBorder(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = controlsInteractive) {
+                                            markInteraction()
+                                            showSpeedDropdown = true
+                                        }
+                                        .padding(if (isTv) 8.dp else 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Speed,
+                                        contentDescription = androidx.compose.ui.res.stringResource(R.string.playback_speed),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
 
-                                Text(
-                                    text = formatPlaybackSpeed(playbackSpeed, appLanguage),
-                                    // Round 32: no "Normal" pill any more —
-                                    // at exactly 1.00x the speed value itself
-                                    // is primary-coloured (and bold), marking
-                                    // it as the normal/default speed; every
-                                    // other speed stays white (Item E).
-                                    color = if (playbackSpeed == 1.0f) MaterialTheme.colorScheme.primary else Color.White,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (playbackSpeed == 1.0f) FontWeight.Bold else FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 4.dp),
-                                    fontFamily = playerFontFamily
-                                )
+                                    Text(
+                                        text = formatPlaybackSpeed(playbackSpeed, appLanguage),
+                                        // Round 32: no "Normal" pill any more —
+                                        // at exactly 1.00x the speed value itself
+                                        // is primary-coloured (and bold), marking
+                                        // it as the normal/default speed; every
+                                        // other speed stays white (Item E).
+                                        color = if (playbackSpeed == 1.0f) MaterialTheme.colorScheme.primary else Color.White,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (playbackSpeed == 1.0f) FontWeight.Bold else FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                        fontFamily = playerFontFamily
+                                    )
+                                }
+
+                                // Round 32: the "Normal" mini-pill and its
+                                // divider are removed (Item E) — the 1.00x
+                                // speed value itself is primary-coloured now.
+                                // The 1x quick-reset tap went with the pill;
+                                // 1.00x stays selectable in the speed list.
                             }
-
-                            // Round 32: the "Normal" mini-pill and its
-                            // divider are removed (Item E) — the 1.00x
-                            // speed value itself is primary-coloured now.
-                            // The 1x quick-reset tap went with the pill;
-                            // 1.00x stays selectable in the speed list.
                         }
 
                         // Round 116: prev/next in this bottom
@@ -4766,7 +4798,7 @@ fun VideoPlayerScreen(
                         // matching the seek bar's direction; the
                         // cluster itself follows the row (beside
                         // the pill in both languages).
-                        if (seriesId != null && !isPortrait) {
+                        if (!isLiveTv && seriesId != null && !isPortrait) {
                             Spacer(
                                 modifier = Modifier.width(footerButtonGap)
                             )
@@ -4798,7 +4830,7 @@ fun VideoPlayerScreen(
 
                         actionButtonsRow()
 
-                        if (!isPortrait) {
+                        if (!isLiveTv && !isPortrait) {
                             Spacer(modifier = Modifier.width(footerGap))
                             // Round 50, item 1: the other end of the
                             // swap above — current time last in RTL
@@ -4922,7 +4954,7 @@ fun VideoPlayerScreen(
         // Round 113: redesigned speed dialog (reference concept,
         // NamaPlay design) — big current speed, - slider +, preset
         // chips 0.5x..3.0x, reset to 1.00x. Changes apply live.
-        if (showSpeedDropdown && !isInPictureInPicture) {
+        if (!isLiveTv && showSpeedDropdown && !isInPictureInPicture) {
             PlayerSpeedDialog(
                 speed = playbackSpeed,
                 appLanguage = appLanguage,
@@ -4938,7 +4970,7 @@ fun VideoPlayerScreen(
         }
 
         // Round 113: episodes bottom-up sheet, same season only.
-        if (showEpisodesSheet && !isInPictureInPicture) {
+        if (!isLiveTv && showEpisodesSheet && !isInPictureInPicture) {
             EpisodesBottomSheet(
                 entries = sameSeasonEntries(episodeEntries, seasonId),
                 loading = episodesLoading,
@@ -4981,6 +5013,7 @@ fun VideoPlayerScreen(
                 sleepRemainingMinutes = sleepRemainingMinutes,
                 onSleepOptionChanged = { updateSleepOption(it) },
                 playbackInfo = playbackInfo,
+                isLiveTv = isLiveTv,
                 onInteraction = ::markInteraction,
                 onDismiss = {
                     markInteraction()

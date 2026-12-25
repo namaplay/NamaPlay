@@ -40,9 +40,9 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import com.namaplay.app.downloads.DownloadCatalogueRef
@@ -148,7 +148,9 @@ import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.formatDurationText
-import com.namaplay.app.utils.formatQuality
+import com.namaplay.app.utils.formatSourceQualityLabel
+import com.namaplay.app.utils.rememberExactSourceSize
+import com.namaplay.app.utils.shouldProbeExactSize
 import com.namaplay.app.utils.formatYear
 import com.namaplay.app.utils.localizeDigits
 import kotlinx.coroutines.Dispatchers
@@ -853,7 +855,7 @@ fun MovieDetailsContent(
                     .tvFocusBorder(CircleShape)
             ) {
                 Icon(
-                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                     contentDescription = stringResource(R.string.content_favorite),
                     tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                 )
@@ -1106,17 +1108,28 @@ fun SourceOptionsDialog(
     // Downloads tabs + View details (the series episode dialog
     // reuses this overload and passes the episode ref).
     downloadCatalogueRef: DownloadCatalogueRef? = null,
-    onOpenDownloads: () -> Unit = {}
+    onOpenDownloads: () -> Unit = {},
+    // Round 122: true when [source] is one episode's link (the
+    // series caller), so its approximate per-quality size
+    // refines to the exact probed size. A teaser probes its
+    // exact size either way (it has no description size).
+    probeExactSize: Boolean = false
 ) {
     var showDownloadOptions by remember(source.url) { mutableStateOf(false) }
     val context = LocalContext.current
     val language = LanguageUtils.getSavedLanguage(context)
     // Round 13: file size from the description's "حجم:" line, when known.
-    val sizeSuffix = CacheUtils.formatSourceSize(source, language)
+    // Round 122: exact probed size replaces the approximate
+    // per-quality fallback when it lands; failure keeps it.
+    val exactSize = rememberExactSourceSize(
+        source, shouldProbeExactSize(source, probeExactSize)
+    )
+    val sizeSuffix = CacheUtils.formatSourceSize(source, language, exactSize)
         ?.let { " · $it" }.orEmpty()
     if (showDownloadOptions) {
         SourceDownloadOptions(
             source = source,
+            episodeContext = probeExactSize,
             title = downloadTitle,
             posterUrl = downloadPosterUrl,
             catalogueRef = downloadCatalogueRef,
@@ -1131,7 +1144,10 @@ fun SourceOptionsDialog(
         title = {
             Text(
                 text = (source.quality.trim().takeIf { MediaSourceSelection.hasNamedQuality(it) }
-                    ?.let { formatQuality(it, language) }
+                    // Round 122: a teaser title carries its
+                    // numeric quality when label/URL reliably
+                    // name one («تیزر · ۷۲۰ · ۴۵ MB»).
+                    ?.let { formatSourceQualityLabel(source, language) }
                     ?: stringResource(R.string.movie_direct_link_title)) + sizeSuffix,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold

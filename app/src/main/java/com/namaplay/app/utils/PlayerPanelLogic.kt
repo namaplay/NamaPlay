@@ -360,3 +360,55 @@ fun sameSeasonEntries(
         ?: return emptyList()
     return entries.filter { it.season.id == target }
 }
+
+/**
+ * Round 122 — what the player shows for a Live TV stream.
+ * Subtitles, episodes, speed and seeking do not apply to a
+ * live channel, so their tabs/controls/gestures are hidden
+ * outright (not merely disabled). Quality/link selection only
+ * appears when the stream really offers more than one video
+ * track, and the audio-track selector only with more than one
+ * audio track; the Audio tab itself stays for volume boost /
+ * night mode. Sleep timer, boost, night mode, controls
+ * opacity, aspect, PiP, lock, panic, screenshot and
+ * brightness/volume are untouched. Non-live playback keeps
+ * every surface exactly as before.
+ */
+data class LivePlayerVisibility(
+    val showSubtitleTab: Boolean,
+    val showQualityTab: Boolean,
+    val showAudioTrackSelector: Boolean,
+    val showSpeedControls: Boolean,
+    val showSeekControls: Boolean,
+    val showEpisodeControls: Boolean,
+    val showAutoplay: Boolean,
+    val showSubtitleLockAndRise: Boolean
+)
+
+fun livePlayerVisibility(
+    isLiveTv: Boolean,
+    videoTrackCount: Int,
+    audioTrackCount: Int
+): LivePlayerVisibility = if (!isLiveTv) {
+    LivePlayerVisibility(
+        showSubtitleTab = true,
+        showQualityTab = true,
+        showAudioTrackSelector = true,
+        showSpeedControls = true,
+        showSeekControls = true,
+        showEpisodeControls = true,
+        showAutoplay = true,
+        showSubtitleLockAndRise = true
+    )
+} else {
+    LivePlayerVisibility(
+        showSubtitleTab = false,
+        showQualityTab = videoTrackCount > 1,
+        showAudioTrackSelector = audioTrackCount > 1,
+        showSpeedControls = false,
+        showSeekControls = false,
+        showEpisodeControls = false,
+        showAutoplay = false,
+        showSubtitleLockAndRise = false
+    )
+}

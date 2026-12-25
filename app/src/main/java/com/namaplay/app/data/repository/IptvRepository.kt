@@ -3,7 +3,11 @@ package com.namaplay.app.data.repository
 import com.namaplay.app.data.model.TvChannel
 import com.namaplay.app.utils.appUserAgent
 import com.namaplay.app.data.model.isSupportedLiveStreamUrl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,6 +39,17 @@ class IptvRepository {
         // killed. [forceRefresh] still bypasses at once.
         private val cache =
             ConcurrentHashMap<String, Pair<Long, List<TvChannel>>>()
+
+        // Round 122: one shared download per playlist URL.
+        // Filter switches cancel their caller, not this work:
+        // switching away and back joins the same fetch instead
+        // of restarting a multi-megabyte playlist from zero
+        // (the stuck-spinner report). Picker + channel loads
+        // for the same URL also share it.
+        private val inFlight =
+            ConcurrentHashMap<String, Deferred<List<TvChannel>>>()
+        private val fetchScope =
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         internal const val CACHE_TTL_MS = 6L * 60 * 60 * 1000
 
@@ -225,11 +240,35 @@ class IptvRepository {
      * Results are cached in memory for the lifetime of the process.
      */
     suspend fun getChannels(playlistUrl: String, forceRefresh: Boolean = false): List<TvChannel> {
-        if (!forceRefresh) {
-            cache[playlistUrl]
-                ?.takeIf { cacheFresh(it.first, System.currentTimeMillis()) }
-                ?.let { return it.second }
+        val cached = cache[playlistUrl]
+        if (!forceRefresh && cached != null) {
+            if (cacheFresh(cached.first, System.currentTimeMillis())) {
+                return cached.second
+            }
+            // Stale cache: show it at once and refresh in the
+            // background (shared in-flight). A failed refresh
+            // keeps the stale channels instead of a spinner /
+            // error; the next load picks up the refreshed cache.
+            startFetch(playlistUrl)
+            return cached.second
         }
+        // No cache (or explicit refresh): join the shared
+        // fetch. Cancelling this caller does not cancel it.
+        return startFetch(playlistUrl).await()
+    }
+
+    private fun startFetch(
+        playlistUrl: String
+    ): Deferred<List<TvChannel>> =
+        inFlight.computeIfAbsent(playlistUrl) {
+            fetchScope.async { fetchChannels(playlistUrl) }.also { deferred ->
+                deferred.invokeOnCompletion {
+                    inFlight.remove(playlistUrl, deferred)
+                }
+            }
+        }
+
+    private suspend fun fetchChannels(playlistUrl: String): List<TvChannel> {
         return withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url(playlistUrl)
