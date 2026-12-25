@@ -268,7 +268,9 @@ internal fun TvLiveTvContent(
                         onToggleFavorite = { viewModel.toggleFavorite(channel) },
                         onClick = { VideoPlayerActivity.startLiveTv(context, channel.url,
                             channel.userAgent, channel.referer,
-                            channelName = channel.name) })
+                            channelName = channel.name,
+                            channels = channels,
+                            channelIndex = index) })
                 }
                 }
             }

@@ -53,7 +53,7 @@ class LiveTvLoadingRound122Test {
         )
         assertTrue(vm.contains("LOAD_TIMEOUT_MS = 30_000L"))
         assertTrue(
-            vm.split("withTimeoutOrNull(LOAD_TIMEOUT_MS)").size - 1 >= 3
+            vm.split("withTimeoutOrNull(LOAD_TIMEOUT_MS)").size - 1 >= 1
         )
         // Dead stream buffering forever becomes a timeout
         // error the bounded auto-retry handles.

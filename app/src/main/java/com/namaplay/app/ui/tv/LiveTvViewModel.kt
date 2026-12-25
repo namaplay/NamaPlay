@@ -28,21 +28,18 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * Browse modes:
  *  - PERSIAN  (default): Persian language channels (languages/fas.m3u)
- *  - COUNTRY : channels of a selected country (index.country.m3u) — with flags
- *  - CATEGORY: channels of a selected category (index.m3u)
+ *  - COUNTRY : channels of a selected country (countries/xx.m3u) — with flags
+ *  - CATEGORY: channels of a selected category (categories/xx.m3u)
  *  - FAVORITES: channels the user starred (stored on device)
  */
 class LiveTvViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         /**
-         * Round 123: the spinner budget. A cold country/category
-         * playlist is a multi-megabyte download whose call
-         * timeout alone is 90s, so a slow network left the
-         * loading spinner up for over a minute with no way out
-         * (Bahrain report). After this long the load surfaces
-         * the error/retry state instead; the shared fetch keeps
-         * running in the background and fills the cache, so
-         * Retry (or reopening the picker) is then instant.
+         * Round 123/124: the spinner budget. Country/category
+         * loads now fetch only their small playlist and the
+         * HTTP call itself times out at 25s; this 30s cap is
+         * the outer bound before the error/retry state shows
+         * instead of an endless spinner (Bahrain report).
          */
         internal const val LOAD_TIMEOUT_MS = 30_000L
     }
@@ -226,6 +223,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         selectedCountry = country
         selectedGroup = country
         selectedPersianCategory = null
+        loadedMode = null
         loadChannels()
     }
 
@@ -243,6 +241,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         selectedCategory = category
         selectedGroup = category
         selectedPersianCategory = null
+        loadedMode = null
         loadChannels()
     }
 
@@ -265,29 +264,20 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Loads country names for the picker (cached playlist reused for channels) */
+    /** Country picker names are built in — no network (round 124). */
     fun ensureCountryListLoaded() {
         if (countryList.isNotEmpty() || isCountryListLoading) return
         isCountryListLoading = true
         countryListJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
             try {
-                val list = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-                    repository.getChannels(IptvRepository.COUNTRY_PLAYLIST_URL)
-                } ?: return@launch
+                val list = IptvRepository.countryNames
                 if (countryListJob !== self) return@launch
                 // Round 68, item 2: Iran heads the picker list
                 // (stable partition over the existing alphabetical
                 // order — every other country keeps its place,
                 // "International"/"Undefined" included).
-                countryList = CountryNames.iranFirst(
-                    list.asSequence()
-                        .map { it.group.trim() }
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                        .sorted()
-                        .toList()
-                ) { it }
+                countryList = CountryNames.iranFirst(list) { it }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -298,24 +288,16 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** Loads category names for the picker (cached playlist reused for channels) */
+    /** Category picker names are built in — no network (round 124). */
     fun ensureCategoryListLoaded() {
         if (categoryList.isNotEmpty() || isCategoryListLoading) return
         isCategoryListLoading = true
         categoryListJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
             try {
-                val list = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
-                    repository.getChannels(IptvRepository.CATEGORY_PLAYLIST_URL)
-                } ?: return@launch
+                val list = IptvRepository.categoryNames
                 if (categoryListJob !== self) return@launch
-                categoryList = list.asSequence()
-                    .flatMap { it.group.split(';').asSequence() }
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .sorted()
-                    .toList()
+                categoryList = list
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -345,19 +327,32 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         loadJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
             val mode = browseMode
+            val country = selectedCountry
+            val category = selectedCategory
             try {
                 val url = when (mode) {
                     TvBrowseMode.PERSIAN -> IptvRepository.PERSIAN_PLAYLIST_URL
-                    TvBrowseMode.COUNTRY -> IptvRepository.COUNTRY_PLAYLIST_URL
-                    TvBrowseMode.CATEGORY -> IptvRepository.CATEGORY_PLAYLIST_URL
+                    TvBrowseMode.COUNTRY ->
+                        country?.let { IptvRepository.countryPlaylistUrl(it) }
+                            ?: throw java.io.IOException("Unknown country")
+                    TvBrowseMode.CATEGORY ->
+                        category?.let { IptvRepository.categoryPlaylistUrl(it) }
+                            ?: throw java.io.IOException("No category")
                     TvBrowseMode.FAVORITES -> IptvRepository.PERSIAN_PLAYLIST_URL // unreachable
                 }
-                val result = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                val fetched = withTimeoutOrNull(LOAD_TIMEOUT_MS) {
                     repository.getChannels(url, forceRefresh)
                 } ?: throw java.io.IOException("Playlist load timed out")
                 // Superseded (mode switch / retry) while fetching: the
                 // newer job owns the state now.
                 if (loadJob !== self || generation != loadGeneration) return@launch
+                // countries/xx.m3u carries the category in
+                // group-title; the list filters by country name.
+                val result = if (mode == TvBrowseMode.COUNTRY && country != null) {
+                    fetched.map { it.copy(group = country) }
+                } else {
+                    fetched
+                }
                 loadedMode = mode
                 // Round 110: a fresh playlist heals stale
                 // favourite stream URLs (strict id+name match,

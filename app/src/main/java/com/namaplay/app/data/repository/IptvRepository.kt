@@ -51,6 +51,33 @@ class IptvRepository {
         private val fetchScope =
             CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+        private const val BASE_URL = "https://iptv-org.github.io/iptv"
+
+        /** Small per-country playlist (instead of the whole index). */
+        fun countryPlaylistUrl(country: String): String? {
+            val code = when (country) {
+                "International" -> "int"
+                "United Kingdom" -> "uk" // iptv-org uses uk, not gb
+                else -> ENGLISH_NAME_TO_ISO[country]?.lowercase()
+            } ?: return null
+            return "$BASE_URL/countries/$code.m3u"
+        }
+
+        /** Small per-category playlist. */
+        fun categoryPlaylistUrl(category: String): String =
+            "$BASE_URL/categories/${category.lowercase()}.m3u"
+
+        /** Picker names, built in: opening a picker needs no network. */
+        val countryNames: List<String> by lazy {
+            (COUNTRY_FLAGS.keys + "Iran")
+                .filter { it != "Undefined" && it != "Turkey" }
+                .sorted()
+        }
+
+        val categoryNames: List<String> by lazy {
+            CATEGORY_FA.keys.filter { it != "Undefined" }.sorted()
+        }
+
         internal const val CACHE_TTL_MS = 6L * 60 * 60 * 1000
 
         internal fun cacheFresh(
@@ -227,11 +254,11 @@ class IptvRepository {
     }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         // Whole-call budget: a drip-feeding server must not hold a
         // playlist load (and its spinner) open indefinitely.
-        .callTimeout(90, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 

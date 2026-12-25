@@ -212,6 +212,7 @@ import androidx.media3.ui.PlayerView
 import com.namaplay.app.data.model.SubtitleSettings
 import com.namaplay.app.data.model.Country
 import com.namaplay.app.data.model.PlaybackRecord
+import com.namaplay.app.data.model.TvChannel
 import com.namaplay.app.data.model.decodePlaybackCountries
 import com.namaplay.app.data.model.encodePlaybackCountries
 import com.namaplay.app.data.model.WatchedEpisode
@@ -368,6 +369,15 @@ class VideoPlayerActivity : FragmentActivity() {
         // Round 122: Live TV session — inapplicable player
         // controls (subtitles, episodes, speed, seeking) hide.
         const val EXTRA_IS_LIVE_TV = "is_live_tv"
+        const val EXTRA_LIVE_CHANNEL_INDEX = "live_channel_index"
+
+        // Round 124: the visible channel list for prev/next
+        // surfing. It can hold thousands of channels, far too
+        // much for Intent extras (Binder limit), so it travels
+        // in memory; only the index is in the Intent. Process
+        // death loses surfing, never the playing channel.
+        @Volatile
+        private var liveChannelSession: List<TvChannel> = emptyList()
         const val EXTRA_DOWNLOAD_ID = "download_id"
         const val EXTRA_DOWNLOAD_RESUME_MS = "download_resume_ms"
         // Round 119: session carryover to the next/previous
@@ -408,11 +418,15 @@ class VideoPlayerActivity : FragmentActivity() {
         fun startLiveTv(
             context: Context, videoUrl: String,
             userAgent: String? = null, referer: String? = null,
-            channelName: String? = null
+            channelName: String? = null,
+            channels: List<TvChannel> = emptyList(),
+            channelIndex: Int = -1
         ) {
+            liveChannelSession = channels
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                 putExtra(EXTRA_VIDEO_URL, videoUrl)
                 putExtra(EXTRA_IS_LIVE_TV, true)
+                putExtra(EXTRA_LIVE_CHANNEL_INDEX, channelIndex)
                 // Round 123: the channel name is the player
                 // header title (displayTitle), like a movie or
                 // series title. Display only — no playbackEntry
@@ -961,6 +975,14 @@ class VideoPlayerActivity : FragmentActivity() {
                                 sourceType = sourceType,
                                 playbackEntry = playbackEntry,
                                 isLiveTv = isLiveTv,
+                                liveChannels = if (isLiveTv) {
+                                    liveChannelSession
+                                } else {
+                                    emptyList()
+                                },
+                                liveChannelIndex = intent.getIntExtra(
+                                    EXTRA_LIVE_CHANNEL_INDEX, -1
+                                ),
                                 downloadPlayback = downloadId != null,
                                 downloadResumeMs = intent.getLongExtra(
                                     EXTRA_DOWNLOAD_RESUME_MS, 0L
@@ -1462,6 +1484,26 @@ private fun PanicCloseButton(
     }
 }
 
+/** Round 124: red LIVE pill beside the channel name. */
+@Composable
+private fun LiveBadge() {
+    Box(
+        modifier = Modifier
+            .background(Color(0xFFD32F2F), RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = androidx.compose.ui.res.stringResource(
+                R.string.player_live_badge
+            ),
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
 @Composable
 fun VideoPlayerScreen(
     videoUrl: String,
@@ -1474,6 +1516,9 @@ fun VideoPlayerScreen(
     playbackEntry: PlaybackRecord? = null,
     // Round 122: Live TV hides inapplicable controls.
     isLiveTv: Boolean = false,
+    // Round 124: visible channels for prev/next surfing.
+    liveChannels: List<TvChannel> = emptyList(),
+    liveChannelIndex: Int = -1,
     // Round 103 download playback: [playbackEntry] is null, the
     // resume position comes from the download record (null =
     // from the start / finished replay), periodic saves still
@@ -1513,11 +1558,30 @@ fun VideoPlayerScreen(
     val settingsFocusRequester = remember { FocusRequester() }
     val speedFocusRequester = remember { FocusRequester() }
     val backFocusRequester = remember { FocusRequester() }
+    // Round 124: channel surfing swaps the effective source
+    // in place, so orientation, resize mode and player
+    // settings survive; the player itself is recreated by
+    // the remember keys below and the old one released.
+    var liveIndex by remember(liveChannels, liveChannelIndex) {
+        mutableStateOf(
+            liveChannelIndex.takeIf { it in liveChannels.indices }
+                ?: liveChannels.indexOfFirst { it.url == videoUrl }
+        )
+    }
+    val liveChannel = if (isLiveTv) {
+        liveChannels.getOrNull(liveIndex)
+    } else {
+        null
+    }
+    val effectiveVideoUrl = liveChannel?.url ?: videoUrl
+    val effectiveUserAgent = liveChannel?.userAgent ?: userAgent
+    val effectiveReferer = liveChannel?.referer ?: referer
+    val effectiveDisplayTitle = liveChannel?.name ?: displayTitle
     // Only unfinished items resume. Finished items replay from
     // the beginning. A download resumes from its own record's
     // position (round 103), never from playback history.
     var pendingResumeMs by remember(
-        playbackEntry?.key, videoUrl, downloadResumeMs
+        playbackEntry?.key, effectiveVideoUrl, downloadResumeMs
     ) {
         mutableStateOf(
             downloadResumeMs?.takeIf { it > 0L }
@@ -1565,7 +1629,7 @@ fun VideoPlayerScreen(
     var isBuffering by remember { mutableStateOf(true) }
     // Round 110: a new source starts with a fresh auto-retry
     // budget; sustained playing earns it back (effect below).
-    var autoRetryCount by remember(videoUrl, sourceType) {
+    var autoRetryCount by remember(effectiveVideoUrl, sourceType) {
         mutableStateOf(0)
     }
     val playerForegroundHolder = externalPlayerForeground
@@ -1825,7 +1889,7 @@ fun VideoPlayerScreen(
     var uploadedSubtitleName by remember { mutableStateOf<String?>(null) }
     var uploadedSubtitleConfig by remember { mutableStateOf<MediaItem.SubtitleConfiguration?>(null) }
     
-    val uri = remember(videoUrl) { Uri.parse(videoUrl.trim()) }
+    val uri = remember(effectiveVideoUrl) { Uri.parse(effectiveVideoUrl.trim()) }
     // Round 100: downloaded files play from their content/file URI
     // (DefaultDataSource handles both); online streams keep the
     // http(s)-with-host rule.
@@ -1835,7 +1899,7 @@ fun VideoPlayerScreen(
         ((uri.scheme.equals("content", ignoreCase = true) ||
             uri.scheme.equals("file", ignoreCase = true)) &&
             !uri.path.isNullOrBlank())
-    val mediaItem = remember(videoUrl, sourceType) {
+    val mediaItem = remember(effectiveVideoUrl, sourceType) {
         if (validUrl) MediaItem.Builder().setUri(uri).apply {
             PlaybackSupport.mimeType(sourceType)?.let { setMimeType(it) }
         }.build() else null
@@ -1847,7 +1911,7 @@ fun VideoPlayerScreen(
         return base.buildUpon().setSubtitleConfigurations(listOf(config)).build()
     }
 
-    val exoPlayer = remember(context, videoUrl, sourceType, userAgent, referer) {
+    val exoPlayer = remember(context, effectiveVideoUrl, sourceType, effectiveUserAgent, effectiveReferer) {
         if (mediaItem == null) null else try {
             val selector = DefaultTrackSelector(context)
             trackSelector = selector
@@ -1865,11 +1929,11 @@ fun VideoPlayerScreen(
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(30000)
                 .setReadTimeoutMs(30000)
-            if (!userAgent.isNullOrBlank()) {
-                httpDataSourceFactory.setUserAgent(userAgent)
+            if (!effectiveUserAgent.isNullOrBlank()) {
+                httpDataSourceFactory.setUserAgent(effectiveUserAgent)
             }
-            if (!referer.isNullOrBlank()) {
-                httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to referer))
+            if (!effectiveReferer.isNullOrBlank()) {
+                httpDataSourceFactory.setDefaultRequestProperties(mapOf("Referer" to effectiveReferer))
             }
             val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(context, httpDataSourceFactory)
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
@@ -2060,7 +2124,7 @@ fun VideoPlayerScreen(
         VideoPlayerActivity.startWithEpisodeInfo(
             context, source.url, sid, entry.season.id, entry.episode.id,
             source.type,
-            seriesTitle = playbackEntry?.title ?: displayTitle,
+            seriesTitle = playbackEntry?.title ?: effectiveDisplayTitle,
             seasonTitle = entry.season.title,
             episodeTitle = entry.episode.title,
             image = entry.episode.image.ifBlank { playbackEntry?.image },
@@ -2217,8 +2281,25 @@ fun VideoPlayerScreen(
         isPlaying = !isPlaying
     }
 
+    // Round 124: prev/next channel, wrapping around the
+    // visible list. A fresh channel starts playing at the
+    // live edge with a clean error/buffering state.
+    fun switchLiveChannel(delta: Int) {
+        if (!isLiveTv || liveChannels.size < 2) return
+        markInteraction()
+        liveIndex = Math.floorMod(liveIndex + delta, liveChannels.size)
+        playerError = null
+        isRetrying = false
+        isBuffering = true
+        actuallyPlaying = false
+        currentPosition = 0L
+        duration = 0L
+        isPlaying = true
+        showControls = true
+    }
+
     // MediaSession: headset/Bluetooth buttons + system media UI.
-    val mediaSession = remember(context, exoPlayer) {
+    val mediaSession = remember(context, exoPlayer, liveIndex) {
         PlayerMediaSession(
             context = context,
             onPlay = { playFromEndedIfNeeded(); isPlaying = true },
@@ -2228,8 +2309,8 @@ fun VideoPlayerScreen(
                     try { exoPlayer?.seekTo(pos.coerceAtLeast(0L)) } catch (_: Exception) { }
                 }
             },
-            onNext = { if (!isLiveTv) playNextEpisode() },
-            onPrevious = { if (!isLiveTv) playPreviousEpisode() },
+            onNext = { if (isLiveTv) switchLiveChannel(1) else playNextEpisode() },
+            onPrevious = { if (isLiveTv) switchLiveChannel(-1) else playPreviousEpisode() },
             onStop = { isPlaying = false }
         )
     }
@@ -2241,7 +2322,7 @@ fun VideoPlayerScreen(
         episodeEntries
     ) {
         mediaSession.setTitle(
-            displayTitle ?: playbackEntry?.title,
+            effectiveDisplayTitle ?: playbackEntry?.title,
             listOfNotNull(displaySeasonTitle, displayEpisodeTitle)
                 .joinToString(" · ").ifBlank { null },
             duration
@@ -2250,11 +2331,13 @@ fun VideoPlayerScreen(
             playing = isPlaying,
             positionMs = currentPosition,
             speed = playbackSpeed,
-            hasNext = !isLiveTv && seriesId != null &&
+            hasNext = if (isLiveTv) liveChannels.size > 1 else
+                seriesId != null &&
                 (episodeEntries.isEmpty() || nextPlayableEntry(episodeEntries) != null),
             // Round 119: previous is its own gate — enabled on
             // the last episode (and while the list loads).
-            hasPrevious = !isLiveTv && seriesId != null &&
+            hasPrevious = if (isLiveTv) liveChannels.size > 1 else
+                seriesId != null &&
                 (episodeEntries.isEmpty() ||
                     previousPlayableEntry(episodeEntries) != null)
         )
@@ -2362,7 +2445,46 @@ fun VideoPlayerScreen(
                 }
             }
 
+            // Round 124 (Claude): Live TV resume always jumps
+            // to the live edge, however short the pause and
+            // whichever control paused (centre button, headset
+            // / MediaSession, PiP action, TV remote, sleep
+            // timer, audio focus) — they all funnel through
+            // playWhenReady, so this one hook covers them all
+            // and supersedes round 123's short-pause resume
+            // from the paused point.
+            private var livePaused = false
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (isLiveTv) {
+                    if (!playWhenReady) {
+                        livePaused = true
+                    } else if (livePaused) {
+                        livePaused = false
+                        try {
+                            exoPlayer?.let { player ->
+                                if (player.isCurrentMediaItemLive) {
+                                    player.seekToDefaultPosition()
+                                } else if (player.playbackState !=
+                                    Player.STATE_IDLE
+                                ) {
+                                    // Unmarked live stream (raw
+                                    // TS etc.): reconnect to drop
+                                    // the old buffer. An idle /
+                                    // errored player is left to
+                                    // the retry path, which also
+                                    // rejoins the live edge.
+                                    player.stop()
+                                    player.seekToDefaultPosition()
+                                    player.prepare()
+                                }
+                            }
+                        } catch (_: Exception) {
+                            // A failed jump must not break resume;
+                            // behind-live-window recovery retries.
+                        }
+                    }
+                }
                 // Also reflect TV/media-key changes made directly on the ExoPlayer.
                 if (!isSeeking) isPlaying = playWhenReady
                 if (!playWhenReady) {
@@ -2769,10 +2891,10 @@ fun VideoPlayerScreen(
     // chosen encoding (Windows-1256 Persian files included) and
     // re-timed by the delay before media3 ever sees it.
     val uploadedSubtitleKey = remember(
-        seriesId, seasonId, episodeId, playbackEntry?.key?.toString(), videoUrl
+        seriesId, seasonId, episodeId, playbackEntry?.key?.toString(), effectiveVideoUrl
     ) {
         SubtitleFileSupport.storageKey(
-            seriesId, seasonId, episodeId, playbackEntry?.key?.toString(), videoUrl
+            seriesId, seasonId, episodeId, playbackEntry?.key?.toString(), effectiveVideoUrl
         )
     }
 
@@ -3893,7 +4015,7 @@ fun VideoPlayerScreen(
                     // shrink to a readable size).
                     // Round 103: a download has no playbackEntry;
                     // its header title is the display title.
-                    (playbackEntry?.title ?: displayTitle)
+                    (playbackEntry?.title ?: effectiveDisplayTitle)
                         ?.takeIf { it.isNotBlank() }?.let { rawTitle ->
                         val entryFaTitle =
                             playbackEntry?.faTitle ?: displayFaTitle
@@ -3952,6 +4074,13 @@ fun VideoPlayerScreen(
                                         .fillMaxWidth()
                                         .padding(top = 56.dp, start = 4.dp, end = 4.dp)
                                 ) {
+                                    Row(
+                                        verticalAlignment =
+                                            Alignment.CenterVertically,
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (isLiveTv) LiveBadge()
                                     Text(
                                         text = titleText,
                                         color = Color.White,
@@ -3963,8 +4092,9 @@ fun VideoPlayerScreen(
                                         textAlign = titleAlign,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    }
                                     if (detail.isNotEmpty()) {
                                         Text(
                                             text = detail,
@@ -4033,6 +4163,13 @@ fun VideoPlayerScreen(
                                     Column(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
+                                      Row(
+                                        verticalAlignment =
+                                            Alignment.CenterVertically,
+                                        horizontalArrangement =
+                                            Arrangement.spacedBy(8.dp)
+                                      ) {
+                                        if (isLiveTv) LiveBadge()
                                         Text(
                                             text = titleText,
                                             color = Color.White,
@@ -4040,8 +4177,9 @@ fun VideoPlayerScreen(
                                             textAlign = titleAlign,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.weight(1f)
                                         )
+                                      }
                                         if (detail.isNotEmpty()) {
                                             Text(
                                                 text = detail,
@@ -4193,6 +4331,46 @@ fun VideoPlayerScreen(
                     scaleOut(animationSpec = tween(durationMillis = 200), targetScale = 0.85f),
                 modifier = Modifier.align(Alignment.Center)
             ) {
+              // Round 124: Live TV prev/next channel flank the
+              // centre play disc (physical left/right in both
+              // languages, like the seek row).
+              CompositionLocalProvider(
+                  LocalLayoutDirection provides LayoutDirection.Ltr
+              ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp)
+                ) {
+                  if (isLiveTv && liveChannels.size > 1) {
+                    IconButton(
+                        onClick = { switchLiveChannel(-1) },
+                        enabled = controlsInteractive,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .tvFocusBorder(CircleShape)
+                            .background(
+                                Color.Black.copy(alpha = 0.45f),
+                                CircleShape
+                            )
+                            .border(
+                                BorderStroke(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.12f)
+                                ),
+                                CircleShape
+                            )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = androidx.compose.ui.res
+                                .stringResource(
+                                    R.string.player_previous_channel
+                                ),
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                  }
                 IconButton(
                     onClick = { togglePlayPause() },
                     enabled = controlsInteractive,
@@ -4214,6 +4392,38 @@ fun VideoPlayerScreen(
                         modifier = Modifier.size(40.dp)
                     )
                 }
+                  if (isLiveTv && liveChannels.size > 1) {
+                    IconButton(
+                        onClick = { switchLiveChannel(1) },
+                        enabled = controlsInteractive,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .tvFocusBorder(CircleShape)
+                            .background(
+                                Color.Black.copy(alpha = 0.45f),
+                                CircleShape
+                            )
+                            .border(
+                                BorderStroke(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.12f)
+                                ),
+                                CircleShape
+                            )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = androidx.compose.ui.res
+                                .stringResource(
+                                    R.string.player_next_channel
+                                ),
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                  }
+                }
+              }
                 }
                 
             // Footer — slides up from the bottom edge and fades.

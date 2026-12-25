@@ -1074,6 +1074,9 @@
     <string name="subtitle_upload_remove">Remove uploaded subtitle</string>
     <string name="subtitle_upload_saved_hint">Saved for this title; it loads again next time</string>
     <string name="player_next_episode">Next episode</string>
+    <string name="player_previous_channel">Previous channel</string>
+    <string name="player_next_channel">Next channel</string>
+    <string name="player_live_badge">LIVE</string>
     <string name="player_episode_list">Episodes</string>
     <string name="player_episodes_loading">Loading episodes…</string>
     <string name="player_episodes_none">No episode list for this title</string>

@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -437,8 +438,10 @@ fun LiveTvScreen(
                             }
                         }
                     }
-                    items(viewModel.channels.distinctBy { it.favoriteKey },
-                        key = { it.favoriteKey }) { channel ->
+                    val visibleChannels =
+                        viewModel.channels.distinctBy { it.favoriteKey }
+                    gridItemsIndexed(visibleChannels,
+                        key = { _, it -> it.favoriteKey }) { index, channel ->
                         ChannelCard(
                             channel = channel,
                             showCountryFlag = viewModel.browseMode == TvBrowseMode.COUNTRY,
@@ -450,7 +453,9 @@ fun LiveTvScreen(
                                     videoUrl = channel.url,
                                     userAgent = channel.userAgent,
                                     referer = channel.referer,
-                                    channelName = channel.name
+                                    channelName = channel.name,
+                                    channels = visibleChannels,
+                                    channelIndex = index
                                 )
                             }
                         )

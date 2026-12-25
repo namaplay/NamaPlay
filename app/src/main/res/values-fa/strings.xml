@@ -1065,6 +1065,9 @@
     <string name="subtitle_upload_remove">حذف زیرنویس آپلودشده</string>
     <string name="subtitle_upload_saved_hint">برای این عنوان ذخیره شده و دفعهٔ بعد خودکار بارگذاری می‌شود</string>
     <string name="player_next_episode">قسمت بعدی</string>
+    <string name="player_previous_channel">شبکه قبلی</string>
+    <string name="player_next_channel">شبکه بعدی</string>
+    <string name="player_live_badge">زنده</string>
     <string name="player_episode_list">قسمت‌ها</string>
     <string name="player_episodes_loading">در حال بارگذاری قسمت‌ها…</string>
     <string name="player_episodes_none">برای این عنوان فهرست قسمتی نیست</string>
