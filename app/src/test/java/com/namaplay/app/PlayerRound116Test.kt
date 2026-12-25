@@ -86,7 +86,7 @@ class PlayerRound116Test {
         // Portrait prev/next left/right above the progress
         // bar, gated on portrait + series, before the seek bar.
         val portraitRow = player.indexOf(
-            "if (isPortrait && seriesId != null)"
+            "if (!isLiveTv && isPortrait && seriesId != null)"
         )
         val seekBar = player.indexOf("PlayerSeekBar(")
         assertTrue(portraitRow in 0 until seekBar)
@@ -96,7 +96,7 @@ class PlayerRound116Test {
         )
         // Bottom row prev/next landscape only.
         assertTrue(
-            player.contains("if (seriesId != null && !isPortrait)")
+            player.contains("if (!isLiveTv && seriesId != null && !isPortrait)")
         )
         // Portrait bottom buttons: full size, real gaps.
         assertTrue(player.contains("val footerButtonSize = 48.dp"))
