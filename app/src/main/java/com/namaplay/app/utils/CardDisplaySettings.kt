@@ -77,7 +77,7 @@ data class CardDisplayValues(
 
 /**
  * Pure card-display logic, free of Compose/Android types so it is
- * unit-testable (CardDisplayRound70Test).
+ * unit-testable (CardDisplayTest).
  */
 object CardDisplayLogic {
 

@@ -1,5 +1,15 @@
 package com.namaplay.app.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -21,9 +33,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocalMovies
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -36,13 +51,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +75,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.namaplay.app.R
 import com.namaplay.app.components.CompactPosterCard
+import com.namaplay.app.components.MenuActionIcon
+import com.namaplay.app.components.FullscreenImageViewer
 import com.namaplay.app.components.PosterFavoriteDialogs
 import com.namaplay.app.components.PosterFavoriteState
 import com.namaplay.app.components.rememberPosterFavorites
@@ -59,23 +86,40 @@ import com.namaplay.app.components.GridColumnsToggle
 import com.namaplay.app.components.ViewModeToggle
 import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberViewMode
+import com.namaplay.app.components.PosterLayoutScroll
 import com.namaplay.app.components.tvFocusBorder
+import com.namaplay.app.components.sortIcon
+import com.namaplay.app.data.model.FilterType
 import com.namaplay.app.data.model.Movie
 import com.namaplay.app.data.model.Series
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.namaplay.app.data.repository.GenreRepository
+import com.namaplay.app.data.repository.PersonPhotoRepository
+import com.namaplay.app.data.repository.personPhotoDisplayUrl
+import com.namaplay.app.data.repository.personPhotoLargerUrl
+import com.namaplay.app.data.repository.personPhotoThumbnailUrl
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.utils.DownloadImageKind
 import com.namaplay.app.utils.EXPLORE_DEFAULT_GRID_COLUMNS
 import com.namaplay.app.utils.GridSection
 import com.namaplay.app.utils.StorageUtils
+import com.namaplay.app.navigation.CreditKind
 import com.namaplay.app.navigation.bottomBarClearance
+import com.namaplay.app.navigation.personResultsFilters
+import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.navigation.tvFocusItem
+import com.namaplay.app.ui.theme.GlassDropdownMenu
 import com.namaplay.app.ui.theme.glassControlChipBorder
 import com.namaplay.app.ui.theme.sectionRiseCounter
 import com.namaplay.app.ui.theme.glassFilterChipColors
+import com.namaplay.app.ui.theme.rememberReducedMotion
 import com.namaplay.app.ui.movies.MoviesViewModel
 import com.namaplay.app.ui.series.SeriesViewModel
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.utils.localizeTitleDigits
 import com.namaplay.app.utils.ViewMode
 import androidx.compose.material.icons.filled.MovieFilter
 import com.namaplay.app.components.genreChipIcon
@@ -137,11 +181,90 @@ import androidx.compose.material.icons.filled.ExpandMore
  *   the round-23 bar screens do.
  *
  * Not verified on a real device.
+ *
+ * Round 130 — the same dedicated filtered-grid screen type also
+ * serves person results ([PersonResultsScreen]): tapping a
+ * cast/crew card on a details page opens this screen with the
+ * person's name as the title (back returns to the details page),
+ * Movies/Series tabs BOTH filtered by that person (the tab
+ * matching the details screen's type opens first), and ONE sort
+ * chip beside the tabs in the same row (slice A; round 132 had
+ * the five sort chips there, overflowing the row — now the one
+ * chip shows the current sort and opens a menu with all five
+ * full labels). It is NOT Explore: the view models are the same
+ * fresh, destination-scoped pair, so Explore's filters and tab
+ * are never touched. The sort (round 130, both variants) applies
+ * one sort to both tabs through the view models' own
+ * selectFilterType — the Explore sort set and labels, nothing
+ * invented.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GenreResultsScreen(
     genreId: Int,
+    navController: NavController? = null
+) {
+    FilteredResultsScreen(
+        filter = ResultsFilter.Genre(genreId),
+        initialTab = GenreResultsTab.MOVIES,
+        navController = navController
+    )
+}
+
+/**
+ * Round 130 — one person's filmography, opened by tapping a
+ * cast/crew card. Same screen as [GenreResultsScreen] (see the
+ * file KDoc): [name] is the title in its original script, both
+ * tabs filter by that person, [isSeries] only picks the opening
+ * tab. A blank name (a restored entry without its argument)
+ * leaves gracefully instead of showing an unfiltered catalogue.
+ */
+@Composable
+fun PersonResultsScreen(
+    name: String,
+    kind: CreditKind,
+    isSeries: Boolean,
+    navController: NavController? = null
+) {
+    if (name.isBlank()) {
+        LaunchedEffect(Unit) { navController?.popBackStack() }
+        return
+    }
+    FilteredResultsScreen(
+        filter = ResultsFilter.Person(name.trim(), kind),
+        initialTab = if (isSeries) {
+            GenreResultsTab.SERIES
+        } else {
+            GenreResultsTab.MOVIES
+        },
+        navController = navController
+    )
+}
+
+/** What the shared results screen is filtered by. */
+private sealed interface ResultsFilter {
+    data class Genre(val genreId: Int) : ResultsFilter
+    data class Person(val name: String, val kind: CreditKind) : ResultsFilter
+}
+
+/**
+ * Round 134, item 8: the Movies / Series tabs + sort row
+ * collapses while scrolling down and restores on scroll
+ * up / at the top, exactly like Bookmarks' tabs + chips,
+ * Downloads' tabs + search and Explore's tab row (Jason
+ * asked for the same here, genre and person results
+ * alike — this screen serves both). Never collapsed on
+ * TV, where D-pad focus may sit in the row.
+ */
+internal fun resultsTabsCollapsed(
+    collapseStateCollapsed: Boolean,
+    isTv: Boolean
+): Boolean = collapseStateCollapsed && !isTv
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FilteredResultsScreen(
+    filter: ResultsFilter,
+    initialTab: GenreResultsTab,
     navController: NavController? = null
 ) {
     val context = LocalContext.current
@@ -149,15 +272,59 @@ fun GenreResultsScreen(
     val moviesViewModel: MoviesViewModel = viewModel()
     val seriesViewModel: SeriesViewModel = viewModel()
 
-    var genreTitle by remember(genreId) { mutableStateOf<String?>(null) }
-    var selectedTab by remember { mutableStateOf(GenreResultsTab.MOVIES) }
-    val (viewMode, onViewModeChange) = rememberViewMode()
+    var genreTitle by remember(filter) { mutableStateOf<String?>(null) }
+    // Round 130: the person's round photo beside their name
+    // in the header (same exact-match photo source as the
+    // cast/crew cards); null until/if it resolves — the
+    // Person icon is the fallback, never a fake face.
+    var personPhotoUrl by remember(filter) {
+        mutableStateOf<String?>(null)
+    }
+    // Round 132 (slice C): tapping the round header photo
+    // (only when one resolved) opens it fullscreen in the
+    // shared poster viewer; no photo = the Person icon stays
+    // a plain, non-clickable fallback.
+    var showPersonPhotoFullscreen by remember(filter) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(filter) {
+        if (filter is ResultsFilter.Person) {
+            personPhotoUrl = PersonPhotoRepository
+                .resolve(context, listOf(filter.name))[filter.name]
+        }
+    }
+    var selectedTab by remember(filter) { mutableStateOf(initialTab) }
+    var selectedSort by remember(filter) {
+        mutableStateOf(FilterType.DEFAULT)
+    }
+    var showSortMenu by remember(filter) { mutableStateOf(false) }
+    // The apply effect below reads the CURRENT sort, so a sort
+    // tapped before the effect runs is not reset by it.
+    val currentSort by rememberUpdatedState(selectedSort)
+    val (viewMode, applyViewModeChange) = rememberViewMode()
     // Round 86 sweep: Genre results share Explore's 2/3 columns.
-    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+    val (gridColumns, applyGridColumnsChange) = rememberGridColumns(
         section = GridSection.EXPLORE,
         sectionDefault = EXPLORE_DEFAULT_GRID_COLUMNS,
         wideColumns = DeviceUtils.getGridColumns(context)
     )
+    // Round 138, item 2: grid/list + 2/3 switches keep the first
+    // visible item instead of jumping to the top (see
+    // PosterLayoutScroll). Keyed by filter + tab so switching
+    // either still starts at the top, as the key(selectedTab)
+    // content reset always has; no header items precede the
+    // posters here, in either layout.
+    val layoutScroll = remember(filter, selectedTab) {
+        PosterLayoutScroll(headerItems = 0)
+    }
+    val onViewModeChange: (ViewMode) -> Unit = { target ->
+        layoutScroll.switchViewMode(viewMode, target, applyViewModeChange)
+    }
+    val onGridColumnsChange: (Int) -> Unit = { target ->
+        layoutScroll.switchGridColumns(
+            viewMode, gridColumns, target, applyGridColumnsChange)
+    }
+    layoutScroll.RestoreEffect(viewMode, gridColumns)
     // Round 49 (item 4): genre results had no long-press menu at all,
     // so a series here could not be followed (or favourited) without
     // opening it. Same shared poster menu as Search/Explore — favourite
@@ -167,37 +334,117 @@ fun GenreResultsScreen(
     val posterFavorites = rememberPosterFavorites()
     if (!isTv) PosterFavoriteDialogs(posterFavorites)
 
-    // Both view models start loading with genre 0 in init; selectGenre
-    // cancels that load and reloads filtered by this genre id. The title
-    // comes from the same genre list, matched by id.
-    LaunchedEffect(genreId) {
-        // Round 85, item 1: «چینی ژاپنی» (37) is removed from the
-        // UI entirely — a restored back-stack entry for it leaves
-        // gracefully instead of showing its results/title.
-        if (GenreTranslations.isHiddenGenreId(genreId)) {
-            navController?.popBackStack()
-            return@LaunchedEffect
-        }
-        moviesViewModel.selectGenre(genreId)
-        seriesViewModel.selectGenre(genreId)
-        try {
-            val resolved = GenreRepository(context).getGenres()
-                .find { it.id == genreId }
-            if (resolved != null && GenreTranslations.isHiddenGenre(resolved)) {
-                navController?.popBackStack()
-                return@LaunchedEffect
+    // Round 134, item 8: tabs + sort row collapse on
+    // scroll down, restore on scroll up / at the top
+    // (same 48dp hysteresis as Bookmarks/Downloads/
+    // Explore). The grid/list below owns its scroll
+    // state, so this only OBSERVES deltas through a
+    // nested-scroll connection on the content Box —
+    // consuming nothing, so scrolling, flings and
+    // pull-to-refresh are untouched. Position is
+    // synthetic (accumulated travel): the logic only
+    // needs signed deltas + an at-top signal, and upward
+    // travel past the threshold restores before the top
+    // is reached. Switching tab (or filter) always
+    // restores the row.
+    var tabsCollapse by remember(filter) {
+        mutableStateOf(FavoritesHeaderLogic.CollapseState())
+    }
+    var tabsScrollPositionPx by remember(filter) {
+        mutableFloatStateOf(0f)
+    }
+    val tabsCollapseThresholdPx = with(LocalDensity.current) {
+        FavoritesHeaderLogic.COLLAPSE_THRESHOLD_DP.dp.toPx()
+    }
+    val tabsReducedMotion = rememberReducedMotion()
+    LaunchedEffect(selectedTab) {
+        tabsCollapse = FavoritesHeaderLogic.CollapseState()
+        tabsScrollPositionPx = 0f
+    }
+    val tabsCollapseConnection = remember(
+        tabsCollapseThresholdPx
+    ) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available.y != 0f) {
+                    // available.y < 0 while scrolling down
+                    // through content (nested-scroll
+                    // convention).
+                    tabsScrollPositionPx =
+                        (tabsScrollPositionPx - available.y)
+                            .coerceAtLeast(0f)
+                    tabsCollapse = FavoritesHeaderLogic.onScroll(
+                        state = tabsCollapse,
+                        positionPx = tabsScrollPositionPx,
+                        atTop = tabsScrollPositionPx == 0f,
+                        thresholdPx = tabsCollapseThresholdPx
+                    )
+                }
+                return Offset.Zero
             }
-            genreTitle = resolved?.title
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            // Title stays null -> header falls back to "All Genres";
-            // the movie/series lists still load (they do not need it).
         }
     }
 
-    val displayTitle = genreTitle?.let { GenreTranslations.displayGenre(it, language) }
-        ?: stringResource(R.string.genre_all)
+    // Both view models start loading with genre 0 in init; selectGenre
+    // cancels that load and reloads filtered by this genre id. The title
+    // comes from the same genre list, matched by id.
+    LaunchedEffect(filter) {
+        when (filter) {
+            is ResultsFilter.Genre -> {
+                // Round 85, item 1: «چینی ژاپنی» (37) is removed
+                // from the UI entirely — a restored back-stack
+                // entry for it leaves gracefully instead of
+                // showing its results/title.
+                if (GenreTranslations.isHiddenGenreId(filter.genreId)) {
+                    navController?.popBackStack()
+                    return@LaunchedEffect
+                }
+                moviesViewModel.selectGenre(filter.genreId)
+                seriesViewModel.selectGenre(filter.genreId)
+                try {
+                    val resolved = GenreRepository(context).getGenres()
+                        .find { it.id == filter.genreId }
+                    if (resolved != null &&
+                        GenreTranslations.isHiddenGenre(resolved)
+                    ) {
+                        navController?.popBackStack()
+                        return@LaunchedEffect
+                    }
+                    genreTitle = resolved?.title
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    // Title stays null -> header falls back to
+                    // "All Genres"; the movie/series lists still
+                    // load (they do not need it).
+                }
+            }
+            is ResultsFilter.Person -> {
+                // Both tabs filtered by exactly this person (the
+                // name search behind the actor/director filter);
+                // nothing else narrows the filmography.
+                val filters = personResultsFilters(filter.name, filter.kind)
+                    .copy(sort = currentSort)
+                moviesViewModel.updateFilters(filters)
+                seriesViewModel.updateFilters(filters)
+            }
+        }
+    }
+
+    // Display form only: a Persian-script person/genre name
+    // localises its digits, a Latin name stays original; the
+    // filter itself keeps matching on the raw name.
+    val displayTitle = when (filter) {
+        is ResultsFilter.Person -> filter.name.localizeTitleDigits(language)
+        is ResultsFilter.Genre ->
+            genreTitle?.let {
+                GenreTranslations.displayGenre(it, language)
+                    .localizeTitleDigits(language)
+            } ?: stringResource(R.string.genre_all)
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -211,7 +458,7 @@ fun GenreResultsScreen(
         ) {
             IconButton(
                 onClick = { navController?.popBackStack() },
-                modifier = Modifier.tvFocusItem("genre-back", initial = true)
+                modifier = Modifier.tvFocusItem("results-back", initial = true)
                     .tvFocusBorder(CircleShape)
             ) {
                 Icon(
@@ -222,13 +469,83 @@ fun GenreResultsScreen(
             }
             // Round 69 (item 11): the genre/collection icon beside
             // its results title, same mapping as chips/filters.
-            Icon(
-                imageVector = genreTitle?.let { genreChipIcon(it) }
-                    ?: Icons.Default.MovieFilter,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 8.dp).size(24.dp)
-            )
+            // Round 130: a person instead gets their round
+            // photo beside the name (40dp circle, centre crop);
+            // while it loads, when none resolves, or if the
+            // image itself fails, the Person icon on a faint
+            // circle stands in — same slot either way, so the
+            // name never jumps.
+            // Round 132 (slice C): the header shows the same
+            // shared bounded thumbnail as the cast card (one
+            // cached download, decode sized to the 40dp box),
+            // and tapping it — only when a photo exists —
+            // opens the fullscreen viewer below; with no
+            // photo the icon circle is not clickable at all.
+            if (filter is ResultsFilter.Person) {
+                val density = LocalDensity.current
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            MaterialTheme.colorScheme
+                                .onSurfaceVariant.copy(alpha = 0.18f)
+                        )
+                        .then(
+                            if (personPhotoUrl != null) {
+                                Modifier
+                                    .tvFocusItem("person-photo")
+                                    .tvFocusBorder(CircleShape)
+                                    .clickable(role = Role.Button) {
+                                        showPersonPhotoFullscreen = true
+                                    }
+                            } else Modifier
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    personPhotoUrl?.let { photoUrl ->
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(personPhotoThumbnailUrl(photoUrl))
+                                .size(
+                                    with(density) {
+                                        40.dp.roundToPx()
+                                    },
+                                    with(density) {
+                                        40.dp.roundToPx()
+                                    }
+                                )
+                                .memoryCachePolicy(
+                                    CachePolicy.ENABLED
+                                )
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = stringResource(
+                                R.string.person_photo_of, filter.name.localizeTitleDigits(language)
+                            ),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = genreTitle?.let { genreChipIcon(it) }
+                        ?: Icons.Default.MovieFilter,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp).size(24.dp)
+                )
+            }
             Text(
                 text = displayTitle,
                 style = MaterialTheme.typography.titleLarge,
@@ -245,7 +562,13 @@ fun GenreResultsScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 16.dp)
+                    .padding(
+                        start = if (filter is ResultsFilter.Person) {
+                            12.dp
+                        } else {
+                            16.dp
+                        }
+                    )
             )
             TvRefreshButton(onClick = {
                 if (selectedTab == GenreResultsTab.MOVIES) moviesViewModel.refresh()
@@ -257,13 +580,86 @@ fun GenreResultsScreen(
             ViewModeToggle(current = viewMode, onChange = onViewModeChange)
         }
 
-        Row(
+        // Round 132 (slice C): the person photo fullscreen —
+        // the exact shared poster viewer (pinch zoom/pan,
+        // double-tap, tap/swipe/Back/X to close, download /
+        // copy-link / share), fed the larger variant only now
+        // that the user asked for it. Person results only,
+        // and only while a photo exists.
+        if (filter is ResultsFilter.Person &&
+            showPersonPhotoFullscreen
+        ) {
+            personPhotoUrl?.let { photoUrl ->
+                FullscreenImageViewer(
+                    // Round 137: bounded display quality like
+                    // posters (500px / TVMaze medium), never
+                    // the original; download/copy/share offer
+                    // smaller vs higher quality with real
+                    // probed sizes.
+                    imageUrl = personPhotoDisplayUrl(photoUrl),
+                    smallerImageUrl =
+                        personPhotoThumbnailUrl(photoUrl),
+                    largerImageUrl =
+                        personPhotoLargerUrl(photoUrl),
+                    title = filter.name,
+                    onClose = { showPersonPhotoFullscreen = false },
+                    // Round 132, item 4: download/share/copy
+                    // text names تصویر دست‌اندرکاران, not poster.
+                    kind = DownloadImageKind.CAST_CREW
+                )
+            }
+        }
+
+        // Slice A (Jason, person screen shot): the five sort
+        // chips overflowed this row and were cut at the edge,
+        // pushing the Movies/Series tabs out of sight. Now ONE
+        // sort chip sits beside the tabs in the same row: it
+        // shows the current sort's full label with its icon
+        // and a dropdown arrow, and tapping it opens a menu
+        // with all five sorts at their full labels (the
+        // Explore sort set, labels and icons, one sort applied
+        // to BOTH tabs through the view models' own
+        // selectFilterType — server feed order for genre
+        // results; the client-side search-result order for a
+        // person, client-side as in Explore). Every chip keeps
+        // its intrinsic width inside the LazyRow (no weight, no
+        // fixed width) and every label — chip and menu alike —
+        // is one non-wrapping line, so a label is never
+        // truncated or ellipsised in fa/en at any font size:
+        // at large font scales the row simply scrolls further
+        // and the menu widens to its longest label.
+        // Round 134, item 8: collapse/restore animation
+        // identical to Bookmarks/Downloads/Explore (220ms
+        // expand + fade, 220/180 shrink + fade; none under
+        // reduced motion). The title header above never
+        // moves.
+        AnimatedVisibility(
+            visible = !resultsTabsCollapsed(
+                collapseStateCollapsed = tabsCollapse.collapsed,
+                isTv = isTv
+            ),
+            enter = if (tabsReducedMotion) {
+                EnterTransition.None
+            } else {
+                expandVertically(tween(220)) + fadeIn(tween(220))
+            },
+            exit = if (tabsReducedMotion) {
+                ExitTransition.None
+            } else {
+                shrinkVertically(tween(220)) + fadeOut(tween(180))
+            }
+        ) {
+        LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            GenreResultsTab.values().forEach { tab ->
+            items(
+                GenreResultsTab.values().toList(),
+                key = { "tab-${it.name}" }
+            ) { tab ->
                 val selected = tab == selectedTab
                 FilterChip(
                     colors = glassFilterChipColors(),
@@ -280,7 +676,8 @@ fun GenreResultsScreen(
                                     GenreResultsTab.SERIES -> R.string.series
                                 }
                             ),
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
                     },
                     // Round 68: type icon on both tabs (selected state
@@ -300,9 +697,149 @@ fun GenreResultsScreen(
                         .tvFocusBorder(RoundedCornerShape(16.dp))
                 )
             }
+            // Slim divider so the two groups (type tabs vs sort)
+            // stay readable inside the one row.
+            item(key = "tabs-sort-divider") {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(
+                            MaterialTheme.colorScheme
+                                .onSurfaceVariant.copy(alpha = 0.35f)
+                        )
+                )
+            }
+            item(key = "results-sort") {
+                // The ONE sort chip: highlighted only while a
+                // non-default sort is active (the Downloads
+                // status-button rule); the current sort stays
+                // readable on the chip either way.
+                val sortActive = selectedSort != FilterType.DEFAULT
+                Box {
+                    FilterChip(
+                        colors = glassFilterChipColors(),
+                        border = glassControlChipBorder(
+                            selected = sortActive
+                        ),
+                        selected = sortActive,
+                        onClick = { showSortMenu = true },
+                        label = {
+                            Text(
+                                stringResource(
+                                    when (selectedSort) {
+                                        FilterType.DEFAULT ->
+                                            R.string.sort_default
+                                        FilterType.BY_YEAR ->
+                                            R.string.sort_by_year
+                                        FilterType.BY_IMDB ->
+                                            R.string.sort_by_imdb
+                                        FilterType.NEWEST ->
+                                            R.string.sort_newest
+                                        FilterType.OLDEST ->
+                                            R.string.sort_oldest
+                                    }
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                sortIcon(selectedSort),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            Icon(
+                                Icons.Default.ExpandMore,
+                                contentDescription = stringResource(
+                                    R.string.filters_sort_options
+                                ),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier
+                            .tvFocusItem("results-sort")
+                            .tvFocusBorder(RoundedCornerShape(16.dp))
+                    )
+                    GlassDropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false }
+                    ) {
+                        listOf(
+                            FilterType.DEFAULT to R.string.sort_default,
+                            FilterType.BY_YEAR to R.string.sort_by_year,
+                            FilterType.BY_IMDB to R.string.sort_by_imdb,
+                            FilterType.NEWEST to R.string.sort_newest,
+                            FilterType.OLDEST to R.string.sort_oldest
+                        ).forEach { (sort, labelRes) ->
+                            val selected = sort == selectedSort
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(labelRes),
+                                        // Full label, never
+                                        // truncated: the menu
+                                        // widens to fit it.
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme
+                                                .primary
+                                        } else {
+                                            MaterialTheme.colorScheme
+                                                .onSurface
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
+                                    MenuActionIcon(
+                                        sortIcon(sort),
+                                        selected = selected
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme
+                                                .colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                modifier = (if (selected) {
+                                    Modifier.tvDialogInitialFocus()
+                                } else Modifier).tvFocusBorder(),
+                                onClick = {
+                                    selectedSort = sort
+                                    moviesViewModel
+                                        .selectFilterType(sort)
+                                    seriesViewModel
+                                        .selectFilterType(sort)
+                                    showSortMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         }
 
         // Reset scroll position when switching tabs.
+        // Round 134, item 8: the content Box only observes
+        // scroll deltas for the tabs + sort row collapse.
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .nestedScroll(tabsCollapseConnection)
+        ) {
         key(selectedTab) {
             if (selectedTab == GenreResultsTab.MOVIES) {
                 GenreResultsContent(
@@ -325,7 +862,8 @@ fun GenreResultsScreen(
                     onLoadMore = moviesViewModel::loadMoreMovies,
                     onRetry = moviesViewModel::retry,
                     navController = navController,
-                    posterFavorites = if (isTv) null else posterFavorites
+                    posterFavorites = posterFavorites,
+                    layoutScroll = layoutScroll
                 )
             } else {
                 GenreResultsContent(
@@ -350,9 +888,11 @@ fun GenreResultsScreen(
                     onLoadMore = seriesViewModel::loadMoreSeries,
                     onRetry = seriesViewModel::retry,
                     navController = navController,
-                    posterFavorites = if (isTv) null else posterFavorites
+                    posterFavorites = posterFavorites,
+                    layoutScroll = layoutScroll
                 )
             }
+        }
         }
     }
 }
@@ -390,9 +930,12 @@ private fun GenreResultsContent(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     navController: NavController?,
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    // Round 138, item 2: grid/list scroll holder from the screen.
+    layoutScroll: PosterLayoutScroll = remember { PosterLayoutScroll(headerItems = 0) }
 ) {
     val context = LocalContext.current
+    val isTv = DeviceUtils.isTv(context)
     // Round 24 — see the file KDoc: the pill is overlaid on this
     // screen (MainActivity falls back to Home for this route), so the
     // last row needs the same in-content clearance as the bar screens.
@@ -411,6 +954,12 @@ private fun GenreResultsContent(
             navController?.navigate("single_series/${item.id}")
         }
     }
+
+    // Round 138, item 2: the loading/error branch replaces the
+    // grid/list; fresh results start at the top, as when the
+    // lazy states lived inside those branches.
+    val layoutReset = (isLoading || errorMessage != null) && items.isEmpty()
+    LaunchedEffect(layoutReset) { if (layoutReset) layoutScroll.reset() }
 
     when {
         isLoading && items.isEmpty() -> {
@@ -455,6 +1004,7 @@ private fun GenreResultsContent(
             PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
                 modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
+                    state = layoutScroll.listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp, top = 16.dp, end = 16.dp,
@@ -474,9 +1024,26 @@ private fun GenreResultsContent(
                             faTitle = item.faTitle,
                             countries = item.movie?.country ?: item.series?.country
                                 ?: emptyList(),
-                            favoriteMenu = posterFavorites?.let { favorites ->
-                                item.movie?.let { favorites.menuFor(it) }
-                                    ?: item.series?.let { favorites.menuFor(it) }
+                            genres = item.movie?.genres ?: item.series?.genres
+                                ?: emptyList(),
+                            favoriteMenu = if (isTv) null else
+                                posterFavorites?.let { favorites ->
+                                    item.movie?.let { favorites.menuFor(it) }
+                                        ?: item.series?.let {
+                                            favorites.menuFor(it)
+                                        }
+                                },
+                            isFavorite = posterFavorites?.let { favorites ->
+                                item.movie?.let { favorites.isFavorite(it) }
+                                    ?: item.series?.let {
+                                        favorites.isFavorite(it)
+                                    }
+                            } ?: false,
+                            showBookmarkBadge = true,
+                            durationProbeSources = item.movie?.sources
+                                ?: emptyList(),
+                            durationProbeKey = item.movie?.let {
+                                "movie:${it.id}"
                             }
                         )
                         if (canLoadMore && !needsManualLoadMore && index >= items.size - 3) {
@@ -515,6 +1082,7 @@ private fun GenreResultsContent(
             PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
                 modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
+                    state = layoutScroll.gridState,
                     columns = GridCells.Fixed(columns),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
@@ -522,7 +1090,8 @@ private fun GenreResultsContent(
                         bottom = 16.dp + bottomClearance
                     ),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    // Round 128, item 7: 16dp grid row gap.
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     itemsIndexed(items, key = { _, item ->
                         "${if (item.isMovie) "movie" else "series"}:${item.id}"
@@ -537,10 +1106,20 @@ private fun GenreResultsContent(
                             faTitle = item.faTitle,
                             countries = item.movie?.country ?: item.series?.country
                                 ?: emptyList(),
-                            favoriteMenu = posterFavorites?.let { favorites ->
-                                item.movie?.let { favorites.menuFor(it) }
-                                    ?: item.series?.let { favorites.menuFor(it) }
-                            }
+                            favoriteMenu = if (isTv) null else
+                                posterFavorites?.let { favorites ->
+                                    item.movie?.let { favorites.menuFor(it) }
+                                        ?: item.series?.let {
+                                            favorites.menuFor(it)
+                                        }
+                                },
+                            isFavorite = posterFavorites?.let { favorites ->
+                                item.movie?.let { favorites.isFavorite(it) }
+                                    ?: item.series?.let {
+                                        favorites.isFavorite(it)
+                                    }
+                            } ?: false,
+                            showBookmarkBadge = true
                         )
                         if (canLoadMore && !needsManualLoadMore && index >= items.size - 3) {
                             LaunchedEffect(Unit) { onLoadMore() }

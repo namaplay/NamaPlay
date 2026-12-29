@@ -17,10 +17,10 @@ plugins {
  *   ./gradlew assembleRelease -PappVersionName=v2.3.0
  *
  * When no property is provided (local builds) the fallback below is used:
- * versionName 1.0.4, which derives versionCode 40004 below
- * (30000 offset + 10004).
+ * versionName 1.0.5, which derives versionCode 40005 below
+ * (30000 offset + 10005).
  */
-val fallbackVersionName = "1.0.4"
+val fallbackVersionName = "1.0.5"
 
 val resolvedVersionName: String = (project.findProperty("appVersionName") as String?)
     ?.trim()
@@ -45,7 +45,7 @@ val resolvedVersionName: String = (project.findProperty("appVersionName") as Str
  * install in place over local 2.85.0. The offset applies ONLY when
  * major == 1; every other major keeps the plain derivation. The
  * local default is now 1.0.4, so a plain local build derives
- * 30000 + 10004 = 40004. Before
+ * 30000 + 10005 = 40005. Before
  * any future public 2.x line this scheme must be extended first —
  * plain 2.x codes would fall below the offset 1.x codes.
  * The release workflow writes the computed code into the release
@@ -72,9 +72,8 @@ android {
 
     defaultConfig {
         applicationId = "com.namaplay.app"
-        // Supported Android versions: Android 7.0 (API 24) and higher
-        // Android 6.0 (API 23) and earlier are not supported
-        minSdk = 24
+        // Supported: Android 6.0 (API 23) and higher (round 127).
+        minSdk = 23
         targetSdk = 36
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
@@ -85,6 +84,10 @@ android {
         multiDexEnabled = true
     }
     
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true // Add this line to enable BuildConfig generation
@@ -202,10 +205,10 @@ dependencies {
     implementation(libs.coil.svg) // Round 22 (G): SVG Live TV logos
     
     // ExoPlayer for video playback
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     
     // Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.0")
@@ -241,6 +244,7 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

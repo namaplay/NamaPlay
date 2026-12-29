@@ -28,11 +28,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +60,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.namaplay.app.R
 import com.namaplay.app.data.model.Country
+import com.namaplay.app.data.model.Genre
+import com.namaplay.app.data.repository.GenreTranslations
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.notifications.FollowSeriesMenuItem
 import com.namaplay.app.notifications.rememberSeriesFollowToggle
@@ -83,7 +84,11 @@ import com.namaplay.app.utils.ViewMode
 import com.namaplay.app.utils.gridColumnsControlVisible
 import com.namaplay.app.utils.resolveGridColumns
 import com.namaplay.app.utils.toggledGridColumns
+import com.namaplay.app.data.model.Source
 import com.namaplay.app.utils.formatDurationText
+import com.namaplay.app.utils.formatProbedDurationMs
+import com.namaplay.app.utils.rememberMovieDurationMs
+import com.namaplay.app.utils.resolveDurationText
 import com.namaplay.app.utils.toggled
 import com.namaplay.app.utils.formatYear
 import com.namaplay.app.utils.localizeDigits
@@ -127,6 +132,52 @@ fun rememberViewMode(
     return mode to onChange
 }
 
+/** Round 129 — compact list-row metrics (supersedes round 128
+ * item 10's 90dp poster): 78dp 2:3 poster (117dp tall) on the
+ * start side (fa right / en left), 8dp card padding, 10dp
+ * poster->text gap, 2dp nominal between text lines (round 130:
+ * ~4dp visual once font leading is counted, the poster-card
+ * rule), texts top-aligned,
+ * no fixed row height — the card is exactly as tall as its
+ * tallest content (poster or text column at large fonts), so
+ * there is no dead bottom space.
+ * Minimum card height 133dp, down from 155dp.
+ *
+ * Round 131, item 6: the ⋮ sits at the BOTTOM end, inset by
+ * [cardPadding] with an [endTouch] (40dp) touch target, so at the
+ * minimum height its bottom aligns with the poster's bottom —
+ * logical end alignment (fa left, en right). The discovery
+ * bookmark mark lives on the poster thumb itself, not here. */
+object PosterListMetrics {
+    val posterWidth = 78.dp
+    val cardPadding = 8.dp
+    val posterTextGap = 10.dp
+    val textLineGap = 2.dp
+    val posterRadius = 10.dp
+    /** ⋮ menu (bottom end) touch target / reserved width. */
+    val endTouch = 40.dp
+
+    /** Top edge of the bottom-aligned ⋮ in a row [rowHeight]
+     * tall: its bottom inset is [cardPadding] at every row
+     * height. Pure. */
+    fun menuTop(rowHeight: Dp): Dp = rowHeight - cardPadding - endTouch
+}
+
+/**
+ * Round 128, item 10 — up to two real genres for the list row,
+ * localised like the details chips (fa original with Persian
+ * digits, en translation), the one UI-hidden genre excluded,
+ * duplicates/blanks dropped. Empty when the model carries no
+ * usable genre — never an invented summary. Pure.
+ */
+fun listGenreLine(genres: List<Genre>, language: String): String =
+    genres.filterNot { GenreTranslations.isHiddenGenre(it) }
+        .map { GenreTranslations.displayGenre(it, language).trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(2)
+        .joinToString(" • ")
+
 /**
  * One poster as a horizontal row: small poster on the start side, title and
  * metadata next to it. Same data as [CompactPosterCard] (title, rating,
@@ -137,15 +188,19 @@ fun rememberViewMode(
  *
  * [favoriteMenu] is the round-9 long-press favourite menu (Explore / Home /
  * Search, phone only): when non-null the row takes the single-gesture path
- * (tap = details, long-press = menu) and shows the filled heart when the
- * item is favourited. [isFavorite]/[onFavoriteClick] show the heart without
- * the menu (Favorites screen, where drag reorder owns long-press).
+ * (tap = details, long-press = menu). [isFavorite] is the bookmarked flag
+ * without the menu (Favorites screen, where drag reorder owns long-press);
+ * [onFavoriteClick] is kept for call-site compatibility only.
+ *
+ * [showBookmarkBadge] (discovery surfaces only, default off): a small
+ * filled bookmark mark on the poster thumb of already-bookmarked titles,
+ * purely visual. Bookmarks / Last Watched / Downloads never pass it.
  *
  * Round 65 (item 5): [pinned] shows the matte pin badge on the poster
- * thumb (top-end corner, opposite the heart) and [trailingMenu] renders
- * the Favourites ⋮ button at the row's end — the list view gets the same
- * card menu the grid has (pin/unpin, move to playlist, delete). Both
- * default off, so Explore/Search rows are unchanged.
+ * thumb (top-end corner) and [trailingMenu] renders the Favourites ⋮
+ * button at the row's bottom end — the list view gets the same card
+ * menu the grid has (pin/unpin, move to playlist, delete). Both
+ * default off, so Explore/Search rows keep no ⋮.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -156,13 +211,26 @@ fun PosterListRow(
     faTitle: String? = null,
     favoriteMenu: PosterFavoriteMenu? = null,
     isFavorite: Boolean = false,
-    onFavoriteClick: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onFavoriteClick: (() -> Unit)? = null,
+    showBookmarkBadge: Boolean = false,
     pinned: Boolean = false,
     trailingMenu: (@Composable () -> Unit)? = null,
     // Round 69, item 3 — production country beside the type label
     // on the same line (flag + name + «+N»); empty renders the
     // pre-round-69 row exactly.
-    countries: List<Country> = emptyList()
+    countries: List<Country> = emptyList(),
+    // Round 128, item 10 — real genres from the model (Movie /
+    // Series / Poster / FavoriteItem all carry them); up to two
+    // show under the country line. Empty shows nothing.
+    genres: List<Genre> = emptyList(),
+    // A movie row whose catalogue duration is absent may
+    // probe one representative link for the real runtime
+    // (bounded, cached by title and URL, shared with the
+    // details header) instead of showing no duration.
+    // Empty (series rows, callers without links) probes
+    // nothing; a present catalogue duration never probes.
+    durationProbeSources: List<Source> = emptyList(),
+    durationProbeKey: String? = null
 ) {
     val language = LanguageUtils.getSavedLanguage(LocalContext.current)
     // Round 70, item 2 — card display settings (Advanced), same
@@ -176,14 +244,36 @@ fun PosterListRow(
     val showCardRating = CardDisplaySettings.showRating.value
     val showCardType = CardDisplaySettings.showType.value
     val displayTitle = TitleLanguage.displayTitle(TitleLanguage.usePersianTitles(), title, faTitle)
+    // Catalogue duration first; only a movie row with no
+    // real catalogue runtime probes a representative link
+    // (history is not loaded per catalogue row — the
+    // details screen resolves that priority and shares the
+    // cached verdict by title key).
+    val catalogueDuration = resolveDurationText(duration, null, null)
+    val probedDurationMs = rememberMovieDurationMs(
+        titleKey = durationProbeKey.orEmpty(),
+        sources = durationProbeSources,
+        enabled = catalogueDuration == null &&
+            durationProbeKey != null &&
+            durationProbeSources.isNotEmpty()
+    )
+    val shownDuration = catalogueDuration
+        ?: formatProbedDurationMs(probedDurationMs)
+        ?: duration?.takeIf { it.isNotBlank() }
+    // Round 128, item 10: rating • year • duration • type on one
+    // meta line (duration kept — no info removed; type moved here
+    // from the old type+country line, country gets its own line).
     val metaParts = buildList {
         if (imdb > 0.0 && showCardRating) add("★ " + formatRating(imdb, language))
         if (year > 0 && showCardYear) add(formatYear(year, language))
-        if (!duration.isNullOrBlank()) add(formatDurationText(duration, language))
+        if (!shownDuration.isNullOrBlank()) {
+            add(formatDurationText(shownDuration, language))
+        }
+        if (showCardType) add(typeLabel)
     }
+    val genreLine = listGenreLine(genres, language)
     val heartFavorite = favoriteMenu?.isFavorite ?: isFavorite
-    val onHeartClick = favoriteMenu?.onRemove ?: onFavoriteClick
-    val showHeart = heartFavorite && onHeartClick != null
+    val isTv = DeviceUtils.isTv(LocalContext.current)
     var menuOpen by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     // Round 49 (item 4): follow toggle for the menu item below, hoisted
@@ -191,126 +281,118 @@ fun PosterListRow(
     val followToggle = rememberSeriesFollowToggle()
 
     val rowContent: @Composable ColumnScope.() -> Unit = {
-        Row(Modifier.fillMaxWidth().padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(76.dp).aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(8.dp))) {
+        // Round 129 — compact list row: 78dp 2:3 poster on
+        // the start side (fa right / en left, logical start),
+        // 8dp padding all round (bottom padding included),
+        // 10dp poster->text gap, texts top-aligned with 2dp
+        // nominal line gaps, no fixed height — the row is as tall as
+        // the poster or the text, whichever is taller, at
+        // every font size, with no dead space below the
+        // content. Glass surface/colours unchanged.
+        // Round 131, item 6: the row sits in a Box so the end
+        // controls can pin to opposite corners of the WHOLE row
+        // (⋮ bottom-end — see below) whatever
+        // drives the row height, poster or large-font text; the
+        // Row itself only reserves their width.
+        Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(PosterListMetrics.cardPadding),
+            verticalAlignment = Alignment.Top) {
+            Box(Modifier.width(PosterListMetrics.posterWidth).aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(PosterListMetrics.posterRadius))) {
                 AsyncImage(model = image, contentDescription = displayTitle,
                     contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                // Filled heart on the poster thumb (same corner and disc
-                // as the grid card). A nested clickable covering only
-                // this corner: tapping it removes via the confirm dialog
-                // and never opens details.
-                // Round 66, item 3: minimumInteractiveComponentSize
-                // off, exactly as on the grid card — the 48dp minimum
-                // inflated this 28dp disc to 48dp centred in its slot,
-                // so on the 76dp thumb it reached across and touched
-                // the pin badge in the opposite corner (Jason's list
-                // screenshot). The disc is now exactly 28dp at 3dp
-                // padding; the 21dp pin badge opposite it keeps a
-                // clear ~21dp gap on the thumb.
-                if (showHeart) {
-                    CompositionLocalProvider(
-                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified
-                    ) {
-                        IconButton(
-                            onClick = { onHeartClick?.invoke() },
-                            modifier = Modifier.align(Alignment.TopStart).padding(3.dp)
-                                .size(28.dp)
-                                .background(Color.Black.copy(alpha = 0.72f), CircleShape)
-                        ) {
-                            Icon(Icons.Default.Bookmark,
-                                contentDescription = stringResource(R.string.content_favorite),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp))
-                        }
-                    }
+                // Discovery bookmark mark: top-start of the thumb
+                // (pin is top-end and only in Bookmarks, where the
+                // badge is off; rating/type are text lines here, the
+                // ⋮ is at the row's bottom end). Purely visual,
+                // phone only like the grid card.
+                if (shouldShowBookmarkBadge(showBookmarkBadge, heartFavorite)) {
+                    BookmarkBadge(
+                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                    )
                 }
-                // Pin badge (round 65, item 5): same matte dark disc
-                // as the heart, top-end of the thumb. Not clickable —
-                // pin/unpin lives in the row's ⋮ menu.
+                // Pin badge (round 65, item 5): matte dark disc,
+                // top-end of the thumb. Not clickable — pin/unpin
+                // lives in the row's ⋮ menu. The discovery bookmark
+                // mark is top-start; Bookmarks never shows it, so
+                // the thumb corners never compete.
                 if (pinned) {
                     Box(
-                        Modifier.align(Alignment.TopEnd).padding(3.dp)
+                        Modifier.align(Alignment.TopEnd).padding(4.dp)
                             .background(Color.Black.copy(alpha = 0.72f), CircleShape)
                             .padding(4.dp)
                     ) {
                         Icon(Icons.Default.PushPin,
                             contentDescription = stringResource(R.string.favorite_pinned),
                             tint = Color.White,
-                            modifier = Modifier.size(13.dp))
+                            modifier = Modifier.size(14.dp))
                     }
                 }
             }
-            Column(Modifier.weight(1f).padding(start = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                // Round 73, item 4 — explicit primary text colour,
-                // same fix as CompactPosterCard: inheriting the
-                // Card's default content colour put the title in the
-                // secondary onSurfaceVariant role, which a white
-                // font-colour pick softens to grey. onSurface is the
-                // pick's readable shade (exact white on dark
-                // DEFAULT/glass); meta/type lines stay secondary.
-                // Round 78, items 2 + 6: script-direction title
-                // (Persian title in English UI keeps its start and
-                // wraps) in a uniform two-line reserve, so the
-                // meta/type lines sit on the same baseline in every
-                // row whether the title takes one line or two. The
-                // 76dp poster's 114dp height still drives the row:
-                // compact reserve (42.7dp) + meta + type + gaps
-                // stays under it at fontScale 1.0; at large font
-                // sizes the column grows only by the real text
-                // height, with no glyph overlap. See
-                // CardTitleText.kt.
-                val titleReserveHeight = cardTitleReserveHeight(MaterialTheme.typography.titleSmall)
-                CardTitleReserve(reserveHeight = titleReserveHeight) { titleModifier ->
-                    CardTitleText(displayTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold, maxLines = 2,
-                        modifier = titleModifier)
-                }
+            Spacer(Modifier.width(PosterListMetrics.posterTextGap))
+            Column(Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(
+                    PosterListMetrics.textLineGap)) {
+                // Title: max 2 lines, ellipsis, natural height
+                // (no reserved second line), compact line height,
+                // script direction (round 78), explicit onSurface
+                // (round 73).
+                CardTitleText(displayTitle,
+                    style = MaterialTheme.typography.titleSmall
+                        .compactCardLineHeight(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold, maxLines = 2)
                 if (metaParts.isNotEmpty()) {
                     Text(metaParts.joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall
+                            .compactCardLineHeight(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                // Type label + country (round 70, item 2: either
-                // can be hidden from Advanced; the separator only
-                // shows between two visible parts). The country
-                // group is weighted to the width the type label
-                // leaves and ellipsises its name inside it, so a
-                // long country name never pushes into the type
-                // label or the trailing menu (round 70, item 1).
+                // Flag + country on its own full-width line
+                // (round 128, item 10; display mode from Advanced
+                // card settings, round 70).
                 val countryVisible = countries.isNotEmpty() &&
                     countryDisplay != CardCountryDisplay.NONE
-                if (showCardType || countryVisible) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (showCardType) {
-                            Text(typeLabel, style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary, maxLines = 1)
-                        }
-                        if (countryVisible) {
-                            if (showCardType) {
-                                Text("  ·  ", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1)
-                            }
-                            CardCountryLabel(
-                                countries = countries,
-                                language = language,
-                                display = countryDisplay,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                    }
+                if (countryVisible) {
+                    CardCountryLabel(
+                        countries = countries,
+                        language = language,
+                        style = MaterialTheme.typography.labelSmall
+                            .compactCardLineHeight(),
+                        display = countryDisplay,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                // Up to two real genres (round 128, item 10).
+                if (genreLine.isNotEmpty()) {
+                    Text(genreLine,
+                        style = MaterialTheme.typography.labelSmall
+                            .compactCardLineHeight(),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            // Favourites ⋮ menu button (round 65, item 5); null on
-            // every other screen, so their rows keep the exact
-            // pre-round-65 layout.
-            trailingMenu?.invoke()
+            // Reserve the end controls' width opposite the
+            // poster (round 128, item 10) so the text column
+            // never runs under them; the controls themselves
+            // are pinned to the row's corners below (round 131,
+            // item 6) and never inflate the row height.
+            if (trailingMenu != null) {
+                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(PosterListMetrics.endTouch))
+            }
+        }
+        // The Favourites ⋮ menu at the BOTTOM end opposite the
+        // poster (round 131, item 6), inset by the card padding so
+        // its bottom aligns with the poster's bottom at the minimum
+        // row height. Logical end: fa left, en right.
+        if (trailingMenu != null) {
+            Box(Modifier.align(Alignment.BottomEnd)
+                .padding(PosterListMetrics.cardPadding)) {
+                trailingMenu.invoke()
+            }
+        }
         }
     }
 

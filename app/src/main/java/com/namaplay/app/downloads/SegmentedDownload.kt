@@ -267,7 +267,13 @@ object SegmentedDownload {
     /** Read the persisted plan, null when absent/corrupt. */
     fun readPlan(partial: File): SegmentPlan? = try {
         val file = planFile(partial)
-        if (file.exists()) SegmentPlan.decode(file.readText()) else null
+        // The plan is one short line; anything larger is
+        // corrupt and degrades to single-stream unread.
+        if (file.isFile && file.length() <= 1024L) {
+            SegmentPlan.decode(file.readText())
+        } else {
+            null
+        }
     } catch (e: Exception) {
         null
     }

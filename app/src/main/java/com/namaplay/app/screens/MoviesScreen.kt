@@ -79,7 +79,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.res.stringResource
 import com.namaplay.app.VideoPlayerActivity
 import com.namaplay.app.data.model.ConsolidatedPlayback
+import com.namaplay.app.data.model.PlaybackMetadataHint
 import com.namaplay.app.data.model.continueWatchingGroups
+import com.namaplay.app.data.model.detailsSearchQueries
+import com.namaplay.app.data.model.matchDetailsPoster
+import com.namaplay.app.data.repository.SearchRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.namaplay.app.R
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
@@ -96,11 +103,14 @@ import com.namaplay.app.components.ViewModeToggle
 import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberPosterFavorites
 import com.namaplay.app.components.rememberViewMode
+import com.namaplay.app.components.rememberPosterLayoutScroll
 import com.namaplay.app.components.ContinueWatchingCard
 import com.namaplay.app.components.CompactPosterPlaceholder
 import com.namaplay.app.components.MainSectionHeader
 import com.namaplay.app.components.ScrollToTopButton
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import com.namaplay.app.components.TvRefreshButton
 import com.namaplay.app.components.tvFocusBorder
@@ -149,6 +159,7 @@ fun MoviesScreen(
     val context = LocalContext.current
     // TV: the section bar is pinned; banner, filters and cards share the grid.
     if (DeviceUtils.isTv(LocalContext.current)) {
+        val posterFavorites = rememberPosterFavorites()
         val sortFocus = remember { FocusRequester() }
         val headerFocus = remember { FocusRequester() }
         val displayMovies = movies.distinctBy { it.id }
@@ -176,7 +187,7 @@ fun MoviesScreen(
             card = { movie -> MovieItem(movie, onClick = {
                 StorageUtils.saveMovieToFile(context, movie)
                 navController?.navigate("single_movie/${movie.id}")
-            }) },
+            }, isFavorite = posterFavorites.isFavorite(movie)) },
             empty = {
                 when {
                     isLoading -> ModernCircularProgressIndicator()
@@ -211,14 +222,33 @@ fun MoviesScreen(
     // Grid/list presentation, persisted for the Explore section
     // (round 59, item 1: shared by Movies/Series/Search/Country/
     // Genre, independent of Favourites). Phone path only; TV above.
-    val (viewMode, onViewModeChange) = rememberViewMode(GridSection.EXPLORE)
+    val (viewMode, applyViewModeChange) = rememberViewMode(GridSection.EXPLORE)
     // 2/3 grid column choice for Explore (default 3 here, the
     // pre-existing Explore look; wide screens keep getGridColumns).
-    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+    val (gridColumns, applyGridColumnsChange) = rememberGridColumns(
         section = GridSection.EXPLORE,
         sectionDefault = EXPLORE_DEFAULT_GRID_COLUMNS,
         wideColumns = DeviceUtils.getGridColumns(context)
     )
+
+    // Round 138, item 2: grid/list + 2/3 switches keep the first
+    // visible item instead of jumping to the top (see
+    // PosterLayoutScroll). The holder sits above the grid/list
+    // branch so neither lazy state is disposed by a toggle.
+    val layoutScroll = rememberPosterLayoutScroll(headerItems = 1)
+    val onViewModeChange: (ViewMode) -> Unit = { target ->
+        layoutScroll.switchViewMode(viewMode, target, applyViewModeChange)
+    }
+    val onGridColumnsChange: (Int) -> Unit = { target ->
+        layoutScroll.switchGridColumns(
+            viewMode, gridColumns, target, applyGridColumnsChange)
+    }
+    layoutScroll.RestoreEffect(viewMode, gridColumns)
+    // The loading/error branch replaces the grid/list; fresh
+    // results start at the top, as when the lazy states lived
+    // inside those branches and were disposed with them.
+    val layoutReset = (isLoading || errorMessage != null) && movies.isEmpty()
+    LaunchedEffect(layoutReset) { if (layoutReset) layoutScroll.reset() }
 
     // Round 9 — poster favourite long-press menu + heart (phone only; the
     // TV path returned above, so this state never exists on TV).
@@ -246,20 +276,24 @@ fun MoviesScreen(
             filters = viewModel.filters,
             countries = viewModel.countries,
             isMovieScreen = true,
-            onFiltersChanged = viewModel::updateFilters
+            onFiltersChanged = viewModel::updateFilters,
+            // Round 137: grid/list + columns opposite the
+            // «فیلترها» heading, same row (was a row below the
+            // filter pills).
+            headerTrailing = {
+                if (viewMode == ViewMode.GRID) {
+                    GridColumnsToggle(
+                        current = gridColumns,
+                        onChange = onGridColumnsChange
+                    )
+                }
+                ViewModeToggle(
+                    current = viewMode,
+                    onChange = onViewModeChange
+                )
+            }
         )
 
-        // Grid/list switch, next to the genre and sort filters above.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically) {
-            // Round 58, item 9: 2/3 columns, next to the grid/list
-            // switch; grid view only (columns mean nothing in list).
-            if (viewMode == ViewMode.GRID) {
-                GridColumnsToggle(current = gridColumns, onChange = onGridColumnsChange)
-            }
-            ViewModeToggle(current = viewMode, onChange = onViewModeChange)
-        }
 
         }
     }
@@ -295,7 +329,8 @@ fun MoviesScreen(
                         onRefresh = { viewModel.refresh(); bannerViewModel.load() },
                         onLoadMore = { viewModel.loadMoreMovies() },
                         navController = navController,
-                        posterFavorites = posterFavorites
+                        posterFavorites = posterFavorites,
+                        listState = layoutScroll.listState
                     )
                 } else {
                     MovieGrid(
@@ -311,7 +346,8 @@ fun MoviesScreen(
                         onRefresh = { viewModel.refresh(); bannerViewModel.load() },
                         onLoadMore = { viewModel.loadMoreMovies() },
                         navController = navController,
-                        posterFavorites = posterFavorites
+                        posterFavorites = posterFavorites,
+                        gridState = layoutScroll.gridState
                     )
                 }
             }
@@ -331,7 +367,7 @@ fun LoadingScreen(header: @Composable () -> Unit = {}, columns: Int? = null) {
             bottom = 16.dp + bottomBarClearance()),
         // Round 58, item 10: 10dp gaps (was 12) — slightly wider cells.
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         item(key = "loading-title", span = { GridItemSpan(maxLineSpan) }) {
             Text(stringResource(R.string.loading_movies), style = MaterialTheme.typography.headlineSmall,
@@ -360,7 +396,10 @@ fun MovieGrid(
     onLoadMore: () -> Unit,
     navController: NavController? = null,
     header: @Composable () -> Unit = {},
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    // Round 138, item 2: hoisted above the grid/list branch by
+    // the screen (PosterLayoutScroll) so a toggle keeps scroll.
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     val moviesList = movies.distinctBy { it.id }
     val context = LocalContext.current
@@ -368,8 +407,7 @@ fun MovieGrid(
     // Round 58, item 9: shared 2/3 choice from the screen (null keeps
     // the device default for any other caller).
     val columns = columns ?: DeviceUtils.getGridColumns(LocalContext.current)
-    // Round 77, item 2: hoisted for the scroll-to-top disc overlay.
-    val gridState = rememberLazyGridState()
+    // Round 77, item 2: scroll-to-top disc overlay reads gridState.
     PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()) {
     LazyVerticalGrid(
@@ -382,7 +420,7 @@ fun MovieGrid(
             bottom = 16.dp + bottomBarClearance()),
         // Round 58, item 10: 10dp gaps (was 12) — slightly wider cells.
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         itemsIndexed(moviesList, key = { _, movie -> movie.id }) { index, movie ->
@@ -470,12 +508,12 @@ fun MovieList(
     onLoadMore: () -> Unit,
     navController: NavController? = null,
     header: @Composable () -> Unit = {},
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    // Round 138, item 2: see MovieGrid.
+    listState: LazyListState = rememberLazyListState()
 ) {
     val moviesList = movies.distinctBy { it.id }
     val context = LocalContext.current
-    // Round 77, item 2: hoisted for the scroll-to-top disc overlay.
-    val listState = rememberLazyListState()
 
     PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()) {
@@ -499,7 +537,11 @@ fun MovieList(
                         navController?.navigate("single_movie/${movie.id}")
                     },
                     faTitle = movie.faTitle, countries = movie.country,
-                    favoriteMenu = posterFavorites?.menuFor(movie)
+                    genres = movie.genres,
+                    favoriteMenu = posterFavorites?.menuFor(movie),
+                    showBookmarkBadge = true,
+                    durationProbeSources = movie.sources,
+                    durationProbeKey = "movie:${movie.id}"
                 )
 
                 // Load more when we're near the end of the list
@@ -595,13 +637,16 @@ fun ModernCircularProgressIndicator() {
 fun MovieItem(
     movie: Movie,
     onClick: () -> Unit,
-    favoriteMenu: PosterFavoriteMenu? = null
+    favoriteMenu: PosterFavoriteMenu? = null,
+    isFavorite: Boolean = false
 ) {
     CompactPosterCard(
         title = movie.title, image = movie.image, imdb = movie.imdb,
         year = movie.year, typeLabel = androidx.compose.ui.res.stringResource(com.namaplay.app.R.string.card_movie),
         onClick = onClick, focusKey = "movie-${movie.id}", faTitle = movie.faTitle,
-        favoriteMenu = favoriteMenu, countries = movie.country
+        favoriteMenu = favoriteMenu, countries = movie.country,
+        isFavorite = isFavorite,
+        showBookmarkBadge = true
     )
 }
 
@@ -728,6 +773,73 @@ fun ContinueWatchingSection(type: String, navController: NavController? = null, 
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    // Existing records saved before year capture heal locally
+    // on read (sibling/bookmark/followed/details cache — see
+    // StorageUtils). A title known nowhere locally still has
+    // no year beside its country; look it up in the catalogue
+    // by title, match by id + type exactly as the details
+    // screens do, and persist the healed year/countries
+    // without touching position or order — no replay. Keyed
+    // by the missing ids, so a title the catalogue cannot
+    // find is not re-searched on every resume; failure
+    // (offline/server down) leaves the card as it was.
+    val missingYearIds = records
+        .filter { it.representative.year <= 0 }
+        .map { it.representative.contentId }
+    LaunchedEffect(type, missingYearIds) {
+        if (missingYearIds.isEmpty()) return@LaunchedEffect
+        val missing = records
+            .map { it.representative }
+            .filter { it.year <= 0 }
+        val hints = withContext(Dispatchers.IO) {
+            val found = mutableListOf<PlaybackMetadataHint>()
+            for (entry in missing) {
+                for (query in detailsSearchQueries(
+                    entry.title, entry.faTitle
+                )) {
+                    val poster = try {
+                        matchDetailsPoster(
+                            SearchRepository(context)
+                                .search(query).posters,
+                            entry.contentId, entry.type
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    if (poster.year > 0 || poster.country.isNotEmpty()) {
+                        // Re-seed the details cache too, like
+                        // the details screens' own refresh.
+                        if (entry.type == "movie") {
+                            StorageUtils.saveMovieToFile(
+                                context, poster.toMovie()
+                            )
+                        } else {
+                            StorageUtils.saveSeriesToFile(
+                                context, poster.toSeries()
+                            )
+                        }
+                        found += PlaybackMetadataHint(
+                            type = entry.type,
+                            contentId = entry.contentId,
+                            faTitle = poster.faTitle,
+                            year = poster.year,
+                            countries = poster.country
+                        )
+                    }
+                    break
+                }
+            }
+            found
+        }
+        if (hints.isNotEmpty() &&
+            StorageUtils.applyPlaybackMetadataHints(context, hints)
+        ) {
+            records = unfinishedPlayback(context, type)
+        }
     }
 
     if (records.isEmpty()) return

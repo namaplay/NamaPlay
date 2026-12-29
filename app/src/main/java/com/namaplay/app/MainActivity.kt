@@ -471,7 +471,9 @@ fun MainScreen(
     }
     // Round 104: download-notification tap -> Downloads tab,
     // with the bottom bar's own tab-navigation shape (pop to
-    // Home saving state, restore Downloads' saved stack).
+    // the startup section saving state, restore Downloads'
+    // saved stack — Downloads itself when it is first in the
+    // user's order, landing on its root).
     val pendingOpenDownloads by
         DownloadsDeepLink.pendingOpenDownloads.collectAsState()
     LaunchedEffect(pendingOpenDownloads, currentRoute) {
@@ -822,9 +824,17 @@ fun MainScreen(
                     AppUpdateStore.aboutOpenRequested.value = true
                     if (currentRoute != AppScreens.Settings.route) {
                         try {
-                            navController.navigate(
+                            // Section navigation, not a plain
+                            // push: Settings may be the startup
+                            // section or already sit in the
+                            // stack, and a stacked duplicate
+                            // section could later be saved and
+                            // restored onto the wrong section
+                            // (the Downloads deep-link rule).
+                            AppScreens.navigateToSection(
+                                navController,
                                 AppScreens.Settings.route
-                            ) { launchSingleTop = true }
+                            )
                         } catch (_: Exception) {
                             // Already there or mid-transition; the
                             // About request stays queued for the

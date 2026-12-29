@@ -84,9 +84,12 @@ import com.namaplay.app.components.ViewModeToggle
 import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberPosterFavorites
 import com.namaplay.app.components.rememberViewMode
+import com.namaplay.app.components.rememberPosterLayoutScroll
 import com.namaplay.app.components.MainSectionHeader
 import com.namaplay.app.components.ScrollToTopButton
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import com.namaplay.app.components.TvRefreshButton
 import com.namaplay.app.components.tvFocusBorder
@@ -128,6 +131,7 @@ fun SeriesScreen(
     
     // TV: pin the section bar while the filters and cards scroll together.
     if (DeviceUtils.isTv(LocalContext.current)) {
+        val posterFavorites = rememberPosterFavorites()
         val context = LocalContext.current
         val sortFocus = remember { FocusRequester() }
         val headerFocus = remember { FocusRequester() }
@@ -156,7 +160,7 @@ fun SeriesScreen(
             card = { entry -> SeriesItem(entry, onClick = {
                 StorageUtils.saveSeriesToFile(context, entry)
                 navController?.navigate("single_series/${entry.id}")
-            }) },
+            }, isFavorite = posterFavorites.isFavorite(entry)) },
             empty = {
                 when {
                     isLoading -> ModernCircularProgressIndicatorSeries()
@@ -180,14 +184,33 @@ fun SeriesScreen(
     // Grid/list presentation, persisted for the Explore section
     // (round 59, item 1: shared by Movies/Series/Search/Country/
     // Genre, independent of Favourites). Phone path only; TV above.
-    val (viewMode, onViewModeChange) = rememberViewMode(GridSection.EXPLORE)
+    val (viewMode, applyViewModeChange) = rememberViewMode(GridSection.EXPLORE)
     // 2/3 grid column choice for Explore (default 3 here, the
     // pre-existing Explore look; wide screens keep getGridColumns).
-    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+    val (gridColumns, applyGridColumnsChange) = rememberGridColumns(
         section = GridSection.EXPLORE,
         sectionDefault = EXPLORE_DEFAULT_GRID_COLUMNS,
         wideColumns = DeviceUtils.getGridColumns(LocalContext.current)
     )
+
+    // Round 138, item 2: grid/list + 2/3 switches keep the first
+    // visible item instead of jumping to the top (see
+    // PosterLayoutScroll). The holder sits above the grid/list
+    // branch so neither lazy state is disposed by a toggle.
+    val layoutScroll = rememberPosterLayoutScroll(headerItems = 1)
+    val onViewModeChange: (ViewMode) -> Unit = { target ->
+        layoutScroll.switchViewMode(viewMode, target, applyViewModeChange)
+    }
+    val onGridColumnsChange: (Int) -> Unit = { target ->
+        layoutScroll.switchGridColumns(
+            viewMode, gridColumns, target, applyGridColumnsChange)
+    }
+    layoutScroll.RestoreEffect(viewMode, gridColumns)
+    // The loading/error branch replaces the grid/list; fresh
+    // results start at the top, as when the lazy states lived
+    // inside those branches and were disposed with them.
+    val layoutReset = (isLoading || errorMessage != null) && series.isEmpty()
+    LaunchedEffect(layoutReset) { if (layoutReset) layoutScroll.reset() }
 
     // Round 9 — poster favourite long-press menu + heart (phone only; the
     // TV path returned above, so this state never exists on TV).
@@ -213,20 +236,24 @@ fun SeriesScreen(
             filters = viewModel.filters,
             countries = viewModel.countries,
             isMovieScreen = false,
-            onFiltersChanged = viewModel::updateFilters
+            onFiltersChanged = viewModel::updateFilters,
+            // Round 137: grid/list + columns opposite the
+            // «فیلترها» heading, same row (was a row below the
+            // filter pills).
+            headerTrailing = {
+                if (viewMode == ViewMode.GRID) {
+                    GridColumnsToggle(
+                        current = gridColumns,
+                        onChange = onGridColumnsChange
+                    )
+                }
+                ViewModeToggle(
+                    current = viewMode,
+                    onChange = onViewModeChange
+                )
+            }
         )
 
-        // Grid/list switch, next to the genre and sort filters above.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically) {
-            // Round 58, item 9: 2/3 columns, next to the grid/list
-            // switch; grid view only (columns mean nothing in list).
-            if (viewMode == ViewMode.GRID) {
-                GridColumnsToggle(current = gridColumns, onChange = onGridColumnsChange)
-            }
-            ViewModeToggle(current = viewMode, onChange = onViewModeChange)
-        }
 
         }
     }
@@ -260,7 +287,8 @@ fun SeriesScreen(
                         onRefresh = { viewModel.refresh(); bannerViewModel.load() },
                         onLoadMore = { viewModel.loadMoreSeries() },
                         navController = navController,
-                        posterFavorites = posterFavorites
+                        posterFavorites = posterFavorites,
+                        listState = layoutScroll.listState
                     )
                 } else {
                     SeriesGrid(
@@ -274,7 +302,8 @@ fun SeriesScreen(
                         onRefresh = { viewModel.refresh(); bannerViewModel.load() },
                         onLoadMore = { viewModel.loadMoreSeries() },
                         navController = navController,
-                        posterFavorites = posterFavorites
+                        posterFavorites = posterFavorites,
+                        gridState = layoutScroll.gridState
                     )
                 }
             }
@@ -294,7 +323,7 @@ fun LoadingScreenSeries(header: @Composable () -> Unit = {}, columns: Int? = nul
             bottom = 16.dp + bottomBarClearance()),
         // Round 58, item 10: 10dp gaps (was 12) — slightly wider cells.
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         item(key = "loading-title", span = { GridItemSpan(maxLineSpan) }) {
             Text(stringResource(R.string.loading_series), style = MaterialTheme.typography.headlineSmall,
@@ -321,7 +350,10 @@ fun SeriesGrid(
     onLoadMore: () -> Unit,
     navController: NavController? = null,
     header: @Composable () -> Unit = {},
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    // Round 138, item 2: hoisted above the grid/list branch by
+    // the screen (PosterLayoutScroll) so a toggle keeps scroll.
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     val seriesList = series.distinctBy { it.id }
     val context = LocalContext.current
@@ -329,8 +361,7 @@ fun SeriesGrid(
     // Round 58, item 9: shared 2/3 choice from the screen (null keeps
     // the device default for any other caller).
     val columns = columns ?: DeviceUtils.getGridColumns(LocalContext.current)
-    // Round 77, item 2: hoisted for the scroll-to-top disc overlay.
-    val gridState = rememberLazyGridState()
+    // Round 77, item 2: scroll-to-top disc overlay reads gridState.
     PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()) {
     LazyVerticalGrid(
@@ -343,7 +374,8 @@ fun SeriesGrid(
             bottom = 16.dp + bottomBarClearance()),
         // Round 58, item 10: 10dp gaps (was 12) — slightly wider cells.
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Round 128, item 7: 16dp grid row gap.
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         itemsIndexed(seriesList, key = { _, seriesItem -> seriesItem.id }) { index, seriesItem ->
@@ -430,12 +462,12 @@ fun SeriesList(
     onLoadMore: () -> Unit,
     navController: NavController? = null,
     header: @Composable () -> Unit = {},
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    // Round 138, item 2: see SeriesGrid.
+    listState: LazyListState = rememberLazyListState()
 ) {
     val seriesList = series.distinctBy { it.id }
     val context = LocalContext.current
-    // Round 77, item 2: hoisted for the scroll-to-top disc overlay.
-    val listState = rememberLazyListState()
 
     PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()) {
@@ -459,7 +491,9 @@ fun SeriesList(
                         navController?.navigate("single_series/${seriesItem.id}")
                     },
                     faTitle = seriesItem.faTitle, countries = seriesItem.country,
-                    favoriteMenu = posterFavorites?.menuFor(seriesItem)
+                    genres = seriesItem.genres,
+                    favoriteMenu = posterFavorites?.menuFor(seriesItem),
+                    showBookmarkBadge = true
                 )
 
                 // Load more when we're near the end of the list
@@ -554,13 +588,16 @@ fun ModernCircularProgressIndicatorSeries() {
 fun SeriesItem(
     series: Series,
     onClick: () -> Unit,
-    favoriteMenu: PosterFavoriteMenu? = null
+    favoriteMenu: PosterFavoriteMenu? = null,
+    isFavorite: Boolean = false
 ) {
     CompactPosterCard(
         title = series.title, image = series.image, imdb = series.imdb,
         year = series.year, typeLabel = androidx.compose.ui.res.stringResource(com.namaplay.app.R.string.card_series),
         onClick = onClick, focusKey = "series-${series.id}", faTitle = series.faTitle,
-        favoriteMenu = favoriteMenu, countries = series.country
+        favoriteMenu = favoriteMenu, countries = series.country,
+        isFavorite = isFavorite,
+        showBookmarkBadge = true
     )
 }
 

@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -44,8 +45,8 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
 import com.namaplay.app.downloads.DownloadCatalogueRef
+import com.namaplay.app.downloads.episodeDownloadTitle
 import com.namaplay.app.downloads.MEDIA_TYPE_SERIES
 import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
 import androidx.compose.material3.Button
@@ -54,7 +55,6 @@ import com.namaplay.app.ui.theme.DialogShape
 import com.namaplay.app.ui.theme.NamaMotion
 import com.namaplay.app.ui.theme.rememberReducedMotion
 import com.namaplay.app.ui.theme.PillShape
-import com.namaplay.app.ui.theme.detailCoverScrim
 import com.namaplay.app.ui.theme.LocalVisualStyle
 import com.namaplay.app.ui.theme.VisualStyle
 import com.namaplay.app.ui.theme.glassBorder
@@ -79,15 +79,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -99,6 +98,7 @@ import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
 import com.namaplay.app.R
 import com.namaplay.app.navigation.AppScreens
+import com.namaplay.app.navigation.personResultsRoute
 import com.namaplay.app.navigation.bottomBarClearance
 import com.namaplay.app.navigation.LocalTvFocusEntry
 import com.namaplay.app.notifications.FollowSeriesButton
@@ -107,7 +107,10 @@ import com.namaplay.app.navigation.LocalTvFocusRegistry
 import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.VideoPlayerActivity
+import com.namaplay.app.components.horizontalScrollEdgeFade
 import com.namaplay.app.components.CompactPosterCard
+import com.namaplay.app.components.DetailsBackdrop
+import com.namaplay.app.components.currentDetailsBackdropSpec
 import com.namaplay.app.components.DetailsMetaBar
 import com.namaplay.app.components.DetailsMetaKind
 import com.namaplay.app.components.DetailsMetaSegmentData
@@ -124,6 +127,7 @@ import com.namaplay.app.components.rememberPosterFavorites
 import com.namaplay.app.components.SourceDownloadOptions
 import com.namaplay.app.components.settingsFocusBorder
 import com.namaplay.app.components.DescriptionDetailsSection
+import com.namaplay.app.components.DetailsChipSurface
 import com.namaplay.app.components.tvFocusBorder
 import com.namaplay.app.data.model.FavoriteItem
 import com.namaplay.app.data.model.formatDuration
@@ -137,11 +141,18 @@ import com.namaplay.app.data.model.Series
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.EpisodeLinkGroups
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.data.model.PlaybackMetadataHint
 import com.namaplay.app.data.model.detailsSearchQueries
+import com.namaplay.app.data.model.detailsTypeMatches
+import com.namaplay.app.data.model.downloadSeriesStub
+import com.namaplay.app.data.model.healFavoriteDetails
+import com.namaplay.app.data.model.healedWithDetails
 import com.namaplay.app.data.model.isDetailsStub
 import com.namaplay.app.data.model.matchDetailsPoster
+import com.namaplay.app.data.model.mergedWithDetails
 import com.namaplay.app.data.model.toSeries
 import com.namaplay.app.data.model.toSeriesStub
+import com.namaplay.app.downloads.DownloadManager
 import com.namaplay.app.data.repository.SearchRepository
 import com.namaplay.app.data.repository.SeriesRepository
 import com.namaplay.app.data.repository.countLogicalSeasonsAndEpisodes
@@ -149,10 +160,12 @@ import com.namaplay.app.data.repository.embeddedQualitySizePairs
 import com.namaplay.app.data.repository.formatFromSources
 import com.namaplay.app.data.model.Source
 import com.namaplay.app.ui.series.SeasonsViewModel
-import com.namaplay.app.utils.formatRating
+import com.namaplay.app.utils.formatRatingOutOf10
 import com.namaplay.app.utils.CardDisplaySettings
 import com.namaplay.app.utils.SectionVisibilitySettings
 import com.namaplay.app.utils.CacheUtils
+import com.namaplay.app.utils.formatLocalizedSizeText
+import com.namaplay.app.utils.joinBidiMetadataSegments
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.DownloadUtils
 import com.namaplay.app.utils.SimilarTitlesPool
@@ -161,16 +174,22 @@ import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.formatDurationText
+import com.namaplay.app.utils.resolveDurationText
 import com.namaplay.app.utils.formatYear
+import com.namaplay.app.utils.appendSourceFormat
 import com.namaplay.app.utils.formatSourceQualityLabel
+import com.namaplay.app.utils.rememberTeaserVideoDimensions
 import com.namaplay.app.utils.rememberExactSourceSize
 import com.namaplay.app.utils.shouldProbeExactSize
+import com.namaplay.app.utils.computeSeriesAverageDurationMinutes
+import com.namaplay.app.utils.rememberEpisodeProbePrefetch
+import com.namaplay.app.data.model.isTrailerQuality
 import com.namaplay.app.utils.isNullLiteral
 import com.namaplay.app.utils.localizeDigits
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.VideoLibrary
 import com.namaplay.app.components.SectionHeading
 import com.namaplay.app.components.genreChipIcon
@@ -229,46 +248,80 @@ fun SingleSeriesScreen(
         // Round 60, item 5: the file/followed reads run on IO, never
         // synchronously on the main thread inside the enter
         // transition; a cache hit skips them entirely.
-        // Round 113, item 1: same general fallback as
-        // SingleMovieScreen — id-only entries (Continue Watching /
-        // Last Watched, downloads, followed list, notifications)
-        // publish nothing, and the bounded details cache prunes.
-        // File, then favourite (full record), then playback
-        // history, then the followed record, each shown at once;
-        // a stub is then refreshed from the catalogue by title
-        // (same id) and re-seeds the cache. The followed stub is
-        // no longer saved to the details file: saved, it shadowed
-        // the real record forever (empty description, no sizes).
-        var loaded = series ?: withContext(Dispatchers.IO) {
-            StorageUtils.loadSeriesFromFile(context, seriesId)
-                ?: StorageUtils.loadAllFavorites(context)
-                    .firstOrNull { it.id == seriesId && it.type == "series" }
-                    ?.toSeries()
-                    ?.also { StorageUtils.saveSeriesToFile(context, it) }
-                ?: StorageUtils.loadPlaybackHistory(context)
-                    .filter { it.type == "series" && it.contentId == seriesId }
-                    .maxByOrNull { it.updatedAt }
-                    ?.toSeriesStub()
-                ?: FollowedSeriesStore.loadAll(context)
-                    .firstOrNull { it.seriesId == seriesId }
-                    ?.let { followed ->
-                        Series(
-                            id = followed.seriesId,
-                            type = "series",
-                            title = followed.title,
-                            description = "",
-                            year = 0,
-                            imdb = 0.0,
-                            rating = 0.0,
-                            duration = null,
-                            image = followed.posterUrl,
-                            cover = followed.posterUrl,
-                            genres = emptyList(),
-                            country = emptyList(),
-                            faTitle = followed.faTitle
-                        )
-                    }
-        }
+        // Same general fallback as SingleMovieScreen — id-only
+        // entries (Continue Watching / Last Watched, downloads,
+        // followed list, notifications) publish nothing, and the
+        // bounded details cache prunes. Every local record that
+        // knows the id (file, favourite, playback history, the
+        // followed record, a download's catalogue identity) is
+        // merged richest-first and shown at once; an incomplete
+        // record (no description/genres — e.g. a backup-restored
+        // Continue Watching stub) is then refreshed from the
+        // catalogue by title (same id), merged without losing
+        // local state, re-seeding the cache and healing the
+        // bookmark/history metadata. No stub is saved to the
+        // details file: saved, it shadowed the real record
+        // forever (empty description, no sizes).
+        // A complete record published by a catalogue card tap
+        // needs no local merge and no refresh.
+        var loaded = series?.takeIf { !it.isDetailsStub() }
+            ?: withContext(Dispatchers.IO) {
+                val candidates = listOfNotNull(
+                    series
+                        ?: StorageUtils.loadSeriesFromFile(
+                            context, seriesId
+                        ),
+                    StorageUtils.loadAllFavorites(context)
+                        .firstOrNull {
+                            it.id == seriesId &&
+                                detailsTypeMatches(it.type, "series")
+                        }
+                        ?.toSeries(),
+                    StorageUtils.loadPlaybackHistory(context)
+                        .filter {
+                            it.type == "series" &&
+                                it.contentId == seriesId
+                        }
+                        .maxByOrNull { it.updatedAt }
+                        ?.toSeriesStub(),
+                    FollowedSeriesStore.loadAll(context)
+                        .firstOrNull { it.seriesId == seriesId }
+                        ?.let { followed ->
+                            Series(
+                                id = followed.seriesId,
+                                type = "series",
+                                title = followed.title,
+                                year = followed.year,
+                                image = followed.posterUrl,
+                                cover = followed.posterUrl,
+                                country = followed.countries,
+                                faTitle = followed.faTitle
+                            )
+                        },
+                    DownloadManager.recordsSnapshot()
+                        .firstOrNull { record ->
+                            record.catalogueRef?.let { ref ->
+                                ref.mediaType == MEDIA_TYPE_SERIES &&
+                                    ref.contentId == seriesId
+                            } == true
+                        }
+                        ?.let { record ->
+                            val ref = record.catalogueRef!!
+                            downloadSeriesStub(
+                                contentId = seriesId,
+                                title = ref.title,
+                                faTitle = ref.faTitle,
+                                image = record.posterUrl.orEmpty()
+                            )
+                        }
+                )
+                // Fold lowest-priority first (see
+                // SingleMovieScreen): the file / published
+                // record wins scalars last.
+                candidates.asReversed().reduceOrNull { merged, next ->
+                    merged.mergedWithDetails(next)
+                }
+            }
         series = loaded
         if (loaded != null) isLoadingSeries = false
         // Round 13: the series description carries the per-quality file
@@ -285,12 +338,49 @@ fun SingleSeriesScreen(
                     null // Offline / server down: keep the stub.
                 }
                 if (found != null) {
-                    StorageUtils.saveSeriesToFile(context, found)
-                    loaded = found
-                    series = found
+                    val merged = loaded?.mergedWithDetails(found) ?: found
+                    withContext(Dispatchers.IO) {
+                        StorageUtils.saveSeriesToFile(context, merged)
+                        // Heal the bookmark/history metadata in
+                        // place: order, pin, addedAt, progress
+                        // and downloads are never touched.
+                        val favorites =
+                            StorageUtils.loadAllFavorites(context)
+                        val bookmark = favorites.firstOrNull {
+                            it.id == seriesId &&
+                                detailsTypeMatches(it.type, "series")
+                        }
+                        if (bookmark != null) {
+                            val healed = healFavoriteDetails(
+                                favorites,
+                                bookmark.healedWithDetails(merged)
+                            )
+                            if (healed !== favorites) {
+                                StorageUtils.saveAllFavorites(
+                                    context, healed
+                                )
+                            }
+                        }
+                        StorageUtils.applyPlaybackMetadataHints(
+                            context,
+                            listOf(
+                                PlaybackMetadataHint(
+                                    type = "series",
+                                    contentId = seriesId,
+                                    faTitle = merged.faTitle,
+                                    year = merged.year,
+                                    countries = merged.country
+                                )
+                            )
+                        )
+                    }
+                    loaded = merged
+                    series = merged
                     // Reload with the real description so episode
                     // sizes attach (round 13 line above).
-                    seasonsViewModel.loadSeasons(seriesId, found.description)
+                    seasonsViewModel.loadSeasons(
+                        seriesId, merged.description
+                    )
                     break
                 }
             }
@@ -405,7 +495,7 @@ fun SingleSeriesScreen(
                     episodeTitle = selectedEpisode!!.title,
                     image = selectedEpisode!!.image.ifBlank { series!!.image },
                     quality = source.quality, seriesFaTitle = series!!.faTitle,
-                    countries = series!!.country
+                    countries = series!!.country, year = series!!.year
                 )
             },
             showDownloadAndCopy = false,
@@ -413,8 +503,19 @@ fun SingleSeriesScreen(
             // Round 122: episode source — refine the approximate
             // per-quality size to this episode's exact size.
             probeExactSize = true,
+            // The episode's known duration beside the size:
+            // API value, else history's measured duration;
+            // null lets the dialog probe this exact link
+            // (the row's probe is URL-cached, so usually free).
+            knownDurationText = resolveDurationText(
+                selectedEpisode!!.duration,
+                episodeHistory[
+                    EpisodeId(selectedSeason.id, selectedEpisode!!.id)
+                ]?.durationMs,
+                null
+            ),
             downloadTitle = episodeDownloadTitle(
-                seriesTitle = TitleLanguage.displayTitle(
+                seriesTitle = TitleLanguage.rawTitle(
                     TitleLanguage.usePersianTitles(),
                     series!!.title, series!!.faTitle
                 ),
@@ -525,7 +626,7 @@ fun SingleSeriesScreen(
                     downloadSources = links
                     // Round 100: identify the episode in Downloads.
                     downloadTitle = episodeDownloadTitle(
-                        seriesTitle = TitleLanguage.displayTitle(
+                        seriesTitle = TitleLanguage.rawTitle(
                             // Non-Compose read: this is a click callback.
                             TitleLanguage.isPersianTitlesEnabled(context),
                             loadedSeries.title, loadedSeries.faTitle
@@ -577,7 +678,7 @@ fun SingleSeriesScreen(
                         else R.string.series_not_found),
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = 16.dp)
+                    modifier = Modifier.padding(top = 24.dp)
                 )
             }
         }
@@ -610,7 +711,12 @@ fun SourceOptionsDialog(
             else stringResource(R.string.episode_label, episode.title))
             // Round 13: episode numbers in Persian digits in FA locale.
             .localizeDigits(language),
-            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) },
+            // Compact title: a long episode title ellipsises
+            // at two lines instead of a huge headline block;
+            // the hint below is the subtitle.
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = { Text(stringResource(R.string.choose_quality_play),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant) },
@@ -623,10 +729,26 @@ fun SourceOptionsDialog(
                 episode.sources.forEachIndexed { index, source ->
                     val interaction = remember(source.url) { MutableInteractionSource() }
                     val focused by interaction.collectIsFocusedAsState()
+                    // Same neutral treatment as the download
+                    // picker / DownloadMenu: glass fill +
+                    // onSurface in glass styles, never the
+                    // bright primary-filled card; DEFAULT
+                    // keeps primaryContainer.
+                    val glass = LocalVisualStyle.current !=
+                        VisualStyle.DEFAULT
                     Button(onClick = { onPlay(source) }, interactionSource = interaction,
                         modifier = (if (index == 0) Modifier.tvDialogInitialFocus() else Modifier)
-                            .fillMaxWidth().settingsFocusBorder(focused, RoundedCornerShape(16.dp)),
-                        shape = RoundedCornerShape(16.dp)) {
+                            .fillMaxWidth().settingsFocusBorder(focused, RoundedCornerShape(16.dp))
+                            .glassBorder(RoundedCornerShape(16.dp)),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = if (glass)
+                                glassFill(MaterialTheme.colorScheme.surfaceVariant)
+                            else MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = if (glass)
+                                MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onPrimaryContainer
+                        )) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null,
                             modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
@@ -638,17 +760,45 @@ fun SourceOptionsDialog(
                         val exactSize = rememberExactSourceSize(
                             source, shouldProbeExactSize(source, episodeContext = true)
                         )
-                        val sizeSuffix = CacheUtils
-                            .formatSourceSize(source, language, exactSize)
-                            ?.let { " · $it" }.orEmpty()
+                        val sizeText = formatLocalizedSizeText(
+                            CacheUtils.formatSourceSize(
+                                source, language, exactSize
+                            ),
+                            language
+                        )
                         // Round 113, item 2: formatted, never raw —
                         // an embedded "null" token showed verbatim.
-                        val qualityLabel = formatSourceQualityLabel(source, language)
-                        Text((if (qualityLabel.isNotBlank())
-                            stringResource(R.string.play_quality, qualityLabel)
-                            else stringResource(R.string.play_episode))
-                                .localizeDigits(language) + sizeSuffix,
-                            modifier = Modifier.weight(1f))
+                        // Quality/type plus the real container
+                        // format («پخش با کیفیت ۷۲۰ · MKV»); an
+                        // unlabelled link keeps the plain play
+                        // wording with its format beside it. A
+                        // numberless teaser's quality comes from
+                        // its probed file header, as on its card.
+                        val teaserDimensions =
+                            rememberTeaserVideoDimensions(source)
+                        val qualityLabel = formatSourceQualityLabel(
+                            source, language, teaserDimensions
+                        )
+                        val formatLabel = appendSourceFormat("", source, language)
+                        // Bidi-isolated segments: quality ·
+                        // format · size keep their order in
+                        // FA and EN (no «۵۶۵ MKV مگابایت»).
+                        Text(joinBidiMetadataSegments(listOf(
+                            (if (qualityLabel.isNotBlank())
+                                stringResource(R.string.play_quality,
+                                    appendSourceFormat(qualityLabel, source, language))
+                                else if (formatLabel.isNotBlank())
+                                    joinBidiMetadataSegments(listOf(
+                                        stringResource(R.string.play_episode),
+                                        formatLabel
+                                    ))
+                                else stringResource(R.string.play_episode))
+                                .localizeDigits(language),
+                            sizeText
+                        )),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
                     }
                 }
                 TextButton(onClick = onDismiss,
@@ -665,20 +815,6 @@ fun SourceOptionsDialog(
     )
 }
 
-/**
- * Round 100: Downloads-list title for an episode — series, season and
- * episode joined, skipping blank / literal-"null" parts (the round-36
- * no-title case) so the row never reads "Series · null".
- */
-private fun episodeDownloadTitle(
-    seriesTitle: String,
-    seasonTitle: String,
-    episodeTitle: String
-): String = listOf(seriesTitle, seasonTitle, episodeTitle)
-    .map { it.trim() }
-    .filter { it.isNotEmpty() && !it.isNullLiteral() }
-    .joinToString(" · ")
-
 /** Pick one real link; the next step keeps the existing browser/ADM/external-player actions. */
 @Composable
 fun DownloadMenu(
@@ -686,6 +822,11 @@ fun DownloadMenu(
     // Round 122: true when [sources] are one episode's links,
     // so their approximate per-quality sizes refine to exact.
     episodeContext: Boolean = false,
+    // The duration already resolved by the caller («1h 27m»
+    // shape), shown beside the size in the download options.
+    // A teaser link never inherits it — its own duration is
+    // probed there instead.
+    knownDurationText: String? = null,
     // Round 100: title/poster for the Downloads section, threaded
     // from the movie / series caller through to the download options.
     title: String,
@@ -706,6 +847,9 @@ fun DownloadMenu(
         SourceDownloadOptions(
             source = source,
             episodeContext = episodeContext,
+            knownDurationText = knownDurationText?.takeUnless {
+                isTrailerQuality(source.quality)
+            },
             title = title,
             posterUrl = posterUrl,
             catalogueRef = catalogueRef,
@@ -758,15 +902,31 @@ fun DownloadMenu(
                         val exactSize = rememberExactSourceSize(
                             source, shouldProbeExactSize(source, episodeContext)
                         )
-                        val sizeSuffix = CacheUtils
-                            .formatSourceSize(source, language, exactSize)
-                            ?.let { " · $it" }.orEmpty()
-                        val qualityLabel = formatSourceQualityLabel(source, language)
-                        Text((if (qualityLabel.isNotBlank())
-                            stringResource(R.string.media_source_option, index + 1, qualityLabel)
-                            else stringResource(R.string.media_link_without_quality, index + 1))
-                                .localizeDigits(language) + sizeSuffix,
-                            modifier = Modifier.weight(1f), maxLines = 2)
+                        val sizeText = formatLocalizedSizeText(
+                            CacheUtils.formatSourceSize(
+                                source, language, exactSize
+                            ),
+                            language
+                        )
+                        // Quality/type and real format only —
+                        // no redundant «پیوند ۱» / "Link 1".
+                        // An unlabelled link names just its
+                        // format, and nothing when even that
+                        // is unknown (size still shows). A
+                        // numberless teaser's quality comes from
+                        // its probed file header, as on its card.
+                        val teaserDimensions =
+                            rememberTeaserVideoDimensions(source)
+                        val qualityLabel = formatSourceQualityLabel(
+                            source, language, teaserDimensions
+                        )
+                        Text(joinBidiMetadataSegments(listOf(
+                                appendSourceFormat(qualityLabel, source, language)
+                                    .localizeDigits(language),
+                                sizeText
+                            )),
+                            modifier = Modifier.weight(1f), maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
                     }
                 }
                 TextButton(onClick = onDismiss,
@@ -811,6 +971,46 @@ fun SeriesDetailsContent(
     // model (same reason GenreSelector keeps the dropdown on TV).
     var linksSheetMode by remember(series.id) { mutableStateOf<LinksSheetMode?>(null) }
     val isTv = DeviceUtils.isTv(context)
+
+    // «مدت میانگین هر قسمت»: mean of real probed/measured
+    // regular-episode runtimes (SeriesAverageDuration),
+    // computed at background priority once the seasons land
+    // and shown in the description details only when the
+    // sample earns it; null until then and when it does not.
+    var averageDurationMinutes by remember(series.id) {
+        mutableStateOf<Int?>(null)
+    }
+    val seasonsReadyForAverage =
+        seasonsViewModel.loadedSeriesId == series.id &&
+            !seasonsViewModel.isLoading &&
+            seasonsViewModel.errorMessage == null
+    LaunchedEffect(
+        series.id, seasonsReadyForAverage,
+        seasonsViewModel.seasons, episodeHistory
+    ) {
+        if (seasonsReadyForAverage &&
+            seasonsViewModel.seasons.isNotEmpty()
+        ) {
+            averageDurationMinutes = try {
+                computeSeriesAverageDurationMinutes(
+                    seasonsViewModel.seasons,
+                    knownDurations = episodeHistory.mapValues {
+                        it.value.durationMs
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+    // TV keeps the episode list inline: pre-read its first
+    // rows at background priority, as the sheet does on phone.
+    rememberEpisodeProbePrefetch(
+        episodeRows, selection.quality,
+        enabled = isTv && seasonsReadyForAverage
+    )
 
     // Round 25 (F): similar titles, from the item's own genres via the
     // existing genre endpoint (/api/serie/by/filtres). Round 43
@@ -862,44 +1062,27 @@ fun SeriesDetailsContent(
         contentPadding = PaddingValues(bottom = bottomBarClearance())
     ) {
         item {
-            // Series header with background cover and foreground image
+            // Series header: backdrop + foreground poster.
+            // Portrait phone: poster backdrop, height =
+            // width x 1.0 (a third less than the old 1.5;
+            // poster whole/uncropped, centred, faded);
+            // tablet/TV: horizontal cover if available.
+            // Shared spec/backdrop with movie (DetailsHeader).
+            val backdropSpec = currentDetailsBackdropSpec(
+                posterUrl = series.image,
+                coverUrl = series.cover
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp)
+                    .height(backdropSpec.height)
             ) {
-                // Background cover image (blurred). Round 65
-                // (item 4): decode at display size (see
-                // SingleMovieScreen) instead of full resolution.
+                // density: poster decode at display size
+                // (round 65, item 4; see SingleMovieScreen).
                 val density = LocalDensity.current
-                val coverWidthPx = with(density) {
-                    LocalConfiguration.current.screenWidthDp.dp.roundToPx()
-                }
-                val coverHeightPx = with(density) { 300.dp.roundToPx() }
-                Image(
-                    painter = rememberAsyncImagePainter(
-                        ImageRequest.Builder(LocalContext.current)
-                            .data(series.cover)
-                            .size(coverWidthPx, coverHeightPx)
-                            .crossfade(NamaMotion.Fast) // round 62: poster lands fast, no lingering fade
-                            .build()
-                    ),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface),
-                    contentScale = ContentScale.Crop
-                )
-                
-                // Gradient overlay for better text visibility. Round 43 (E):
-                // in glass styles this is detailCoverScrim(), which fades to the
-                // opaque page background (the old surface gradient left the title
-                // on a busy cover, since the glass surface is only 0.35-0.40
-                // alpha); DEFAULT keeps the old surface gradient exactly.
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(detailCoverScrim())
+                DetailsBackdrop(
+                    spec = backdropSpec,
+                    modifier = Modifier.fillMaxSize()
                 )
                 
                 // Row to contain poster and series details side by side
@@ -965,9 +1148,13 @@ fun SeriesDetailsContent(
                             .weight(1f)
                     ) {
                         // Series title. Round 53 (item 7): tapping it
-                        // copies the displayed title (the Persian one
-                        // when Persian titles are on — exactly what is
-                        // on screen), with the same Toast feedback as
+                        // copies the title (the Persian one when
+                        // Persian titles are on) in its raw provider
+                        // form — the header localises a Persian
+                        // title's digits for display, the clipboard
+                        // keeps the original digits so it still
+                        // matches/searches — with the same Toast
+                        // feedback as
                         // the description/link copy actions. Supersedes
                         // round 5's plain, non-copying text. Layout is
                         // unchanged: no padding added, the ripple/focus
@@ -977,6 +1164,9 @@ fun SeriesDetailsContent(
                         // "series-title" focus key now has a real
                         // focusable target.
                         val displayTitle = TitleLanguage.displayTitle(
+                            TitleLanguage.usePersianTitles(), series.title, series.faTitle
+                        )
+                        val rawCopyTitle = TitleLanguage.rawTitle(
                             TitleLanguage.usePersianTitles(), series.title, series.faTitle
                         )
                         val copyTitleLabel =
@@ -1004,7 +1194,7 @@ fun SeriesDetailsContent(
                                             context.getString(
                                                 R.string.details_header_title_clipboard_label
                                             ),
-                                            displayTitle
+                                            rawCopyTitle
                                         )
                                     )
                                     Toast.makeText(
@@ -1025,8 +1215,7 @@ fun SeriesDetailsContent(
                         // year 0 omitted, flag toggle honoured,
                         // logical season/episode counting, API
                         // season string fallback while loading,
-                        // IMDb stated, votes only when present,
-                        // zero rating hidden instead of "0.0".
+                        // IMDb stated, zero rating hidden instead of "0.0".
                         val language = LanguageUtils.getSavedLanguage(context)
                         remember(context) { CardDisplaySettings.ensureLoaded(context) }
                         val seasonsLoaded =
@@ -1038,13 +1227,11 @@ fun SeriesDetailsContent(
                                 countLogicalSeasonsAndEpisodes(
                                     seasonsViewModel.seasons)
                             }
-                        val votesText = if (series.votes > 0) {
-                            " · " + stringResource(
-                                R.string.movie_votes,
-                                java.text.NumberFormat.getInstance()
-                                    .format(series.votes)
-                            ).localizeDigits(language)
-                        } else ""
+                        // Round 132: catalogue IMDb rating only —
+                        // voter counts, Rotten Tomatoes and the
+                        // dataset download are removed (Jason's
+                        // order); no lookup, no progress/retry row.
+                        val shownRating = series.imdb
                         val showFlag = series.country.isNotEmpty() &&
                             CardDisplaySettings.showDetailsFlag.value
                         val metaSegments = buildList {
@@ -1092,14 +1279,16 @@ fun SeriesDetailsContent(
                                     ))
                                 }
                             }
-                            if (series.imdb > 0) {
+                            if (shownRating > 0) {
                                 add(DetailsMetaSegmentData(
                                     kind = DetailsMetaKind.Rating,
-                                    text = formatRating(series.imdb, language) +
-                                        " IMDb" + votesText,
-                                    icon = Icons.Default.Star,
-                                    iconTint = Color.Yellow,
-                                    emphasized = true
+                                    text = formatRatingOutOf10(
+                                        shownRating, language),
+                                    // Round 130: no star beside
+                                    // the IMDb badge — the badge
+                                    // itself marks the rating.
+                                    emphasized = true,
+                                    isRating = true
                                 ))
                             }
                         }
@@ -1297,49 +1486,42 @@ fun SeriesDetailsContent(
             // UI-wide at Jason's explicit request.
             val chipGenres = series.genres.filter { GenreTranslations.isGenreChip(it) }
             if (chipGenres.isNotEmpty()) {
-                // Round 69 (items 1+8): heading icon (see movie twin).
-                SectionHeading(
-                    text = stringResource(R.string.genres_label),
-                    icon = Icons.Default.MovieFilter,
-                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)
-                )
-                
+                // Round 128 (item 9): small genre chips, no heading.
+
                 // Genre chips scroll horizontally (round 19): see
                 // SingleMovieScreen — round 18's FlowRow stacked
                 // the chips one per row because each chip's inner
                 // Box used fillMaxSize(). LazyRow again, chips
                 // sized by content, end contentPadding so the last
                 // chip is never clipped mid-text.
+                val genreRowState = rememberLazyListState()
                 LazyRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    state = genreRowState,
+                    // Edge fade where more genres lie, so a
+                    // cut-off chip reads as scrollable.
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp)
+                        .horizontalScrollEdgeFade(
+                            genreRowState, fadeWidth = 36.dp
+                        ),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(chipGenres) { genre ->
                         // Tapping a genre opens its results screen (round 9):
                         // the route carries the genre id, filtering is by id.
-                        Card(
+                        // Round 129: one chip surface, one border
+                        // (see SingleMovieScreen / DetailsChipSurface).
+                        DetailsChipSurface(
                             onClick = { navController?.navigate("genre/${genre.id}") },
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer
-                            ),
-                            shape = PillShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp),
                             modifier = Modifier
-                                .height(36.dp) // Round 96: uniform genre chip height movie+series
+                                .height(32.dp) // Round 128: small genre chips, uniform movie+series
                                 .tvFocusItem("series-genre-${genre.id}")
                                 .tvFocusBorder(PillShape)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                // Round 20: the Box must fill the card's
-                                // height — see SingleMovieScreen. M3 Card
-                                // content is a ColumnScope, so a
-                                // wrap-content Box sits top-aligned in the
-                                // 32dp card and the genre text rendered
-                                // high, not vertically centred.
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .padding(horizontal = 14.dp)
+                                modifier = Modifier.fillMaxHeight()
                             ) {
                                 // Round 69 (item 1): same genre/
                                 // collection icon as the round-68
@@ -1348,7 +1530,7 @@ fun SeriesDetailsContent(
                                     Icon(
                                         imageVector = genreChipIcon(genre.title),
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -1360,7 +1542,7 @@ fun SeriesDetailsContent(
                                             LanguageUtils.getSavedLanguage(LocalContext.current)
                                         ),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1
                                     )
@@ -1404,15 +1586,32 @@ fun SeriesDetailsContent(
                         }
                     },
                     headerRating = series.imdb,
+                    headerShowsCountry = series.country.isNotEmpty(),
+                    headerShowsYear = series.year > 0,
+                    // Series header shows seasons/episodes, not
+                    // duration, so a مدت زمان row is no duplicate.
+                    headerShowsDuration = false,
+                    averageDurationMinutes = averageDurationMinutes,
                     // Round 58, item 8: «خلاصه سریال» plot heading.
                     isSeries = true,
-                    // Round 58, item 7: heads the copied description,
-                    // exactly as shown in the header above.
-                    copyTitle = TitleLanguage.displayTitle(
+                    // Round 58, item 7: heads the copied description
+                    // with the raw title (clipboard form, above).
+                    copyTitle = TitleLanguage.rawTitle(
                         TitleLanguage.usePersianTitles(), series.title, series.faTitle
                     ),
+                    // Round 130: cast/crew card tap opens the
+                    // dedicated person-results screen (same
+                    // filtered-grid screen type as a genre tap,
+                    // Series tab first), pushed over this details
+                    // page so Back returns here (see the movie
+                    // twin). Explore is not opened.
+                    onCreditClick = { name, kind ->
+                        navController?.navigate(
+                            personResultsRoute(name, kind, isSeries = true)
+                        )
+                    },
                     modifier = Modifier
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 24.dp)
                         .fillMaxWidth()
                 )
             }
@@ -1446,7 +1645,11 @@ fun SeriesDetailsContent(
                     onSeasonSelected = onSeasonSelected,
                     onQualitySelected = onQualitySelected,
                     onCopyLinks = onCopyLinks,
-                    onDownloadClick = onDownloadClick
+                    onDownloadClick = onDownloadClick,
+                    posterUrl = series.image,
+                    seriesId = series.id,
+                    seriesTitle = series.title,
+                    seriesFaTitle = series.faTitle
                 )
             }
             if (selectedSeason != null && seasonsViewModel.loadedSeriesId == series.id &&
@@ -1457,6 +1660,7 @@ fun SeriesDetailsContent(
                     val episodeId = EpisodeId(selectedSeason.id, episode.id)
                     SeriesEpisodeRow(
                         episode = episode,
+                        posterUrl = series.image,
                         focusKey = "episode-${selectedSeason.id}-${episode.id}-$index",
                         episodeIndex = index,
                         selectedQuality = selection.quality,
@@ -1533,7 +1737,7 @@ private fun SimilarSeriesSection(
     SectionHeading(
         text = title,
         icon = Icons.Default.VideoLibrary,
-        modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)
+        modifier = Modifier.padding(start = 16.dp, top = 24.dp, end = 16.dp)
     )
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
@@ -1549,6 +1753,7 @@ private fun SimilarSeriesSection(
                     focusKey = "similar-series-${similar.id}",
                     faTitle = similar.faTitle, countries = similar.country,
                     favoriteMenu = posterFavorites.menuFor(similar),
+                    showBookmarkBadge = true,
                     onClick = {
                         StorageUtils.saveSeriesToFile(context, similar)
                         navController?.navigate("single_series/${similar.id}")

@@ -57,12 +57,14 @@ import com.namaplay.app.utils.SectionVisibilitySettings
 import com.namaplay.app.utils.StorageUtils
 import androidx.compose.material.icons.filled.Refresh
 import com.namaplay.app.components.NoResultsMessage
+import com.namaplay.app.components.rememberPosterFavorites
 
 /** TV search header/stories/results use one keyed grid, not a fixed header above it. */
 @Composable
 internal fun TvSearchResultsContent(viewModel: SearchViewModel,
     navController: NavController?, context: Context
 ) {
+    val posterFavorites = rememberPosterFavorites()
     val state = rememberLazyGridState()
     val scrollSpace = rememberTvFocusScrollSpace()
     val submitFocus = remember { FocusRequester() }
@@ -76,7 +78,7 @@ internal fun TvSearchResultsContent(viewModel: SearchViewModel,
         state = state, modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 32.dp, bottom = scrollSpace.bottomPadding()),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp) // Round 128, item 7: 16dp row gap
     ) {
         item(key = "search-controls", span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.tvResetGridRowOnFocus()) {
@@ -255,7 +257,9 @@ internal fun TvSearchResultsContent(viewModel: SearchViewModel,
                 key = { _, poster -> "${poster.type}:${poster.id}" }) { index, poster ->
                 CompositionLocalProvider(LocalTvGridRow provides index / columns) {
                 Box(Modifier.tvPinFocusedRow(state, scrollSpace, index, columns, headerItems = 1)) {
-                    PosterItem(poster, onClick = {
+                    PosterItem(poster,
+                        isFavorite = posterFavorites.isFavorite(poster),
+                        onClick = {
                         viewModel.recordSearchHistory()
                         if (poster.isMovie()) {
                             StorageUtils.saveMovieToFile(context, poster.toMovie())

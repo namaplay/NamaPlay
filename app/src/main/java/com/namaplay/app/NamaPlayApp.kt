@@ -84,6 +84,10 @@ class NamaPlayApp : Application(), ImageLoaderFactory {
         // into their in-memory caches off the main thread, so
         // first composition and card taps never wait on them.
         com.namaplay.app.utils.StorageUtils.prewarmCaches(this)
+        // Exact size/duration probe successes survive restarts
+        // (ProbeResultCache); the load is asynchronous and the
+        // probes await it before any network work.
+        com.namaplay.app.utils.ProbeResultCache.init(this)
         // Round 81, item 8: keep the automatic-backup schedule
         // alive and run one now if it is due (device was off, or
         // the setting arrived via a restored backup).

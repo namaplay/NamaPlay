@@ -79,6 +79,10 @@ object BackupUtils {
     // keeps the file self-describing for hand inspection.
     private val backupJson = Json {
         ignoreUnknownKeys = true
+        // A legacy/hand-edited null for a defaulted field
+        // decodes as the default instead of rejecting the
+        // whole backup (same rule as StorageUtils.savedJson).
+        coerceInputValues = true
         prettyPrint = true
         encodeDefaults = true
     }
@@ -152,6 +156,10 @@ object BackupUtils {
         val exploreGridColumns: Int? = null,
         val appFontSize: String? = null,
         val searchHistoryEnabled: Boolean? = null,
+        // Instant search («جستجوی هم‌زمان», default on). Nullable:
+        // a backup written before this field existed leaves the
+        // current choice unchanged on import.
+        val instantSearchEnabled: Boolean? = null,
         val persianTitlesEnabled: Boolean? = null,
         val appLockEnabled: Boolean? = null,
         val hideInRecentsEnabled: Boolean? = null,
@@ -511,6 +519,7 @@ object BackupUtils {
                 // export DEFAULT over the user's real choice.
                 appFontSize = StorageUtils.getAppFontSize(context).name,
                 searchHistoryEnabled = StorageUtils.isSearchHistoryEnabled(context),
+                instantSearchEnabled = StorageUtils.isInstantSearchEnabled(context),
                 persianTitlesEnabled = StorageUtils.isPersianTitlesEnabled(context),
                 appLockEnabled = StorageUtils.isAppLockEnabled(context),
                 hideInRecentsEnabled = StorageUtils.isHideInRecentsEnabled(context),
@@ -813,14 +822,28 @@ object BackupUtils {
                     if (record.key !in existingKeys) added++
                 }
                 record.updatedAt > current.updatedAt ->
-                    // Round 94 (item 2): the newer record wins the
-                    // progress, but a Persian title only the older
-                    // copy carries is never dropped.
-                    byKey[record.key] = if (record.faTitle == null &&
-                        current.faTitle != null
-                    ) record.copy(faTitle = current.faTitle) else record
-                current.faTitle == null && record.faTitle != null ->
-                    byKey[record.key] = current.copy(faTitle = record.faTitle)
+                    // The newer record wins the progress, but
+                    // metadata only the older copy carries
+                    // (Persian title, year, countries) is never
+                    // dropped — an old backup must not un-heal
+                    // the Continue Watching year.
+                    byKey[record.key] = record.copy(
+                        faTitle = record.faTitle ?: current.faTitle,
+                        year = record.year.takeIf { it > 0 }
+                            ?: current.year,
+                        countries = record.countries.ifEmpty {
+                            current.countries
+                        }
+                    )
+                else ->
+                    byKey[record.key] = current.copy(
+                        faTitle = current.faTitle ?: record.faTitle,
+                        year = current.year.takeIf { it > 0 }
+                            ?: record.year,
+                        countries = current.countries.ifEmpty {
+                            record.countries
+                        }
+                    )
             }
         }
         return byKey.values.sortedByDescending { it.updatedAt } to added
@@ -1118,7 +1141,12 @@ object BackupUtils {
                     longPressSpeed = if ("longPressSpeed" in keys.orEmpty()) imported.longPressSpeed else current.longPressSpeed,
                     subtitleControlsLocked = if ("subtitleControlsLocked" in keys.orEmpty()) imported.subtitleControlsLocked else current.subtitleControlsLocked,
                     subtitleRiseWithControls = if ("subtitleRiseWithControls" in keys.orEmpty()) imported.subtitleRiseWithControls else current.subtitleRiseWithControls,
-                    pipLockEnabled = if ("pipLockEnabled" in keys.orEmpty()) imported.pipLockEnabled else current.pipLockEnabled
+                    pipLockEnabled = if ("pipLockEnabled" in keys.orEmpty()) imported.pipLockEnabled else current.pipLockEnabled,
+                    adaptiveQualityCapHeight = if ("adaptiveQualityCapHeight" in keys.orEmpty()) imported.adaptiveQualityCapHeight else current.adaptiveQualityCapHeight,
+                    audioDelayMs = if ("audioDelayMs" in keys.orEmpty()) imported.audioDelayMs else current.audioDelayMs,
+                    preferSoftwareDecoder = if ("preferSoftwareDecoder" in keys.orEmpty()) imported.preferSoftwareDecoder else current.preferSoftwareDecoder,
+                    repeatOneEnabled = if ("repeatOneEnabled" in keys.orEmpty()) imported.repeatOneEnabled else current.repeatOneEnabled,
+                    resumeFromLastPosition = if ("resumeFromLastPosition" in keys.orEmpty()) imported.resumeFromLastPosition else current.resumeFromLastPosition
                 )
                 // Round 81 (item 9): clamp a hand-edited / future
                 // seek step into the range the settings UI offers
@@ -1336,6 +1364,14 @@ object BackupUtils {
                 }
                 prefs.searchHistoryEnabled?.let {
                     StorageUtils.setSearchHistoryEnabled(context, it)
+                }
+                // Absent (older backup) keeps the current choice.
+                prefs.instantSearchEnabled?.let {
+                    StorageUtils.setInstantSearchEnabled(
+                        context,
+                        com.namaplay.app.ui.search.InstantSearchLogic
+                            .resolveBackup(it, StorageUtils.isInstantSearchEnabled(context))
+                    )
                 }
                 prefs.persianTitlesEnabled?.let {
                     StorageUtils.setPersianTitlesEnabled(context, it)

@@ -268,6 +268,9 @@ object ChannelLogoFallbacks {
     private const val CACHE_FILE = "iptv-logos-v1.json"
     private const val CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
 
+    /** Largest logos cache file read back (the real file is a few MB). */
+    private const val MAX_CACHE_FILE_BYTES = 32L * 1024 * 1024
+
     private val mutex = Mutex()
     @Volatile
     private var entries: List<ChannelLogoUrls.LogoEntry>? = null
@@ -323,7 +326,16 @@ object ChannelLogoFallbacks {
             }
             if (parsed != null) {
                 try {
-                    cacheFile.writeText(downloaded)
+                    // Temp + rename, so a kill mid-write cannot
+                    // truncate the week-long disk cache.
+                    val temp = File(
+                        cacheFile.parentFile, cacheFile.name + ".tmp"
+                    )
+                    temp.writeText(downloaded)
+                    if (!temp.renameTo(cacheFile)) {
+                        temp.delete()
+                        cacheFile.writeText(downloaded)
+                    }
                 } catch (_: Exception) {
                     // Disk cache is an optimisation; memory copy stands.
                 }
@@ -335,7 +347,15 @@ object ChannelLogoFallbacks {
     }
 
     private fun parseOrNull(file: File): List<ChannelLogoUrls.LogoEntry>? = try {
-        ChannelLogoUrls.parseLogosJson(file.readText())
+        // Bounded: a corrupt/runaway cache file must not be
+        // read whole into memory; oversized is dropped and
+        // the caller refetches (cacheDir is disposable).
+        if (!file.isFile || file.length() > MAX_CACHE_FILE_BYTES) {
+            if (file.isFile) file.delete()
+            null
+        } else {
+            ChannelLogoUrls.parseLogosJson(file.readText())
+        }
     } catch (_: Exception) {
         null
     }

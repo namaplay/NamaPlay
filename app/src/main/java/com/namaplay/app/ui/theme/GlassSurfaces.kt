@@ -145,7 +145,7 @@ class SoftPressIndication(private val color: Color) : IndicationNodeFactory {
  * StyleBackdrop tint/pools, a very faint diagonal card tint, faint
  * selected-state washes and the faint Haze frost tint — none of which
  * draws a defined bright edge. Do not re-add rim/highlight layers. */
-val LocalVisualStyle = compositionLocalOf { VisualStyle.DEFAULT }
+val LocalVisualStyle = compositionLocalOf { VisualStyle.NEON_GLASS }
 
 /** Dialogs sit over scrim-dimmed content, so they keep a higher
  * fill than cards (0.78 floor) — still translucent and glassy, but text
@@ -272,6 +272,18 @@ fun glassControlColor(): Color {
  * one translucent frosted fill in both states, full onSurface label,
  * variant icon, primary label/icon when selected. DEFAULT returns the
  * Material default exactly. */
+/**
+ * Selected glass control fill: near-solid accent, so the
+ * selected chip/tab is unmistakable against its translucent
+ * unselected neighbours in light and dark glass alike
+ * (Jason: selected فیلم‌ها/سریال‌ها/تلویزیون was unclear when
+ * selection was only a primary label/border on the same
+ * fill). The label/icon flip to onPrimary with it.
+ */
+@Composable
+fun glassSelectedControlColor(): Color =
+    MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+
 @Composable
 fun glassControlChipColors(): SelectableChipColors =
     if (LocalVisualStyle.current == VisualStyle.DEFAULT) FilterChipDefaults.filterChipColors()
@@ -279,10 +291,10 @@ fun glassControlChipColors(): SelectableChipColors =
         containerColor = glassControlColor(),
         labelColor = MaterialTheme.colorScheme.onSurface,
         iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        selectedContainerColor = glassControlColor(),
-        selectedLabelColor = MaterialTheme.colorScheme.primary,
-        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-        selectedTrailingIconColor = MaterialTheme.colorScheme.primary
+        selectedContainerColor = glassSelectedControlColor(),
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+        selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimary
     )
 
 /** The defined matte edge for cluster chips (round 61, kept in round
@@ -296,9 +308,10 @@ fun glassControlChipColors(): SelectableChipColors =
 fun glassControlChipBorder(selected: Boolean): BorderStroke? =
     if (LocalVisualStyle.current == VisualStyle.DEFAULT)
         FilterChipDefaults.filterChipBorder(enabled = true, selected = selected)
+    else if (selected) BorderStroke(1.5.dp,
+        MaterialTheme.colorScheme.primary)
     else BorderStroke(1.dp,
-        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f))
 
 /** Selected FilterChip colours with NO highlight fill in glass styles.
  * Round 11: the selected chip is transparent (selection is shown by the

@@ -27,3 +27,4 @@ fun <T> sortByYear(items: List<T>, yearOf: (T) -> Int, filterType: FilterType): 
             items.sortedBy { yearOf(it).takeIf { y -> y > 0 } ?: Int.MAX_VALUE }
         else -> items
     }
+

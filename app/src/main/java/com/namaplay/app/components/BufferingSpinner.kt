@@ -42,7 +42,7 @@ import com.namaplay.app.ui.theme.NamaMotion
  *
  * Design, matched to the player's existing centre furniture: a matte
  * dark disc (black 0.38, hairline white 0.12 edge — the same language
- * as the 64dp play/pause disc, the speed pill and the footer buttons,
+ * as the 84dp play/pause disc, the speed pill and the footer buttons,
  * so it reads identically in DEFAULT and both glass modes and over
  * bright frames) with a spinning accent arc on it. The arc is not the
  * stock CircularProgressIndicator: it is a ~270° ring whose tail
@@ -52,7 +52,8 @@ import com.namaplay.app.ui.theme.NamaMotion
  * colour the old retrying bar used. No gradient sheen, no highlight
  * (standing glass rule); the only gradient is the arc's own fade.
  *
- * The disc is sized so the arc ring clears the 64dp play/pause disc:
+ * Round 129: sized so the arc ring clears the 84dp play/pause disc
+ * (ring inner edge 85.2dp across, matte disc 102dp, box 112dp):
  * the spinner sits UNDER the controls in z-order, so while the
  * controls are up (a stall pops them) the pause button stays visible
  * and tappable inside the spinning ring, and while they are hidden
@@ -70,6 +71,11 @@ import com.namaplay.app.ui.theme.NamaMotion
 
 /** How long buffering must last before the spinner appears. */
 const val BUFFERING_SPINNER_SHOW_DELAY_MS: Long = 300L
+
+/** Round 129 spinner geometry, matched to the 84dp centre disc. */
+const val BUFFERING_SPINNER_BOX_DP: Int = 112
+const val BUFFERING_SPINNER_DISC_RADIUS_DP: Int = 51
+const val BUFFERING_SPINNER_RING_RADIUS_DP: Int = 45
 
 /** One full turn of the arc. */
 private const val ROTATION_MS: Int = 900
@@ -151,7 +157,7 @@ fun BufferingSpinner(
         )
         Box(
             modifier = Modifier
-                .size(96.dp)
+                .size(BUFFERING_SPINNER_BOX_DP.dp)
                 .semantics {
                     if (contentDescription != null) {
                         this.contentDescription = contentDescription
@@ -159,23 +165,23 @@ fun BufferingSpinner(
                     progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
                 }
         ) {
-            Canvas(modifier = Modifier.size(96.dp)) {
+            Canvas(modifier = Modifier.size(BUFFERING_SPINNER_BOX_DP.dp)) {
                 val centre = Offset(size.width / 2f, size.height / 2f)
                 // Matte disc + hairline edge (play-disc language).
                 drawCircle(
                     color = Color.Black.copy(alpha = 0.38f),
-                    radius = 43.dp.toPx(),
+                    radius = BUFFERING_SPINNER_DISC_RADIUS_DP.dp.toPx(),
                     center = centre
                 )
                 drawCircle(
                     color = Color.White.copy(alpha = 0.12f),
-                    radius = 43.dp.toPx(),
+                    radius = BUFFERING_SPINNER_DISC_RADIUS_DP.dp.toPx(),
                     center = centre,
                     style = Stroke(width = 1.dp.toPx())
                 )
                 // Faint full track ring under the arc, so the gap
                 // quarter still reads as part of the ring.
-                val ringRadius = 37.dp.toPx()
+                val ringRadius = BUFFERING_SPINNER_RING_RADIUS_DP.dp.toPx()
                 val arcTopLeft = Offset(centre.x - ringRadius, centre.y - ringRadius)
                 val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
                 drawArc(

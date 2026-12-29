@@ -8,15 +8,22 @@ data class FavoriteItem(
     val id: Int,
     val type: String, // "movie" or "series"
     val title: String,
-    val description: String,
-    val year: Int,
-    val imdb: Double,
-    val rating: Double,
-    val duration: String?,
-    val image: String,
-    val cover: String,
-    val genres: List<Genre>,
-    val country: List<Country>,
+    // Non-identity fields default so a record written by an
+    // older build (or a hand-edited backup) that lacks one —
+    // or carries null for it, see coerceInputValues in
+    // StorageUtils.savedJson — still decodes instead of
+    // making the whole favorites.json unreadable. Identity
+    // (id/type/title) stays required: a record without it
+    // cannot be shown or opened and must not be invented.
+    val description: String = "",
+    val year: Int = 0,
+    val imdb: Double = 0.0,
+    val rating: Double = 0.0,
+    val duration: String? = null,
+    val image: String = "",
+    val cover: String = "",
+    val genres: List<Genre> = emptyList(),
+    val country: List<Country> = emptyList(),
     val sources: List<Source> = emptyList(), // Add sources for movies
     // Persian title parsed from the description's "نام پارسی:" line
     // (see parseFaTitle); null when the API does not supply one.
@@ -39,12 +46,30 @@ data class FavoriteItem(
 }
 
 /**
+ * The one stored spelling of a favourite's type. The catalogue
+ * calls a series «serie» (search/country posters) while the
+ * details screen saves it as «series»; without canonicalising,
+ * a series bookmarked from its details page never matched its
+ * poster card («serie:id» vs the stored «series:id»), so the
+ * bookmark badge never showed and the poster menu offered to
+ * add it again. Every favourite key, save, lookup and removal
+ * goes through here.
+ */
+fun canonicalFavoriteType(type: String): String =
+    when (type.trim().lowercase()) {
+        "serie", "series" -> "series"
+        else -> type.trim().lowercase()
+    }
+
+/**
  * Favorites display order: CUSTOM is the manual (drag) order = file
  * order. Round 59 (item 8) adds the two rating directions; the
  * stored names of the older values are unchanged, so a persisted
  * choice or an old backup still reads back identically.
  */
-enum class FavoritesSort { CUSTOM, NEWEST, OLDEST, RATING_LOW, RATING_HIGH }
+enum class FavoritesSort {
+    CUSTOM, NEWEST, OLDEST, RATING_LOW, RATING_HIGH
+}
 
 /**
  * Display order for Favorites. Sorting only reorders the displayed
@@ -70,7 +95,10 @@ enum class FavoritesSort { CUSTOM, NEWEST, OLDEST, RATING_LOW, RATING_HIGH }
  * time is recorded in [FavoriteItem.pinnedAt] but is not an
  * ordering key), and likewise within the unpinned group.
  */
-fun sortFavorites(favorites: List<FavoriteItem>, sort: FavoritesSort): List<FavoriteItem> {
+fun sortFavorites(
+    favorites: List<FavoriteItem>,
+    sort: FavoritesSort
+): List<FavoriteItem> {
     val sorted = when (sort) {
         FavoritesSort.CUSTOM -> favorites
         FavoritesSort.NEWEST -> favorites.sortedWith(
@@ -212,7 +240,10 @@ fun withoutFavorite(
     favorites: List<FavoriteItem>,
     id: Int,
     type: String
-): List<FavoriteItem> = favorites.filterNot { it.id == id && it.type == type }
+): List<FavoriteItem> = favorites.filterNot {
+    it.id == id &&
+        canonicalFavoriteType(it.type) == canonicalFavoriteType(type)
+}
 
 /**
  * Round 65 (item 5) — one manual drag-reorder step, in DISPLAYED
@@ -317,7 +348,7 @@ fun FavoriteItem.toSeries(): Series = Series(
  * rows favourite without opening the details screen first.
  */
 fun Movie.toFavoriteItem(): FavoriteItem = FavoriteItem(
-    id = id, type = type, title = title, description = description, year = year,
+    id = id, type = canonicalFavoriteType(type), title = title, description = description, year = year,
     imdb = imdb, rating = rating, duration = duration, image = image, cover = cover,
     genres = genres, country = country, sources = sources, faTitle = faTitle,
     addedAt = System.currentTimeMillis()
@@ -325,7 +356,7 @@ fun Movie.toFavoriteItem(): FavoriteItem = FavoriteItem(
 
 /** Series carry no sources in this model (same as SingleSeriesScreen). */
 fun Series.toFavoriteItem(): FavoriteItem = FavoriteItem(
-    id = id, type = type, title = title, description = description, year = year,
+    id = id, type = canonicalFavoriteType(type), title = title, description = description, year = year,
     imdb = imdb, rating = rating, duration = duration, image = image, cover = cover,
     genres = genres, country = country, faTitle = faTitle,
     addedAt = System.currentTimeMillis()

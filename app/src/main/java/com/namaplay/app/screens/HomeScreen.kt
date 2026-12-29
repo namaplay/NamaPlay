@@ -11,6 +11,8 @@ import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
@@ -287,6 +289,9 @@ fun HomeScreen(
                                     entranceIndex = index,
                                     favoriteMenu = if (isTv) null
                                         else posterFavorites.menuFor(movie),
+                                    isFavorite = posterFavorites
+                                        .isFavorite(movie),
+                                    showBookmarkBadge = true,
                                     focusKey = "movie-${movie.id}",
                                     faTitle = movie.faTitle, countries = movie.country,
                                     onClick = {
@@ -348,6 +353,9 @@ fun HomeScreen(
                                     entranceIndex = index,
                                     favoriteMenu = if (isTv) null
                                         else posterFavorites.menuFor(entry),
+                                    isFavorite = posterFavorites
+                                        .isFavorite(entry),
+                                    showBookmarkBadge = true,
                                     focusKey = "series-${entry.id}",
                                     faTitle = entry.faTitle, countries = entry.country,
                                     onClick = {
@@ -842,29 +850,37 @@ fun DiscoverScreen(
     }
 }
 
-/** Tappable search shortcut at the top of Home; opens the full Search screen.
- * Round 8: a GlassCard, not a plain Card — the bar is translucent (the
- * backdrop glow shows through), with the glass border + top sheen. In
- * DEFAULT it renders exactly like the old Card (same surfaceVariant fill,
- * no border) because GlassCard passes explicit colours through untouched. */
+/** Tappable search shortcut at the top of Home; opens the full Search
+ * screen. Same design as the Settings search bar: a 28dp pill with
+ * the glass surface fill and an outlineVariant border (primary
+ * while focused). */
 @Composable
 private fun HomeSearchBar(navController: NavController?) {
     val interaction = remember { MutableInteractionSource() }
     val isFocused by interaction.collectIsFocusedAsState()
-    val shape = LargeCardShape
+    val shape = RoundedCornerShape(28.dp)
     GlassCard(
         onClick = { navController?.navigate(AppScreens.Search.route) },
         interactionSource = interaction,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
+            .border(
+                width = 1.dp,
+                color = if (isFocused) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                shape = shape
+            )
             .tvFocusItem("home-search")
             .pressScale(interaction, pressedScale = 0.98f)
             .tvBringIntoViewOnFocus()
             .goldFocus(isFocused, shape, scaleOnFocus = false),
         shape = shape,
         colors = CardDefaults.cardColors(
-            containerColor = glassFill(MaterialTheme.colorScheme.surfaceVariant)
+            containerColor = glassFill(MaterialTheme.colorScheme.surface)
         )
     ) {
         Row(
@@ -938,14 +954,11 @@ private fun HomeSectionHeader(
                 // button's own shape/ripple are now all the same pill
                 // (was 20dp drawn shapes around a full-pill button).
                 shape = PillShape,
+                // Round 135: text only, no frame/background
+                // (Jason approved) on every home row.
                 modifier = Modifier.tvFocusItem(focusKey)
                     .pressScale(seeAllInteraction)
-                    .tvFocusBorder(PillShape)
-                    .background(
-                        glassFill(MaterialTheme.colorScheme.surfaceVariant),
-                        PillShape
-                    )
-                    .glassBorder(PillShape),
+                    .tvFocusBorder(PillShape),
                 contentPadding = PaddingValues(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 Text(

@@ -43,6 +43,12 @@ fun capturePlayerFrame(context: Context, playerView: PlayerView, onResult: (Bool
         else mainHandler.post { onResult(success) }
     }
     try {
+        // PixelCopy is API 26+; on Android 6/7 the screenshot
+        // honestly fails instead of crashing.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            finish(false)
+            return
+        }
         val surfaceView = playerView.videoSurfaceView as? SurfaceView
         if (surfaceView == null || !surfaceView.isAttachedToWindow) {
             finish(false)

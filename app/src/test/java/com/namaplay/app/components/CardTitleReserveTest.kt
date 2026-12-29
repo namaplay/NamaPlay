@@ -7,18 +7,17 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Compact standard card layout, grid and list alike.
+ * Compact uniform card slots, row-aligned surfaces (round 129).
  *
  * Round 125 stretched every title line to 1.9 x fontSize, so the
  * info area ballooned (grid: 76.1dp at fontScale 1.0) with a huge
- * empty area under one-line titles. The reserve is now the two
- * typography lines plus the glyph-overflow allowance once:
- * lineHeight + max(lineHeight, 1.62 x fontSize), where 1.62 is
- * the tallest bundled family's natural glyph line (Gandom
- * 1.611 x, Vazirmatn 1.562 x, Poppins 1.5 x). Same formula fa
- * and en, scaling linearly with the font scale, so cards stay
- * uniform and glyphs never reach the row below at large or
- * extra-large font sizes.
+ * empty area under one-line titles. Round 128 then removed the
+ * reserve entirely, so two-line titles made cards taller and
+ * pushed the meta below their neighbours'. The slot is now
+ * exactly two compact lines (line height at most 1.28 x
+ * fontSize, no extra padding, no glyph allowance — the gaps
+ * gaps around the slot absorb glyph overflow), the same fa and
+ * en, scaling linearly with the font scale.
  */
 class CardTitleReserveTest {
 
@@ -29,97 +28,108 @@ class CardTitleReserveTest {
 
     @Test
     fun gridInfoAreaIsCompactAtDefaultFont() {
-        // bodyMedium title 14sp/20sp, labelSmall year 11sp/16sp.
-        val titleReserve = cardTitleReserveHeight(fontSize = 14f, lineHeight = 20f)
-        val yearLine = cardMetaLineHeight(fontSize = 11f, lineHeight = 16f)
-        assertEquals(42.68f, titleReserve, 0.001f)
-        assertEquals(17.82f, yearLine, 0.001f)
-        // Whole grid info area: reserve + 2dp gap + year line.
-        assertEquals(62.5f, titleReserve + 2f + yearLine, 0.001f)
-        // Far below the round-125 balloon (53.2 + 2 + 20.9).
-        assertTrue(titleReserve + 2f + yearLine < 76.1f - 10f)
+        // bodyMedium title 14sp -> compact line 17.92sp, slot 2x.
+        val titleSlot = cardTextSlotHeight(
+            compactCardLineHeightSp(14f, 20f), CARD_TITLE_LINES)
+        // labelSmall meta 11sp -> compact line 14.08sp; round
+        // 130 reserves ONE meta line (a wrapped country grows
+        // its own card past the minimum-height slot).
+        val metaSlot = cardTextSlotHeight(
+            compactCardLineHeightSp(11f, 16f), 1, interLineGap = 2f)
+        assertEquals(17.92f, titleSlot, 0.001f)
+        assertEquals(14.08f, metaSlot, 0.001f)
+        // Meta above poster + gaps + two-line title below:
+        // 14.08 + 2 + 4 + 35.84.
+        assertEquals(38.0f, metaSlot + 2f + 4f + titleSlot, 0.01f)
+        // Title slot far below the round-125 balloon (53.2sp).
+        assertTrue(titleSlot < 53.2f - 10f)
     }
 
     @Test
-    fun listAndContinueWatchingReservesAreCompact() {
-        // List rows use titleSmall (14sp/20sp), same as the grid.
+    fun channelAndContinueWatchingSlotsAreCompact() {
+        // Continue Watching uses the grid title style (14sp).
         assertEquals(
-            42.68f,
-            cardTitleReserveHeight(fontSize = 14f, lineHeight = 20f),
+            17.92f,
+            cardTextSlotHeight(
+                compactCardLineHeightSp(14f, 20f), CARD_TITLE_LINES),
             0.001f
         )
-        // Continue Watching uses bodySmall (12sp/16sp).
-        assertEquals(
-            35.44f,
-            cardTitleReserveHeight(fontSize = 12f, lineHeight = 16f),
-            0.001f
-        )
+        // Channel name stays one line: bodySmall 12sp at 15.4sp.
+        assertEquals(15.4f, cardTextSlotHeight(15.4f, 1), 0.001f)
     }
 
     @Test
-    fun reserveScalesWithFontAndAlwaysContainsGlyphs() {
+    fun slotScalesWithFontAndStaysCompact() {
         // Large (1.15x) and extra-large (1.3x) app font sizes,
-        // and a combined app+system scale of 1.69x: the reserve
-        // grows exactly with the text, and always holds first
-        // ascent + one baseline distance + last descent for the
-        // tallest bundled glyph line (1.611 x fontSize).
+        // and a combined app+system scale of 1.69x: the slot
+        // grows exactly with the text and never reaches the
+        // round-125 per-line stretch.
         for (scale in listOf(0.85f, 1f, 1.15f, 1.3f, 1.69f)) {
-            val fontSize = 14f * scale
-            val lineHeight = 20f * scale
-            val reserve = cardTitleReserveHeight(fontSize, lineHeight)
-            assertEquals(42.68f * scale, reserve, 0.01f)
-            assertTrue(reserve >= lineHeight + fontSize * 1.611f)
-            // But never the round-125 per-line stretch.
-            assertTrue(reserve < fontSize * 1.9f * 2f)
-            val year = cardMetaLineHeight(11f * scale, 16f * scale)
-            assertTrue(year >= 11f * scale * 1.611f)
-            assertTrue(year < 11f * scale * 1.9f)
+            val line = compactCardLineHeightSp(14f * scale, 20f * scale)
+            val slot = cardTextSlotHeight(line, CARD_TITLE_LINES)
+            assertEquals(17.92f * scale, slot, 0.01f)
+            assertTrue(slot < 14f * scale * 1.9f * 2f)
+            val metaLine = compactCardLineHeightSp(11f * scale, 16f * scale)
+            assertEquals(
+                14.08f * scale,
+                cardTextSlotHeight(metaLine, 1, interLineGap = 2f),
+                0.01f
+            )
         }
     }
 
     @Test
-    fun generousLineHeightIsNeverShrunk() {
-        // A style whose lineHeight already exceeds the natural
-        // glyph line keeps its full two lines.
+    fun alreadyTightLineHeightIsNeverStretched() {
+        // A style whose lineHeight is already tighter than the
+        // 1.28x cap keeps it; the slot is just lines x that.
+        assertEquals(15f, compactCardLineHeightSp(12f, 15f), 0.001f)
         assertEquals(
-            56f,
-            cardTitleReserveHeight(fontSize = 14f, lineHeight = 28f),
+            15f,
+            cardTextSlotHeight(
+                compactCardLineHeightSp(12f, 15f), CARD_TITLE_LINES),
             0.001f
         )
-        assertEquals(
-            28f,
-            cardMetaLineHeight(fontSize = 14f, lineHeight = 28f),
-            0.001f
-        )
+        // One-line slot (channel category) adds no inter-line gap.
+        assertEquals(12.8f, cardTextSlotHeight(12.8f, 1, interLineGap = 2f), 0.001f)
     }
 
     @Test
-    fun gridAndListBothUseTheCompactReserve() {
+    fun rowAlignedSurfacesUseTheCompactSlotListRowsDoNot() {
         val title = source(
             "src/main/java/com/namaplay/app/components/CardTitleText.kt"
         )
-        // No per-line stretch anywhere in the title rendering:
-        // the typography lineHeight is kept as designed.
+        // No per-line stretch anywhere in the title rendering.
         assertFalse(title.contains("1.9f"))
         assertFalse(title.contains("lineHeight = if"))
-        assertTrue(title.contains("CARD_GLYPH_LINE_FACTOR = 1.62f"))
-        // Grid card + its placeholder, list row, Continue Watching.
+        assertTrue(title.contains("CARD_TITLE_LINES = 1"))
+        assertTrue(title.contains("fun CardTextSlot("))
+        // Grid card + placeholder and Continue Watching reserve
+        // the slot (round 129).
         val grid = source(
             "src/main/java/com/namaplay/app/components/CompactPosterCard.kt"
         )
-        assertEquals(
-            2,
-            grid.split("cardTitleReserveHeight(").size - 1
-        )
-        assertTrue(grid.contains("val infoHeight = titleReserveHeight + 2.dp + yearLineHeight"))
-        assertFalse(grid.contains("titleReserveHeight * 2"))
-        listOf(
-            "src/main/java/com/namaplay/app/components/ListView.kt",
+        assertTrue(grid.contains("CardTitleReserve("))
+        assertTrue(grid.contains("cardTextSlotHeight("))
+        assertFalse(grid.contains("val infoHeight"))
+        assertTrue(grid.contains("val posterTitleGap = 4.dp"))
+        assertTrue(grid.contains("val titleMetaGap = 2.dp"))
+        assertTrue(grid.contains("val metaPosterGap = 2.dp"))
+        // Meta line sits above the poster, title below it.
+        assertTrue(
+            grid.indexOf("CardTitleReserve(reserveHeight = titleSlotHeight)") <
+                grid.indexOf("Year/country below title"))
+        assertTrue(
+            grid.indexOf("AsyncImage(model = image") <
+                grid.indexOf("CardTitleReserve(reserveHeight = titleSlotHeight)"))
+        val cw = source(
             "src/main/java/com/namaplay/app/components/ContinueWatchingCard.kt"
-        ).forEach { path ->
-            val text = source(path)
-            assertTrue(path, text.contains("cardTitleReserveHeight("))
-            assertTrue(path, text.contains("CardTitleReserve(reserveHeight = titleReserveHeight)"))
-        }
+        )
+        assertTrue(cw.contains("CardTitleReserve("))
+        // Full-width list rows are not row-aligned: no slot.
+        val list = source(
+            "src/main/java/com/namaplay/app/components/ListView.kt"
+        )
+        assertFalse(list.contains("CardTitleReserve("))
+        assertFalse(list.contains("cardTextSlotHeight("))
     }
 }

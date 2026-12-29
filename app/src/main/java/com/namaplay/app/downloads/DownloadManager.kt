@@ -206,9 +206,16 @@ object DownloadManager {
         ConcurrentHashMap<String, MutableSet<Call>>()
 
     private fun registerCall(id: String, call: Call) {
-        calls.computeIfAbsent(id) {
-            ConcurrentHashMap.newKeySet()
-        }.add(call)
+        // API 23: no computeIfAbsent/newKeySet on
+        // ConcurrentHashMap; putIfAbsent on the map itself is
+        // API 1 via ConcurrentMap.
+        val set = calls[id] ?: run {
+            val fresh = java.util.Collections.newSetFromMap(
+                ConcurrentHashMap<Call, Boolean>()
+            )
+            calls.putIfAbsent(id, fresh) ?: fresh
+        }
+        set.add(call)
     }
 
     private fun unregisterCall(id: String, call: Call) {
@@ -979,7 +986,9 @@ object DownloadManager {
     /** Ids whose stale link a notification resume is
      *  refreshing right now (repeat taps wait). */
     private val refreshingNotificationResumes =
-        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        )
 
     /**
      * Round 110 — Resume tapped on a download notification.
@@ -1310,13 +1319,18 @@ object DownloadManager {
         return true
     }
 
-    /** External players offered for downloaded files. */
-    enum class ExternalPlayer(val packages: List<String>) {
-        VLC(listOf("org.videolan.vlc")),
-        MX(listOf(
+    /** External players offered for downloaded files: always
+     *  shown; an absent tap toasts app_not_installed with
+     *  [displayName], exactly like the streaming options. */
+    enum class ExternalPlayer(
+        val displayName: String,
+        val packages: List<String>
+    ) {
+        VLC("VLC Player", listOf("org.videolan.vlc")),
+        MX("MX Player", listOf(
             "com.mxtech.videoplayer.ad", "com.mxtech.videoplayer.pro"
         )),
-        KM(listOf(
+        KM("KM Player", listOf(
             "com.kmplayer", "com.kmplayerpro",
             "com.kmplayer.google", "com.kmplayer.d"
         ))
@@ -1335,7 +1349,8 @@ object DownloadManager {
         }
     }
 
-    /** Only the external players actually installed (honest list). */
+    /** External players actually installed (detection helper;
+     *  the play-options UI always shows every player). */
     fun installedExternalPlayers(
         context: Context
     ): List<ExternalPlayer> =
@@ -3970,8 +3985,9 @@ object DownloadManager {
         return File(File(ctx.filesDir, "download-posters"), "$safeId.img")
     }
 
-    private val posterCaching = java.util.concurrent.ConcurrentHashMap
-        .newKeySet<String>()
+    private val posterCaching = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    )
 
     /**
      * Cache the poster locally (at enqueue, retried at completion

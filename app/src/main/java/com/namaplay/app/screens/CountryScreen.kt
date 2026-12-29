@@ -28,9 +28,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
@@ -90,6 +94,7 @@ import com.namaplay.app.components.GridColumnsToggle
 import com.namaplay.app.components.ViewModeToggle
 import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberViewMode
+import com.namaplay.app.components.rememberPosterLayoutScroll
 import com.namaplay.app.components.TvRefreshButton
 import com.namaplay.app.components.tvFocusBorder
 import com.namaplay.app.navigation.bottomBarClearance
@@ -131,6 +136,7 @@ fun CountryScreen(
     
     // TV country controls and results share one keyed scrolling viewport.
     if (DeviceUtils.isTv(LocalContext.current)) {
+        val posterFavorites = rememberPosterFavorites()
         val context = LocalContext.current
         LaunchedEffect(viewModel) { viewModel.loadGenres() }
         val displayPosters = posters.distinctBy { "${it.type}:${it.id}" }
@@ -176,7 +182,9 @@ fun CountryScreen(
                     }
                 }
             },
-            card = { poster -> CountryPosterItem(poster, onClick = {
+            card = { poster -> CountryPosterItem(poster,
+                isFavorite = posterFavorites.isFavorite(poster),
+                onClick = {
                 if (poster.isMovie()) {
                     StorageUtils.saveMovieToFile(context, poster.toMovie())
                     navController?.navigate("single_movie/${poster.id}")
@@ -219,13 +227,32 @@ fun CountryScreen(
 
     // Grid/list presentation, persisted and shared with the other poster
     // screens (see rememberViewMode). Phone path only; TV returns above.
-    val (viewMode, onViewModeChange) = rememberViewMode()
+    val (viewMode, applyViewModeChange) = rememberViewMode()
     // Round 86 sweep: Country shares Explore's 2/3-column choice.
-    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+    val (gridColumns, applyGridColumnsChange) = rememberGridColumns(
         section = GridSection.EXPLORE,
         sectionDefault = EXPLORE_DEFAULT_GRID_COLUMNS,
         wideColumns = DeviceUtils.getGridColumns(LocalContext.current)
     )
+
+    // Round 138, item 2: grid/list + 2/3 switches keep the first
+    // visible item instead of jumping to the top (see
+    // PosterLayoutScroll). The holder sits above the grid/list
+    // branch so neither lazy state is disposed by a toggle.
+    val layoutScroll = rememberPosterLayoutScroll(headerItems = 1)
+    val onViewModeChange: (ViewMode) -> Unit = { target ->
+        layoutScroll.switchViewMode(viewMode, target, applyViewModeChange)
+    }
+    val onGridColumnsChange: (Int) -> Unit = { target ->
+        layoutScroll.switchGridColumns(
+            viewMode, gridColumns, target, applyGridColumnsChange)
+    }
+    layoutScroll.RestoreEffect(viewMode, gridColumns)
+    // The loading/error branch replaces the grid/list; fresh
+    // results start at the top, as when the lazy states lived
+    // inside those branches and were disposed with them.
+    val layoutReset = (isLoading || errorMessage != null) && posters.isEmpty()
+    LaunchedEffect(layoutReset) { if (layoutReset) layoutScroll.reset() }
 
     // Round 49 (item 4): country posters had no long-press menu at all,
     // so a series here could not be followed (or favourited) without
@@ -450,7 +477,8 @@ fun CountryScreen(
                         onRefresh = { viewModel.refresh() },
                         onLoadMore = { viewModel.loadMorePosters() },
                         navController = navController,
-                        posterFavorites = posterFavorites
+                        posterFavorites = posterFavorites,
+                        listState = layoutScroll.listState
                     )
                 } else {
                     CountryPosterGrid(
@@ -466,7 +494,8 @@ fun CountryScreen(
                         onLoadMore = { viewModel.loadMorePosters() },
                         navController = navController,
                         posterFavorites = posterFavorites,
-                        gridColumns = gridColumns
+                        gridColumns = gridColumns,
+                        gridState = layoutScroll.gridState
                     )
                 }
             }
@@ -479,7 +508,7 @@ fun CountryLoadingScreen(header: @Composable () -> Unit = {}, columns: Int? = nu
     LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         item(key = "loading-title", span = { GridItemSpan(maxLineSpan) }) {
             Text(stringResource(R.string.loading_content), style = MaterialTheme.typography.headlineSmall,
@@ -508,7 +537,10 @@ fun CountryPosterGrid(
     navController: NavController? = null,
     header: @Composable () -> Unit = {},
     posterFavorites: PosterFavoriteState? = null,
-    gridColumns: Int? = null
+    gridColumns: Int? = null,
+    // Round 138, item 2: hoisted above the grid/list branch by
+    // the screen (PosterLayoutScroll) so a toggle keeps scroll.
+    gridState: LazyGridState = rememberLazyGridState()
 ) {
     val postersList = posters.distinctBy { "${it.type}:${it.id}" }
     val context = LocalContext.current
@@ -517,6 +549,7 @@ fun CountryPosterGrid(
     PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()) {
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         // Round 54, item 1: + navigation-bar clearance (bottomBarClearance).
@@ -525,7 +558,8 @@ fun CountryPosterGrid(
             bottom = 16.dp + bottomBarClearance()
         ),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Round 128, item 7: 16dp grid row gap.
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         itemsIndexed(postersList, key = { _, poster -> "${poster.type}:${poster.id}" }) { index, poster ->
@@ -615,7 +649,9 @@ fun CountryPosterList(
     onLoadMore: () -> Unit,
     navController: NavController? = null,
     header: @Composable () -> Unit = {},
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    // Round 138, item 2: see CountryPosterGrid.
+    listState: LazyListState = rememberLazyListState()
 ) {
     val postersList = posters.distinctBy { "${it.type}:${it.id}" }
     val context = LocalContext.current
@@ -623,6 +659,7 @@ fun CountryPosterList(
     PullToRefreshBox(isRefreshing = isLoading, onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             // Round 54, item 1: + navigation-bar clearance (bottomBarClearance).
             contentPadding = PaddingValues(
@@ -650,7 +687,19 @@ fun CountryPosterList(
                         }
                     },
                     faTitle = poster.faTitle, countries = poster.country,
-                    favoriteMenu = posterFavorites?.menuFor(poster)
+                    genres = poster.genres,
+                    favoriteMenu = posterFavorites?.menuFor(poster),
+                    showBookmarkBadge = true,
+                    durationProbeSources = if (poster.isMovie()) {
+                        poster.sources
+                    } else {
+                        emptyList()
+                    },
+                    durationProbeKey = if (poster.isMovie()) {
+                        "movie:${poster.id}"
+                    } else {
+                        null
+                    }
                 )
 
                 // Load more when we're near the end of the list
@@ -742,7 +791,8 @@ fun CountryModernCircularProgressIndicator() {
 @Composable
 fun CountryPosterItem(
     poster: Poster, onClick: () -> Unit,
-    favoriteMenu: PosterFavoriteMenu? = null
+    favoriteMenu: PosterFavoriteMenu? = null,
+    isFavorite: Boolean = false
 ) {
     CompactPosterCard(
         title = poster.title, image = poster.image, imdb = poster.imdb,
@@ -751,7 +801,9 @@ fun CountryPosterItem(
             if (poster.isMovie()) com.namaplay.app.R.string.card_movie
             else com.namaplay.app.R.string.card_series),
         onClick = onClick, focusKey = "country-${poster.id}-${poster.type}", faTitle = poster.faTitle,
-        favoriteMenu = favoriteMenu, countries = poster.country
+        favoriteMenu = favoriteMenu, countries = poster.country,
+        isFavorite = isFavorite,
+        showBookmarkBadge = true
     )
 }
 

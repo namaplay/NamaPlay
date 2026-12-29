@@ -2,6 +2,8 @@ package com.namaplay.app.utils
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
+import android.os.Build
 import java.util.Locale
 
 object LanguageUtils {
@@ -22,13 +24,55 @@ object LanguageUtils {
     @Volatile
     private var cachedLanguage: String? = null
 
+    /** Fresh-install language: Persian device -> fa, otherwise en. */
+    internal fun freshInstallLanguage(deviceLanguage: String?): String =
+        if (deviceLanguage.equals(LANGUAGE_FARSI, ignoreCase = true)) {
+            LANGUAGE_FARSI
+        } else {
+            LANGUAGE_ENGLISH
+        }
+
+    /** The device's own first language, unaffected by app wrapping. */
+    fun deviceLanguage(): String {
+        val config = Resources.getSystem().configuration
+        val language = if (Build.VERSION.SDK_INT >= 24) {
+            config.locales[0]?.language
+        } else {
+            @Suppress("DEPRECATION") config.locale?.language
+        }
+        return freshInstallLanguage(language)
+    }
+
     /**
-     * Returns the saved app language code ("en" or "fa"). Defaults to English.
+     * Returns the saved app language code ("en" or "fa").
+     * With no saved choice (fresh install) it follows the
+     * device language; a saved choice is never overridden.
      */
+    /**
+     * Resolve a raw stored value: only the exact "en"/"fa"
+     * strings count. Anything else — absent, a retired code,
+     * or a value an older/buggy writer stored under another
+     * type (reading it with getString would throw
+     * ClassCastException in attachBaseContext, before any UI
+     * exists to recover in) — falls back to the device
+     * language, exactly like a fresh install.
+     */
+    internal fun resolveSavedLanguage(
+        stored: Any?,
+        deviceLanguage: String
+    ): String = (stored as? String)
+        ?.takeIf { it == LANGUAGE_ENGLISH || it == LANGUAGE_FARSI }
+        ?: deviceLanguage
+
     fun getSavedLanguage(context: Context): String {
         cachedLanguage?.let { return it }
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val language = prefs.getString(KEY_LANGUAGE, LANGUAGE_ENGLISH) ?: LANGUAGE_ENGLISH
+        val stored = try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .all[KEY_LANGUAGE]
+        } catch (_: Exception) {
+            null
+        }
+        val language = resolveSavedLanguage(stored, deviceLanguage())
         cachedLanguage = language
         return language
     }
@@ -131,7 +175,14 @@ object LanguageUtils {
      * Returns true if the title is not in Farsi.
      */
     fun shouldDisplayTitle(title: String): Boolean {
-        // If it's Farsi text, don't display
-        return !isFarsiText(title)
+        // Round 135: same precision as the movie promo
+        // filter — a Latin title with a Persian parenthetical
+        // note ("Show (نسخه پرده‌ای)") displays; only a
+        // Persian title core is hidden.
+        val core = title
+            .replace(Regex("""\([^)]*\)"""), " ")
+            .replace(Regex("""\[[^\]]*]"""), " ")
+            .trim()
+        return core.isNotEmpty() && !isFarsiText(core)
     }
 }

@@ -21,13 +21,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,20 +66,16 @@ import com.namaplay.app.notifications.SeriesFollowTarget
 import com.namaplay.app.notifications.rememberSeriesFollowToggle
 import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
-import com.namaplay.app.ui.theme.GlassCard
 import com.namaplay.app.ui.theme.LargeCardCornerRadius
-import com.namaplay.app.ui.theme.LargeCardShape
-import com.namaplay.app.ui.theme.concentricInnerRadius
-import com.namaplay.app.ui.theme.LocalVisualStyle
-import com.namaplay.app.ui.theme.VisualStyle
-import com.namaplay.app.ui.theme.glassFill
 import com.namaplay.app.ui.theme.GlassDropdownMenu
 import com.namaplay.app.utils.CardCountryDisplay
+import com.namaplay.app.utils.CardDisplayLogic
 import com.namaplay.app.utils.CardDisplaySettings
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.TitleLanguage
+import com.namaplay.app.utils.formatYear
 import com.namaplay.app.utils.localizeDigits
 import androidx.compose.material.icons.filled.PlaylistRemove
 import androidx.compose.material.icons.filled.Delete
@@ -150,17 +144,18 @@ fun ContinueWatchingCard(
     // poster cards.
     remember(context) { CardDisplaySettings.ensureLoaded(context) }
     val countryDisplay = CardDisplaySettings.countryDisplay.value
+    val showCardYear = CardDisplaySettings.showYear.value
     val showCardType = CardDisplaySettings.showType.value
     val displayTitle = TitleLanguage.displayTitle(
         TitleLanguage.usePersianTitles(), entry.title, entry.faTitle
     )
-    // Round 11 — uniform title area, same rule as CompactPosterCard: the
-    // title reserves two compact bodySmall lines plus the one-time
-    // glyph allowance (35.4dp at fontScale 1.0, scaling with the font
-    // scale — see cardTitleReserveHeight), so one-line and two-line
-    // Continue Watching cards have identical height. No year row here, so
-    // no year spacer is added — the reserve is the title only.
-    val titleReserveHeight = cardTitleReserveHeight(MaterialTheme.typography.bodySmall)
+    // Round 128, item 2 — frameless like every grid card:
+    // poster edge-to-edge, title 6dp below it at the grid title
+    // style, resume pill under the title. No GlassCard
+    // fill/border/elevation or inset padding in any visual
+    // style. The title takes the same fixed compact
+    // two-line slot as the grid cards, so the resume pill sits
+    // at the same Y on every card in the row.
     val favoriteScope = rememberCoroutineScope()
     var menuOpen by remember(entry.key) { mutableStateOf(false) }
     var confirmRemove by remember(entry.key) { mutableStateOf(false) }
@@ -180,10 +175,14 @@ fun ContinueWatchingCard(
     val interaction = remember { MutableInteractionSource() }
     val pillInteraction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    // Round 47 cleanup: same poster-card geometry as CompactPosterCard
-    // (16dp card, 6dp inset, concentric 10dp poster) instead of the old
-    // non-concentric 12/5/8. Title reserve/info area unchanged.
-    val shape = LargeCardShape
+    // Frameless outline (CompactPosterCard's shape): modest
+    // uniform radius around meta line, poster, title and pill.
+    val shape = RoundedCornerShape(8.dp)
+    val metaStyle = MaterialTheme.typography.labelSmall.compactCardLineHeight()
+    val metaSlotLines = posterMetaSlotLines(showCardYear, countryDisplay)
+    val metaSlotHeight = cardTextSlotHeight(metaStyle, metaSlotLines)
+    val badgeFontSize = posterBadgeFontSizeSp(
+        10f, LocalDensity.current.fontScale).sp
 
     if (confirmRemove) {
         PlaybackDeleteDialog(
@@ -247,7 +246,7 @@ fun ContinueWatchingCard(
     }
 
     Box(modifier = modifier) {
-        GlassCard(
+        Column(
             modifier = (if (focusKey != null) Modifier.tvFocusItem(focusKey) else Modifier)
                 .fillMaxWidth()
                 .tvBringIntoViewOnFocus(margin = 4.dp, horizontalMargin = 0.dp)
@@ -302,19 +301,12 @@ fun ContinueWatchingCard(
                         menuOpen = true
                     }
                 ),
-            shape = shape,
-            colors = CardDefaults.cardColors(
-                containerColor = glassFill(MaterialTheme.colorScheme.surfaceVariant)
-            )
+            verticalArrangement = Arrangement.spacedBy(
+                PosterCardMetrics.posterTitleGap)
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
+            Box(
                     modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(concentricInnerRadius(LargeCardCornerRadius, 6.dp)))
-                        .background(if (LocalVisualStyle.current == VisualStyle.DEFAULT) MaterialTheme.colorScheme.surface else Color.Transparent)
+                        .clip(RoundedCornerShape(LargeCardCornerRadius))
                         // Round 80, item 4: poster tap opens details;
                         // long-press still opens the menu. The heart
                         // disc nested in the corner keeps its own tap.
@@ -352,7 +344,7 @@ fun ContinueWatchingCard(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color.Black.copy(alpha = 0.76f))
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
-                            color = Color.White, fontSize = 10.sp, maxLines = 1
+                            color = Color.White, fontSize = badgeFontSize, maxLines = 1
                         )
                     }
                     // Round 9, item 7: filled heart on the poster for
@@ -365,7 +357,7 @@ fun ContinueWatchingCard(
                     // minimumInteractiveComponentSize off, so the disc
                     // is exactly 32dp instead of a 48dp disc centred in
                     // the 32dp slot and clipped at the poster corner.
-                    if (isFavoriteEntry && !isTv) {
+                    if (false && isFavoriteEntry && !isTv) { // Round 135: no bookmark icon on posters
                         CompositionLocalProvider(
                             LocalMinimumInteractiveComponentSize provides Dp.Unspecified
                         ) {
@@ -382,33 +374,6 @@ fun ContinueWatchingCard(
                             }
                         }
                     }
-                    // Round 69, item 3 — production country chip,
-                    // top-end of the poster (the free corner: heart
-                    // top-start, type bottom-start, progress bottom).
-                    // This card has no year row and its title reserve
-                    // is uniform, so the country rides on the poster
-                    // like the grid card's rating chip instead of
-                    // growing the card. Old records without country
-                    // data show no chip (never a guess).
-                    if (entry.countries.isNotEmpty() &&
-                        countryDisplay != CardCountryDisplay.NONE
-                    ) {
-                        CardCountryLabel(
-                            countries = entry.countries,
-                            language = LanguageUtils.getSavedLanguage(context),
-                            color = Color.White,
-                            display = countryDisplay,
-                            // Round 70, item 1: bound the chip so a
-                            // long country name ellipsises inside it
-                            // instead of growing across the poster
-                            // into the heart disc opposite.
-                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                                .widthIn(max = 104.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.76f))
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
-                    }
                     if (entry.durationMs > 0L) {
                         // Round 47, item 5: modern inset pill (rounded
                         // caps, dark track) instead of the stock square
@@ -424,36 +389,73 @@ fun ContinueWatchingCard(
                 }
                 // Plain text on purpose: a copy-on-tap title would be a
                 // nested clickable and would swallow the long-press again.
-                // Uniform title area (round 11, same fix as
-                // CompactPosterCard): the title reserves exactly two
-                // bodySmall lines instead of taking only the lines it
-                // needs, so a one-line title no longer makes its card
-                // shorter than a two-line card. The progress bar (when
-                // present) sits on the poster, and the title is the last
-                // element — there is no year row here.
-                // Round 73, item 4 — explicit primary text colour,
-                // same fix as CompactPosterCard: inheriting the
-                // Card's default content colour put the title in the
-                // secondary onSurfaceVariant role, which a white
-                // font-colour pick softens to grey. onSurface is the
-                // pick's readable shade (exact white on dark
-                // DEFAULT/glass).
-                // Round 78, items 2 + 6: script-direction title in
-                // the uniform two-line reserve, same as
-                // CompactPosterCard (see CardTitleText.kt) — a
-                // Persian title in English UI wraps to two lines
-                // instead of ellipsising on one with its start
-                // clipped.
-                CardTitleReserve(reserveHeight = titleReserveHeight) { titleModifier ->
+                // Round 130: fixed compact TWO-line title slot (grid
+                // title style + compact line height), so the
+                // resume pill below is pinned at
+                // the same Y whatever the title length. Explicit
+                // onSurface (round 73) and script-direction title
+                // (round 78).
+                val cwTitleStyle = MaterialTheme.typography.bodyMedium
+                    .compactCardLineHeight()
+                CardTitleReserve(
+                    reserveHeight = cardTextSlotHeight(
+                        cwTitleStyle, CARD_TITLE_LINES)
+                ) { slotModifier ->
                     CardTitleText(
                         displayTitle,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = cwTitleStyle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        modifier = titleModifier
+                        maxLines = CARD_TITLE_LINES,
+                        modifier = slotModifier
                     )
                 }
+            // Year + country below title, like grid cards:
+            // year at the start, country at the far end of
+            // the same line. The slot is reserved from the
+            // display settings alone so posters align across
+            // the row; old records without year/country data
+            // show nothing for the missing fact.
+            if (metaSlotLines > 0) {
+                CardTextSlot(slotHeight = metaSlotHeight) { slotModifier ->
+                    val language = LanguageUtils.getSavedLanguage(context)
+                    val yearVisible = entry.year > 0 && showCardYear
+                    val countryVisible = entry.countries.isNotEmpty() &&
+                        countryDisplay != CardCountryDisplay.NONE
+                    if (yearVisible || countryVisible) {
+                        Row(
+                            modifier = slotModifier.fillMaxWidth()
+                                .padding(horizontal =
+                                    PosterCardMetrics.metaHorizontalInset),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (yearVisible) {
+                                Text(
+                                    formatYear(entry.year, language),
+                                    style = metaStyle,
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                            if (countryVisible) {
+                                if (yearVisible) {
+                                    Spacer(Modifier.width(
+                                        CardDisplayLogic.YEAR_COUNTRY_GAP_DP.dp))
+                                }
+                                CardCountryLabel(
+                                    countries = entry.countries,
+                                    language = language,
+                                    style = metaStyle,
+                                    display = countryDisplay,
+                                    alignEnd = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
                 // Round 80, item 3: ادامهٔ پخش plays directly —
                 // resume episode + saved position, no details page
                 // or dialog in between (same pill language as
@@ -506,7 +508,6 @@ fun ContinueWatchingCard(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold, maxLines = 1
                     )
-                }
             }
         }
         // Round 8: the long-press menu is glass too (translucent fill +

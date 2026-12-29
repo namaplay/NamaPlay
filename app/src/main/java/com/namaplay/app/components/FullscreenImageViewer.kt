@@ -62,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -73,8 +74,10 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import coil.Coil
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Scale
 import com.namaplay.app.R
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.ui.theme.GlassAlertDialog
@@ -85,6 +88,7 @@ import com.namaplay.app.ui.theme.CustomBackgroundLayer
 import com.namaplay.app.ui.theme.glassDialogColor
 import com.namaplay.app.utils.CacheUtils
 import com.namaplay.app.utils.CustomBackgroundSettings
+import com.namaplay.app.utils.DownloadImageKind
 import com.namaplay.app.utils.DownloadUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.PosterAmbientBlur
@@ -92,13 +96,14 @@ import com.namaplay.app.utils.PosterAmbientCache
 import com.namaplay.app.utils.PosterAmbientColor
 import com.namaplay.app.utils.PosterDownloadQuality
 import com.namaplay.app.utils.PosterSwipeDismiss
+import com.namaplay.app.utils.SourceSizeProbe
+import com.namaplay.app.utils.descriptiveAppUserAgent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.sign
 import com.namaplay.app.ui.theme.AppDialog
@@ -169,15 +174,56 @@ import com.namaplay.app.ui.theme.AppDialog
  * dialog. Copy puts the chosen quality's link on the clipboard;
  * share sends the chosen quality's image file (the existing share
  * mechanism — original quality shares the exact original bytes).
- * Identical files act directly with no picker; a failed probe shows
- * both rows without the unknown sizes, exactly like download.
+ * Identical files act directly with no picker; a failed probe
+ * shows both rows (round 138: with the honest unknown-size
+ * text), exactly like download.
+ *
+ * Round 132, items 3–4: the same viewer also shows a cast/crew
+ * person photo (person-header tap, [kind] = CAST_CREW, fed a
+ * bounded display thumbnail only on that explicit tap — the
+ * card/header themselves stay on the small shared thumbnail,
+ * and the original file is never a display URL). Every
+ * download/share/copy text then names تصویر دست‌اندرکاران /
+ * cast & crew image, never پوستر / poster: the short top-bar
+ * buttons (دانلود/کپی/اشتراک — Download/Copy link/Share) are
+ * already kind-neutral, and the enqueue toast, share-failure
+ * toast, quality-dialog titles, system download title,
+ * completion toast, share-chooser title and copy label/toast
+ * all branch on [kind] (DownloadUtils). Round 137: download/
+ * copy/share offer «حجم کمتر» ([smallerImageUrl], the shared
+ * thumbnail) vs «کیفیت بالاتر» ([largerImageUrl], a bounded
+ * 960px Wikimedia file or TVMaze's original_untouched — the
+ * one place an original may be fetched, only on that
+ * explicit choice, with both real sizes probed first). The
+ * fullscreen decode itself is sized to the screen (below), so
+ * the display file never decodes above screen size either.
+ *
+ * Round 138, item 1: the quality dialog shows the REAL size
+ * of BOTH options for download, copy and share alike. The
+ * old local HEAD-only probe sent no User-Agent (cast hosts
+ * Wikimedia/TVMaze 403 that) and ran the two probes one
+ * after another, so sizes silently vanished. Both options
+ * are now probed in parallel through SourceSizeProbe
+ * (HEAD, then bounded 1-byte Range), with the descriptive
+ * app UA for cast/crew hosts; a size that still cannot be
+ * derived reads honestly as «حجم نامشخص» / "Size unknown"
+ * instead of disappearing, and the size text is always LTR
+ * so "1.2 MB" never reorders inside the Persian dialog.
  */
 @Composable
 fun FullscreenImageViewer(
     imageUrl: String,
     title: String,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    kind: DownloadImageKind = DownloadImageKind.POSTER,
+    // Round 137 (cast/crew): bounded quality choices beside
+    // the shown display image — smaller thumbnail and higher
+    // (still bounded) variant. Null = poster behaviour
+    // (original derived from the thumbnail-cache URL).
+    smallerImageUrl: String? = null,
+    largerImageUrl: String? = null
 ) {
+    val isCastCrewImage = kind == DownloadImageKind.CAST_CREW
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
@@ -191,9 +237,12 @@ fun FullscreenImageViewer(
     // never present a fake choice — the action just runs on the
     // shown image. One shared probe + picker serves all three
     // actions; only the dialog title and the final action differ.
-    val originalImageUrl = remember(imageUrl) {
-        PosterDownloadQuality.originalUrlFor(imageUrl)
+    val originalImageUrl = remember(imageUrl, largerImageUrl) {
+        largerImageUrl?.takeIf { it.isNotBlank() }
+            ?: PosterDownloadQuality.originalUrlFor(imageUrl)
     }
+    val smallerQualityUrl = smallerImageUrl
+        ?.takeIf { it.isNotBlank() } ?: imageUrl
     var showQualityDialog by remember { mutableStateOf(false) }
     var qualityProbe by remember { mutableStateOf<QualityProbe>(QualityProbe.Probing) }
     var pendingAction by remember { mutableStateOf(PosterAction.DOWNLOAD) }
@@ -204,13 +253,20 @@ fun FullscreenImageViewer(
         val downloaded = DownloadUtils.downloadImage(
             context,
             url,
-            PosterDownloadQuality.downloadFileName(url, original)
+            PosterDownloadQuality.downloadFileName(url, original),
+            kind = kind
         )
         Toast.makeText(
             context,
             context.getString(
-                if (downloaded) R.string.image_downloading
-                else R.string.image_download_failed
+                when {
+                    downloaded && isCastCrewImage ->
+                        R.string.person_image_downloading
+                    downloaded -> R.string.image_downloading
+                    isCastCrewImage ->
+                        R.string.person_image_download_failed
+                    else -> R.string.image_download_failed
+                }
             ),
             Toast.LENGTH_SHORT
         ).show()
@@ -227,13 +283,20 @@ fun FullscreenImageViewer(
                 context,
                 url,
                 preferRawDownload = original,
-                fileName = PosterDownloadQuality.downloadFileName(url, original)
+                fileName = PosterDownloadQuality.downloadFileName(url, original),
+                kind = kind
             )
             isSharing = false
             if (!shared) {
                 Toast.makeText(
                     context,
-                    context.getString(R.string.image_share_failed),
+                    context.getString(
+                        if (isCastCrewImage) {
+                            R.string.person_image_share_failed
+                        } else {
+                            R.string.image_share_failed
+                        }
+                    ),
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -244,7 +307,8 @@ fun FullscreenImageViewer(
             PosterAction.DOWNLOAD -> downloadPoster(url, original)
             // Copy puts the chosen quality's link on the clipboard
             // (copyToClipboard toasts «پیوند کپی شد» itself).
-            PosterAction.COPY -> DownloadUtils.copyToClipboard(context, url)
+            PosterAction.COPY ->
+                DownloadUtils.copyToClipboard(context, url, kind)
             PosterAction.SHARE -> sharePoster(url, original)
         }
     }
@@ -260,11 +324,27 @@ fun FullscreenImageViewer(
         qualityProbe = QualityProbe.Probing
         showQualityDialog = true
         scope.launch {
-            val (originalBytes, thumbBytes) =
-                withContext(Dispatchers.IO) {
-                    probeContentLength(originalUrl) to
-                        probeContentLength(imageUrl)
+            // Round 138: both real sizes in parallel via
+            // SourceSizeProbe (HEAD + bounded Range fallback,
+            // cached, concurrency-bounded). Cast/crew hosts
+            // (Wikimedia/TVMaze) get the descriptive app UA
+            // they require; posters keep the default UA.
+            val probeUserAgent = if (isCastCrewImage) {
+                descriptiveAppUserAgent
+            } else {
+                null
+            }
+            val (originalBytes, thumbBytes) = coroutineScope {
+                val original = async {
+                    SourceSizeProbe.exactSize(originalUrl, probeUserAgent)
                 }
+                val smaller = async {
+                    SourceSizeProbe.exactSize(
+                        smallerQualityUrl, probeUserAgent
+                    )
+                }
+                original.await() to smaller.await()
+            }
             // Picker dismissed while probing: the user changed their
             // mind, so do not fire the action behind their back.
             if (!showQualityDialog) return@launch
@@ -312,11 +392,23 @@ fun FullscreenImageViewer(
     // extraction skipped); removing the image restores ambient.
     remember(context) { CustomBackgroundSettings.ensureLoaded(context) }
     val customBackgroundActive = CustomBackgroundSettings.isActive
-    LaunchedEffect(imageUrl, customBackgroundActive) {
+    // Low-volume audit: the ambient glow needs only a 96px
+    // decode, so extract it from the smaller variant when
+    // one exists (cast/crew: the 250px/120px thumbnail or
+    // TVMaze medium the header already put in Coil's disk
+    // cache — a guaranteed cache hit, zero new bytes).
+    // Extracting from the display URL instead raced the
+    // AsyncImage fetch of that same file at a different
+    // decode size, which could download the fullscreen
+    // file twice. Posters pass no smaller variant and keep
+    // extracting from the shown thumbnail, as before.
+    val ambientSourceUrl = smallerImageUrl
+        ?.takeIf { it.isNotBlank() } ?: imageUrl
+    LaunchedEffect(ambientSourceUrl, customBackgroundActive) {
         if (customBackgroundActive) return@LaunchedEffect
         if (ambientTones != null && ambientBitmap != null) return@LaunchedEffect
         val extracted = withContext(Dispatchers.Default) {
-            extractAmbient(context, imageUrl)
+            extractAmbient(context, ambientSourceUrl)
         }
         if (extracted != null) {
             extracted.tones?.let {
@@ -566,8 +658,35 @@ fun FullscreenImageViewer(
                         )
                 )
             }
+            // Round 132: explicit screen-sized decode (Fit,
+            // memory + disk cache on) instead of a bare URL —
+            // the bounded display file (cast/crew 330px JPEG /
+            // 500px converted / TVMaze medium, poster
+            // thumbnail) is never decoded above screen size
+            // just to fill the screen. Coil's disk cache
+            // stores that bounded file's bytes, keyed by its
+            // URL, so a reopen fetches nothing.
+            val viewerDensity = LocalDensity.current
+            val viewerConfig = LocalConfiguration.current
+            val viewerWidthPx = with(viewerDensity) {
+                viewerConfig.screenWidthDp.dp.roundToPx()
+            }
+            val viewerHeightPx = with(viewerDensity) {
+                viewerConfig.screenHeightDp.dp.roundToPx()
+            }
+            val viewerRequest = remember(
+                imageUrl, viewerWidthPx, viewerHeightPx
+            ) {
+                ImageRequest.Builder(context)
+                    .data(imageUrl)
+                    .size(viewerWidthPx, viewerHeightPx)
+                    .scale(Scale.FIT)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            }
             AsyncImage(
-                model = imageUrl,
+                model = viewerRequest,
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
@@ -707,11 +826,26 @@ fun FullscreenImageViewer(
                         stringResource(
                             when (pendingAction) {
                                 PosterAction.DOWNLOAD ->
-                                    R.string.select_download_quality
+                                    if (isCastCrewImage) {
+                                        R.string
+                                            .person_image_select_download_quality
+                                    } else {
+                                        R.string.select_download_quality
+                                    }
                                 PosterAction.SHARE ->
-                                    R.string.poster_select_share_quality
+                                    if (isCastCrewImage) {
+                                        R.string
+                                            .person_image_select_share_quality
+                                    } else {
+                                        R.string.poster_select_share_quality
+                                    }
                                 PosterAction.COPY ->
-                                    R.string.poster_select_copy_quality
+                                    if (isCastCrewImage) {
+                                        R.string
+                                            .person_image_select_copy_quality
+                                    } else {
+                                        R.string.poster_select_copy_quality
+                                    }
                             }
                         )
                     )
@@ -726,13 +860,24 @@ fun FullscreenImageViewer(
                             CircularProgressIndicator()
                         }
                         is QualityProbe.Options -> Column {
+                            // Round 138: an underivable size is
+                            // stated honestly, never hidden and
+                            // never invented.
+                            val unknownSizeText = stringResource(
+                                R.string.image_size_unknown
+                            )
                             QualityOptionRow(
                                 label = stringResource(
-                                    R.string.poster_quality_original
+                                    if (isCastCrewImage) {
+                                        R.string
+                                            .person_image_quality_higher
+                                    } else {
+                                        R.string.poster_quality_original
+                                    }
                                 ),
                                 sizeText = probe.originalBytes?.let {
                                     CacheUtils.formatSize(it, language)
-                                },
+                                } ?: unknownSizeText,
                                 onClick = {
                                     showQualityDialog = false
                                     performPosterAction(
@@ -749,12 +894,12 @@ fun FullscreenImageViewer(
                                 ),
                                 sizeText = probe.thumbBytes?.let {
                                     CacheUtils.formatSize(it, language)
-                                },
+                                } ?: unknownSizeText,
                                 onClick = {
                                     showQualityDialog = false
                                     performPosterAction(
                                         pendingAction,
-                                        imageUrl,
+                                        smallerQualityUrl,
                                         original = false
                                     )
                                 }
@@ -833,7 +978,7 @@ private fun PosterActionButton(
 @Composable
 private fun QualityOptionRow(
     label: String,
-    sizeText: String?,
+    sizeText: String,
     onClick: () -> Unit
 ) {
     Row(
@@ -846,40 +991,23 @@ private fun QualityOptionRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
+            maxLines = 1
         )
-        if (sizeText != null) {
-            Text(
-                text = sizeText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-private val probeClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
-}
-
-/**
- * Real file size of [url] via a HEAD request, or null when the server
- * does not answer with a Content-Length. Runs on the caller's IO
- * dispatcher.
- */
-private fun probeContentLength(url: String): Long? {
-    return try {
-        val request = Request.Builder().url(url).head().build()
-        probeClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            response.header("Content-Length")?.toLongOrNull()
-                ?.takeIf { it > 0 }
-        }
-    } catch (e: Exception) {
-        null
+        // Round 138: the size is always present (real bytes
+        // or the honest unknown text). It renders in the
+        // dialog's own direction: the Persian size
+        // («۱٫۲ مگابایت») reads number-then-unit in RTL order,
+        // the English one ("1.2 MB") in LTR order — forcing
+        // LTR would flip the Persian unit. Single line, so
+        // the longer Persian unit never makes the row taller.
+        Text(
+            text = sizeText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

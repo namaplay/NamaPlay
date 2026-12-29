@@ -19,6 +19,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -26,6 +29,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -42,6 +46,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
@@ -119,6 +124,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -143,6 +151,7 @@ import com.namaplay.app.downloads.refreshDownloadSource
 import com.namaplay.app.downloads.DownloadTrailerKind
 import com.namaplay.app.downloads.bidiIsolate
 import com.namaplay.app.downloads.downloadPosterPreviewUrl
+import com.namaplay.app.downloads.downloadQualityDisplayLabel
 import com.namaplay.app.downloads.downloadQualityLabel
 import com.namaplay.app.downloads.downloadShowsLiveSpeedEta
 import com.namaplay.app.downloads.downloadSizePairText
@@ -163,7 +172,11 @@ import com.namaplay.app.downloads.DownloadWatchedState
 import com.namaplay.app.downloads.DownloadManager
 import com.namaplay.app.downloads.DownloadStatus
 import com.namaplay.app.downloads.DownloadsSort
+import com.namaplay.app.downloads.DownloadStatusFilter
 import com.namaplay.app.downloads.DownloadsTab
+import com.namaplay.app.downloads.downloadIdsToPause
+import com.namaplay.app.downloads.downloadIdsToResume
+import com.namaplay.app.downloads.filterDownloadGroupsByStatus
 import com.namaplay.app.downloads.downloadDisplayPath
 import com.namaplay.app.downloads.downloadEffectiveSizeBytes
 import com.namaplay.app.downloads.downloadSourceLabel
@@ -199,6 +212,7 @@ import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.formatDisplayDateTime
 import com.namaplay.app.utils.localizeDigits
+import com.namaplay.app.utils.localizeTitleDigits
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -207,7 +221,7 @@ import com.namaplay.app.ui.theme.AppModalBottomSheet
 /**
  * Round 104 (Worker A) — pure decisions behind this screen's
  * tap/spacing/label rules, kept Android-free in this file so
- * they are unit-tested directly (DownloadsRound104WorkerATest).
+ * they are unit-tested directly (DownloadsDetailSheetToolbarTest).
  *
  * Gap between the toolbar's sort and multi-select discs, in dp.
  * Round 103 raised it 6 -> 10dp and the two discs still read
@@ -221,16 +235,95 @@ import com.namaplay.app.ui.theme.AppModalBottomSheet
 internal const val DownloadsToolbarDiscSpacingDp = 16
 
 /**
+ * Round 128: clear air between the bulk-controls row and the
+ * storage card below it — the bulk-controls bottom padding
+ * plus the list's top content padding. The screenshot showed
+ * the controls touching/overlapping the storage card's top
+ * edge (only 2 + 4dp before); 10 + 4 = 14dp of plain layout
+ * spacing, identical at every font size (the row's height is
+ * intrinsic and grows with the font, never fixed, so it
+ * cannot paint over the card) and in fa/en, light/dark and
+ * every visual style. Round 129 keeps the gap with the
+ * single filter/pause/resume row.
+ */
+internal const val DownloadsFilterStorageGapDp = 14
+
+/**
+ * Round 134, item 9: the storage card's two buttons
+ * (clear completed / open folder) share the download
+ * cards' compact 36dp height with a single-line
+ * auto-fit label, in fa and en alike. Before, they were
+ * the roomier wrapping button (38dp minimum, label
+ * allowed a second line), which made the whole storage
+ * card taller than its content needed — Jason asked
+ * for the buttons and the card shorter.
+ */
+internal const val DownloadsStorageButtonHeightDp = 36
+
+/** Which empty state the downloads list shows (round 128). */
+internal enum class DownloadsEmptyKind {
+    /** No downloads at all. */
+    NO_DOWNLOADS,
+
+    /** Downloads exist, but none in this tab. */
+    TAB_EMPTY,
+
+    /** A non-blank search query matched nothing. */
+    SEARCH_EMPTY,
+
+    /**
+     * Empty/blank query with a status filter active and
+     * nothing in that status — e.g. «تکمیل‌شده» with no
+     * completed download. Round 128: this used to fall into
+     * the search state and print «بارگیری‌ای با «» پیدا نشد»
+     * (empty quotes) with a «پاک کردن جستجو» button for a
+     * search that never happened.
+     */
+    FILTER_EMPTY
+}
+
+/**
+ * Round 128 empty-state decision. A non-blank query is the
+ * only search state (its hint quotes the query, so the
+ * query must really be there); an empty or whitespace-only
+ * query with a status filter is [DownloadsEmptyKind
+ * .FILTER_EMPTY], whose hint names the status instead and
+ * never quotes an empty query. With neither, an empty
+ * library is [DownloadsEmptyKind.NO_DOWNLOADS] and an empty
+ * tab subset is [DownloadsEmptyKind.TAB_EMPTY].
+ */
+internal fun downloadsEmptyKind(
+    downloadsEmpty: Boolean,
+    query: String,
+    statusFilter: DownloadStatusFilter
+): DownloadsEmptyKind = when {
+    query.isNotBlank() -> DownloadsEmptyKind.SEARCH_EMPTY
+    downloadsEmpty -> DownloadsEmptyKind.NO_DOWNLOADS
+    statusFilter != DownloadStatusFilter.ALL ->
+        DownloadsEmptyKind.FILTER_EMPTY
+    else -> DownloadsEmptyKind.TAB_EMPTY
+}
+
+/**
+ * «پاک کردن جستجو» / "Clear search" shows only for a real
+ * (non-blank) search — never for a status-filter-only or
+ * tab/library empty state (round 128).
+ */
+internal fun downloadsEmptyShowsClearSearch(
+    kind: DownloadsEmptyKind
+): Boolean = kind == DownloadsEmptyKind.SEARCH_EMPTY
+
+/**
  * What a tap / long-press on a download card (group header
  * or inner episode/file row) does. Round 107 swapped the
- * two gestures: tap = «اطلاعات دانلود», long-press =
+ * two gestures: tap = «اطلاعات بارگیری», long-press =
  * «نمایش جزئیات» (rounds 104/106 had them the other way).
  */
 internal enum class DownloadCardTapAction {
     /** «نمایش جزئیات» — the title's details page. */
     VIEW_DETAILS,
 
-    /** «اطلاعات دانلود» — this download's facts sheet. */
+    /** «اطلاعات بارگیری» — this download's facts sheet. */
     INFO_SHEET,
 
     /** Expand / collapse a multi-download card. */
@@ -245,7 +338,7 @@ internal enum class DownloadCardTapAction {
 
 /**
  * Round 107: tapping a download card (its title/group
- * header) opens «اطلاعات دانلود» — for a single-download
+ * header) opens «اطلاعات بارگیری» — for a single-download
  * card, that download's facts sheet. The sheet is
  * per-download, so a multi-download header has no one
  * sheet to open: its tap expands/collapses to the
@@ -278,7 +371,7 @@ internal fun downloadCardTapAction(
  * ([hasDetailsRoute] false also when there is nowhere
  * to navigate to), so it falls back gracefully instead
  * of doing nothing, keeping the pre-swap long-press:
- * a single card opens its «اطلاعات دانلود» sheet, a
+ * a single card opens its «اطلاعات بارگیری» sheet, a
  * multi card enters selection with the whole group
  * picked. Selection mode is unchanged exactly (single
  * toggles its pick, multi picks the whole group) and
@@ -300,7 +393,7 @@ internal fun downloadCardLongPressAction(
 /**
  * Round 107: tapping an INNER download card/row (one
  * episode / quality inside its title card) opens that
- * download's «اطلاعات دانلود» sheet — completed or not,
+ * download's «اطلاعات بارگیری» sheet — completed or not,
  * identified or not; playing stays on the row's own play
  * button (and ⋮), the poster still opens fullscreen.
  * Selection mode still toggles the pick and never opens
@@ -318,7 +411,7 @@ internal fun downloadInnerRowTapAction(
  * Round 107: long-pressing an INNER row opens the title
  * details page («نمایش جزئیات»). A download with no
  * catalogue identity has no details page to open, so
- * its long-press falls back to its «اطلاعات دانلود»
+ * its long-press falls back to its «اطلاعات بارگیری»
  * sheet (the pre-swap long-press) instead of doing
  * nothing. Selection mode still toggles the pick and
  * never navigates.
@@ -369,7 +462,7 @@ internal fun downloadGroupDetailsRoute(
 ): String? = items.firstNotNullOfOrNull { downloadDetailsRoute(it) }
 
 /**
- * Round 104: every label:value row of the «اطلاعات دانلود»
+ * Round 104: every label:value row of the «اطلاعات بارگیری»
  * sheet carries a colon — «وضعیت: تکمیل‌شده» /
  * "Status: Completed". The colon is attached to the label's
  * logical end, so bidi places it correctly in both
@@ -406,7 +499,7 @@ internal fun downloadsHeaderCollapsed(
     hasDownloads && hasDisplayed
 
 /**
- * Round 105: «اطلاعات دانلود» values align to the layout
+ * Round 105: «اطلاعات بارگیری» values align to the layout
  * START edge — the right edge in fa, the left in en — never
  * centred and never paragraph-relative: a Latin value (size,
  * quality, file name) inside the fa sheet used to resolve
@@ -456,22 +549,22 @@ internal const val DownloadCardActionHeightDp = 36
  * restore on scroll up / at the top (the Favourites rule;
  * phone only, empty states keep them), card actions are
  * one compact row in fa/en, an unnamed quality never
- * prints as «null», and «اطلاعات دانلود» values align to
+ * prints as «null», and «اطلاعات بارگیری» values align to
  * the start edge. Round 104: tapping a card header opens
  * the title details page («نمایش جزئیات») instead of the
  * play options (rows,
  * play buttons, overflow, poster fullscreen and selection
- * taps unchanged; long-press still «اطلاعات دانلود»), every
+ * taps unchanged; long-press still «اطلاعات بارگیری»), every
  * label:value row of that info sheet carries a colon, and
  * the sort / multi-select discs get clear 16dp spacing.
  * Round 106: an inner episode/quality row tap also opens
- * «نمایش جزئیات» (long-press stays «اطلاعات دانلود», poster
+ * «نمایش جزئیات» (long-press stays «اطلاعات بارگیری», poster
  * stays fullscreen), a retry after HTTP 404 refreshes the
  * link first (FreshDownloadLink), and the sort / multi-select
  * discs are smaller with no transparent ring in glass/neon.
  * Round 107 swaps tap and long-press (superseding the
  * round-104/106 gesture assignment above): tap opens
- * «اطلاعات دانلود» (a multi header expands to its rows,
+ * «اطلاعات بارگیری» (a multi header expands to its rows,
  * whose taps open their own sheets), long-press opens
  * «نمایش جزئیات» (no catalogue identity: single/inner
  * fall back to the info sheet, multi to select-group).
@@ -531,6 +624,7 @@ fun DownloadsScreen(navController: NavController?) {
     var tab by remember { mutableStateOf(DownloadsTab.ALL) }
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(StorageUtils.getDownloadsSort(context)) }
+    var statusFilter by remember { mutableStateOf(DownloadStatusFilter.ALL) }
     var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(context) {
         DownloadSettings.ensureLoaded(context)
@@ -617,12 +711,15 @@ fun DownloadsScreen(navController: NavController?) {
     BackHandler(enabled = selectionMode) { exitSelection() }
 
     val tabCounts = remember(downloads) { downloadsTabCounts(downloads) }
-    val displayedGroups = remember(downloads, tab, sort, query) {
-        filterDownloadGroupsBySearch(
-            sortDownloadGroups(
-                groupDownloads(filterDownloadsByTab(downloads, tab)), sort
+    val displayedGroups = remember(downloads, tab, sort, query, statusFilter) {
+        filterDownloadGroupsByStatus(
+            filterDownloadGroupsBySearch(
+                sortDownloadGroups(
+                    groupDownloads(filterDownloadsByTab(downloads, tab)), sort
+                ),
+                query
             ),
-            query
+            statusFilter
         )
     }
     val displayed = remember(displayedGroups) {
@@ -655,6 +752,7 @@ fun DownloadsScreen(navController: NavController?) {
         ) {
             tab = DownloadsTab.ALL
             query = ""
+            statusFilter = DownloadStatusFilter.ALL
             exitSelection()
         }
         var waitedMs = 0
@@ -802,7 +900,7 @@ fun DownloadsScreen(navController: NavController?) {
     }
 
     // Round 107: episode/file ROW tap (inside the card)
-    // opens that download's «اطلاعات دانلود» sheet — not
+    // opens that download's «اطلاعات بارگیری» sheet — not
     // «نمایش جزئیات» (long-press / ⋮) and not play options
     // (the row's play button). Selection mode is unchanged.
     fun onItemTap(item: DownloadItem) {
@@ -820,7 +918,7 @@ fun DownloadsScreen(navController: NavController?) {
     }
 
     // Round 107: card (title/group header) tap opens
-    // «اطلاعات دانلود» for a single-download card; a multi
+    // «اطلاعات بارگیری» for a single-download card; a multi
     // header expands/collapses to its rows (the sheet is
     // per-download — each row tap opens its own), exactly
     // like its chevron. See downloadCardTapAction;
@@ -853,7 +951,7 @@ fun DownloadsScreen(navController: NavController?) {
 
     // Round 107: inner-row long-press opens «نمایش جزئیات»;
     // with no catalogue identity it falls back to the
-    // «اطلاعات دانلود» sheet. Selection mode unchanged
+    // «اطلاعات بارگیری» sheet. Selection mode unchanged
     // (toggle the pick, never navigate).
     fun onItemLongPress(item: DownloadItem) {
         val route = downloadDetailsRoute(item)
@@ -880,7 +978,7 @@ fun DownloadsScreen(navController: NavController?) {
     // Round 107: group-header long-press opens
     // «نمایش جزئیات» (single and multi); with no catalogue
     // identity a single card falls back to its
-    // «اطلاعات دانلود» sheet and a multi card to
+    // «اطلاعات بارگیری» sheet and a multi card to
     // select-group. Selection mode unchanged (single
     // toggles its pick, multi picks the whole group).
     fun onGroupCardLongPress(group: DownloadGroup) {
@@ -972,6 +1070,22 @@ fun DownloadsScreen(navController: NavController?) {
                     else selectionMode = true
                 }
             )
+            DownloadsBulkControls(
+                canPauseAll = downloadIdsToPause(downloads).isNotEmpty(),
+                canResumeAll = downloadIdsToResume(downloads).isNotEmpty(),
+                statusFilter = statusFilter,
+                onPauseAll = {
+                    downloadIdsToPause(downloads).forEach { id ->
+                        DownloadManager.pause(context, id)
+                    }
+                },
+                onResumeAll = {
+                    downloadIdsToResume(downloads).forEach { id ->
+                        DownloadManager.resume(context, id)
+                    }
+                },
+                onStatusFilterChange = { statusFilter = it }
+            )
               }
             }
         }
@@ -992,9 +1106,12 @@ fun DownloadsScreen(navController: NavController?) {
             val emptyContent: @Composable () -> Unit = {
                 DownloadsEmptyState(
                     downloadsEmpty = downloads.isEmpty(),
-                    searching = query.isNotBlank(),
                     query = query,
-                    onClearSearch = { query = "" }
+                    statusFilter = statusFilter,
+                    onClearSearch = {
+                        query = ""
+                        statusFilter = DownloadStatusFilter.ALL
+                    }
                 )
             }
             LazyColumn(
@@ -1110,7 +1227,22 @@ fun DownloadsScreen(navController: NavController?) {
                 },
                 onPlayExternal = { player ->
                     playOptionsId = null
-                    if (!DownloadManager.playExternal(
+                    // Always shown, like the streaming options:
+                    // an absent player says so by name instead
+                    // of a generic failure.
+                    if (DownloadManager.installedPackage(
+                            context, player
+                        ) == null
+                    ) {
+                        Toast.makeText(
+                            context,
+                            context.getString(
+                                R.string.app_not_installed,
+                                player.displayName
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else if (!DownloadManager.playExternal(
                             context, item.id, player
                         )
                     ) {
@@ -1135,7 +1267,7 @@ fun DownloadsScreen(navController: NavController?) {
             title = { Text(stringResource(R.string.downloads_delete_title)) },
             text = {
                 Text(
-                    stringResource(R.string.downloads_delete_message, bidiIsolate(item.title)),
+                    stringResource(R.string.downloads_delete_message, bidiIsolate(item.title.localizeTitleDigits(language))),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1517,6 +1649,308 @@ private fun DownloadsToolbar(
     }
 }
 
+/**
+ * Round 127: «مکث همه» / «ادامهٔ همه» / status filter under the
+ * downloads search toolbar. Pause/resume act on the whole list
+ * (not just the visible tab/filter) and disable honestly when
+ * nothing matches.
+ *
+ * Round 128 (item 5): the six status labels were truncated —
+ * the filter button shared one fixed row three ways
+ * (`weight(1f)` + ellipsis), so «در حال بارگیری» /
+ * "Download status" / "Downloading" clipped in fa and en, worse
+ * at large font sizes; round 128 answered with a six-chip row.
+ * Round 129 reverts that to ONE row at Jason's request: the
+ * status-filter button (showing the selected option's full
+ * label, e.g. «همه» / «در حال بارگیری») beside «مکث همه» and
+ * «ادامهٔ همه». Tapping it opens the «وضعیت بارگیری» sheet
+ * with all six options in full, the selected one marked.
+ * Every button is intrinsic-width (single line, never
+ * ellipsised, height grows with the font) and the row scrolls
+ * horizontally when fa/en labels at large fonts do not fit —
+ * nothing truncates. Filtering itself is unchanged: picking
+ * an option applies that [DownloadStatusFilter] at once.
+ */
+@Composable
+private fun DownloadsBulkControls(
+    canPauseAll: Boolean,
+    canResumeAll: Boolean,
+    statusFilter: DownloadStatusFilter,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onStatusFilterChange: (DownloadStatusFilter) -> Unit
+) {
+    var showFilterSheet by remember { mutableStateOf(false) }
+    val statusFilterTitle = stringResource(
+        R.string.downloads_status_filter
+    )
+    val selectedFilterLabel = stringResource(
+        downloadsStatusFilterLabel(statusFilter)
+    )
+    // Round 129: ONE row — status filter, pause all, resume
+    // all. Intrinsic-width buttons in a horizontally scrolling
+    // row, so the full selected label («در حال بارگیری» /
+    // "Downloading") and «مکث همه» / «ادامهٔ همه» always show
+    // in fa/en at any font size; the row scrolls instead of
+    // ellipsising. Bottom 10dp (+ the list's 4dp top padding
+    // = DownloadsFilterStorageGapDp) keeps the round-128 gap
+    // above the storage card.
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        DownloadsBulkButton(
+            icon = Icons.Default.Sort,
+            label = selectedFilterLabel,
+            enabled = true,
+            selected = statusFilter != DownloadStatusFilter.ALL,
+            onClick = { showFilterSheet = true },
+            trailingIcon = Icons.Default.ExpandMore,
+            modifier = Modifier.semantics(mergeDescendants = true) {
+                contentDescription =
+                    "$statusFilterTitle: $selectedFilterLabel"
+            }
+        )
+        DownloadsBulkButton(
+            icon = Icons.Default.Pause,
+            label = stringResource(R.string.downloads_pause_all),
+            enabled = canPauseAll,
+            selected = false,
+            onClick = onPauseAll
+        )
+        DownloadsBulkButton(
+            icon = Icons.Default.PlayArrow,
+            label = stringResource(R.string.downloads_resume_all),
+            enabled = canResumeAll,
+            selected = false,
+            onClick = onResumeAll
+        )
+    }
+    if (showFilterSheet) {
+        DownloadsStatusFilterSheet(
+            statusFilter = statusFilter,
+            onDismiss = { showFilterSheet = false },
+            onStatusFilterChange = { option ->
+                onStatusFilterChange(option)
+                showFilterSheet = false
+            }
+        )
+    }
+}
+
+/**
+ * The «وضعیت بارگیری» / "Download status" sheet (round 129):
+ * all six options in full — «همه» / «در حال بارگیری» /
+ * «متوقف‌شده» / «در صف» / «تکمیل‌شده» / «شکست‌خورده» (All /
+ * Downloading / Paused / Queued / Completed / Failed) — never
+ * truncated: a label wraps rather than ellipsising at large
+ * fonts, and each row's height grows with it. The selected
+ * option is marked three ways (primary fill + stronger
+ * border, semibold primary label, filled check-circle) on
+ * the glass
+ * fill in light and dark alike, and announced as a selected
+ * radio option. Tapping an option applies it and closes.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DownloadsStatusFilterSheet(
+    statusFilter: DownloadStatusFilter,
+    onDismiss: () -> Unit,
+    onStatusFilterChange: (DownloadStatusFilter) -> Unit
+) {
+    AppModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true
+        ),
+        containerColor = glassDialogColor()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.downloads_status_filter
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+            DownloadStatusFilter.entries.forEach { option ->
+                val selected = option == statusFilter
+                val contentColor = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            if (selected) {
+                                MaterialTheme.colorScheme.primary
+                                    .copy(alpha = 0.18f)
+                            } else {
+                                glassFill(
+                                    MaterialTheme.colorScheme
+                                        .surfaceVariant
+                                )
+                            }
+                        )
+                        .border(
+                            if (selected) 1.5.dp else 1.dp,
+                            if (selected) {
+                                MaterialTheme.colorScheme.primary
+                                    .copy(alpha = 0.8f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = 0.15f)
+                            },
+                            RoundedCornerShape(16.dp)
+                        )
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                onStatusFilterChange(option)
+                            }
+                        )
+                        .tvFocusBorder(RoundedCornerShape(16.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        if (selected) {
+                            Icons.Default.CheckCircle
+                        } else {
+                            Icons.Default.RadioButtonUnchecked
+                        },
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            downloadsStatusFilterLabel(option)
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) {
+                            FontWeight.SemiBold
+                        } else {
+                            FontWeight.Normal
+                        },
+                        color = contentColor,
+                        // Full label, never truncated: wrap
+                        // instead of ellipsising at large fonts.
+                        maxLines = 2,
+                        overflow = TextOverflow.Visible,
+                        modifier = Modifier.weight(1f)
+                    )
+                    // Slice A: no second check at the row's
+                    // end — the filled check-circle beside
+                    // the label is the one selected mark.
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadsBulkButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingIcon: ImageVector? = null
+) {
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface
+            .copy(alpha = 0.38f)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = modifier.heightIn(min = 40.dp)
+            .clip(PillShape)
+            .background(
+                glassFill(MaterialTheme.colorScheme.surfaceVariant)
+            )
+            .border(
+                1.dp,
+                if (selected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                        .copy(alpha = 0.15f)
+                },
+                PillShape
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .tvFocusBorder(PillShape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        // Round 128/129: never ellipsise — the button is
+        // intrinsic width inside a scrolling row, so the full
+        // label fits in fa/en at any font size.
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) {
+                FontWeight.SemiBold
+            } else {
+                FontWeight.Normal
+            },
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible
+        )
+        if (trailingIcon != null) {
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                trailingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+private fun downloadsStatusFilterLabel(
+    filter: DownloadStatusFilter
+): Int = when (filter) {
+    DownloadStatusFilter.ALL -> R.string.downloads_filter_all
+    DownloadStatusFilter.DOWNLOADING ->
+        R.string.downloads_filter_downloading
+    DownloadStatusFilter.PAUSED -> R.string.downloads_filter_paused
+    DownloadStatusFilter.QUEUED -> R.string.downloads_filter_queued
+    DownloadStatusFilter.COMPLETED ->
+        R.string.downloads_filter_completed
+    DownloadStatusFilter.FAILED -> R.string.downloads_filter_failed
+}
+
 /** Sort disc + menu; filled while a non-default sort is active. */
 @Composable
 private fun DownloadsSortDisc(
@@ -1660,30 +2094,50 @@ private fun DownloadsIconAction(
     }
 }
 
-/** Empty / tab-empty / search-empty state, centred like Favourites. */
+/**
+ * Empty / tab-empty / search-empty / filter-empty state,
+ * centred like Favourites. Round 128: the kind comes from
+ * [downloadsEmptyKind] — a status filter with an empty
+ * query names the status («بارگیری‌ای با وضعیت «تکمیل‌شده»
+ * نیست.») instead of quoting an empty search, and
+ * «پاک کردن جستجو» shows only for a real search.
+ */
 @Composable
 private fun DownloadsEmptyState(
     downloadsEmpty: Boolean,
-    searching: Boolean,
     query: String,
+    statusFilter: DownloadStatusFilter,
     onClearSearch: () -> Unit
 ) {
+    val kind = downloadsEmptyKind(
+        downloadsEmpty = downloadsEmpty,
+        query = query,
+        statusFilter = statusFilter
+    )
     Column(
         modifier = Modifier.fillMaxWidth()
             .padding(top = 48.dp, start = 24.dp, end = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         SettingsIconDisc(
-            if (searching) Icons.Default.Search else Icons.Default.Download,
+            if (kind == DownloadsEmptyKind.SEARCH_EMPTY) {
+                Icons.Default.Search
+            } else {
+                Icons.Default.Download
+            },
             discSize = 56.dp, iconSize = 28.dp
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = stringResource(
-                when {
-                    searching -> R.string.downloads_search_empty_title
-                    downloadsEmpty -> R.string.downloads_empty_title
-                    else -> R.string.downloads_tab_empty_title
+                when (kind) {
+                    DownloadsEmptyKind.SEARCH_EMPTY,
+                    DownloadsEmptyKind.FILTER_EMPTY ->
+                        R.string.downloads_search_empty_title
+                    DownloadsEmptyKind.NO_DOWNLOADS ->
+                        R.string.downloads_empty_title
+                    DownloadsEmptyKind.TAB_EMPTY ->
+                        R.string.downloads_tab_empty_title
                 }
             ),
             style = MaterialTheme.typography.titleMedium,
@@ -1693,20 +2147,28 @@ private fun DownloadsEmptyState(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = when {
-                searching -> stringResource(
+            text = when (kind) {
+                // Only a non-blank query is ever quoted.
+                DownloadsEmptyKind.SEARCH_EMPTY -> stringResource(
                     R.string.downloads_search_empty_hint,
                     bidiIsolate(query)
                 )
-                downloadsEmpty ->
+                DownloadsEmptyKind.FILTER_EMPTY -> stringResource(
+                    R.string.downloads_filter_empty_hint,
+                    stringResource(
+                        downloadsStatusFilterLabel(statusFilter)
+                    )
+                )
+                DownloadsEmptyKind.NO_DOWNLOADS ->
                     stringResource(R.string.downloads_empty_hint)
-                else -> stringResource(R.string.downloads_tab_empty_hint)
+                DownloadsEmptyKind.TAB_EMPTY ->
+                    stringResource(R.string.downloads_tab_empty_hint)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        if (searching) {
+        if (downloadsEmptyShowsClearSearch(kind)) {
             Spacer(modifier = Modifier.height(8.dp))
             TextButton(
                 onClick = onClearSearch,
@@ -1777,8 +2239,10 @@ private fun StorageSummaryCard(
     ) {
         Column(
             // Round 114: compact — the round-113 card was too tall.
+            // Round 134, item 9: shorter still (8dp vertical,
+            // tighter spacers below, compact buttons).
             modifier = Modifier.padding(
-                horizontal = 14.dp, vertical = 10.dp
+                horizontal = 14.dp, vertical = 8.dp
             )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1801,11 +2265,13 @@ private fun StorageSummaryCard(
                         text = stringResource(
                             R.string.downloads_storage_downloaded,
                             isolatedDownloadSizeText(
-                                CacheUtils.formatSize(downloadedBytes, language)
+                                CacheUtils.formatSize(downloadedBytes, language),
+                                language
                             )
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                     Text(
                         text = " · ",
@@ -1826,7 +2292,7 @@ private fun StorageSummaryCard(
             if (volume != null) {
                 val (freeBytes, totalBytes) = volume
                 val usedBytes = storageUsedBytes(freeBytes, totalBytes)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 // Free space headline: label small, value large green.
                 Row(
                     verticalAlignment = Alignment.Bottom,
@@ -1834,7 +2300,8 @@ private fun StorageSummaryCard(
                 ) {
                     Text(
                         text = isolatedDownloadSizeText(
-                            CacheUtils.formatSize(freeBytes, language)
+                            CacheUtils.formatSize(freeBytes, language),
+                            language
                         ),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
@@ -1852,7 +2319,7 @@ private fun StorageSummaryCard(
                         maxLines = 1
                     )
                 }
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 // Used/total bar: green fill on a muted track,
                 // rounded caps, fills from the start edge (right
                 // in fa, left in en) like every other progress
@@ -1875,56 +2342,62 @@ private fun StorageSummaryCard(
                             .background(freeGreen)
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = stringResource(
                             R.string.downloads_storage_used,
                             isolatedDownloadSizeText(
-                                CacheUtils.formatSize(usedBytes, language)
+                                CacheUtils.formatSize(usedBytes, language),
+                                language
                             )
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1
                     )
                     Text(
                         text = stringResource(
                             R.string.downloads_storage_total,
                             isolatedDownloadSizeText(
-                                CacheUtils.formatSize(totalBytes, language)
+                                CacheUtils.formatSize(totalBytes, language),
+                                language
                             )
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             // Round 102: «پاک کردن تکمیل‌شده‌ها» truncated as
-            // «پاک کردن تکمیل...» at equal weight. The long
-            // label gets the wider share (1.4 : 1), both buttons
-            // share one height, and the label may wrap to a
-            // second line at large font scales instead of
-            // ellipsising.
+            // «پاک کردن تکمیل...» at equal weight, so the long
+            // label keeps the wider share (1.4 : 1).
+            // Round 134, item 9: both buttons are now the
+            // compact card-row button — one exact shorter
+            // height (DownloadsStorageButtonHeightDp) and a
+            // single-line auto-fit label that shrinks to fit
+            // its share in fa and en instead of wrapping to
+            // a second line and stretching the card.
             Row(
-                modifier = Modifier.height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DownloadActionButton(
                     label = stringResource(R.string.downloads_clear_completed),
                     icon = Icons.Default.Delete,
                     enabled = hasCompleted,
-                    maxLines = 2,
+                    compact = true,
                     onClick = onClearCompleted,
-                    modifier = Modifier.weight(1.4f).fillMaxHeight()
+                    modifier = Modifier.weight(1.4f)
                 )
                 DownloadActionButton(
                     label = stringResource(R.string.downloads_open_folder),
                     icon = Icons.Default.FolderOpen,
-                    maxLines = 2,
+                    compact = true,
                     onClick = onOpenFolder,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -1984,9 +2457,9 @@ private fun downloadShowsProgress(item: DownloadItem): Boolean =
 
 /**
  * Bytes / speed / ETA meta parts, each only when the engine
- * knows it. Round 103: every size/speed/clock token is
- * LTR-isolated (Persian digits, Latin unit — bare in an RTL
- * line they reversed), and the parts stay separate so the
+ * knows it. Every size/speed/clock token is isolated (RTL
+ * base for the Persian unit words, LTR for English — bare in
+ * an RTL line they reversed), and the parts stay separate so the
  * card row can put speed · ETA on its own line instead of
  * ellipsising the ETA («زمان…») off a single line, and the
  * details sheet can show the live parts on their own.
@@ -1999,12 +2472,13 @@ private fun downloadMetaParts(
     val metaParts = mutableListOf<String>()
     metaParts += downloadSizePairText(
         CacheUtils.formatSize(item.downloadedBytes, language),
-        item.totalBytes?.let { CacheUtils.formatSize(it, language) }
+        item.totalBytes?.let { CacheUtils.formatSize(it, language) },
+        language
     )
     if (item.status == DownloadStatus.DOWNLOADING) {
         item.speedBytesPerSecond?.takeIf { it > 0 }?.let { speed ->
             metaParts += downloadSpeedText(
-                CacheUtils.formatSize(speed, language)
+                CacheUtils.formatSize(speed, language), language
             )
         }
         item.etaSeconds?.takeIf { it > 0 }?.let { eta ->
@@ -2053,7 +2527,7 @@ private fun DownloadItemMenu(
     }
 
     GlassDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        // «اطلاعات دانلود» — the download's own facts sheet.
+        // «اطلاعات بارگیری» — the download's own facts sheet.
         menuItem(
             R.string.downloads_details, Icons.Default.Info,
             DownloadUiAction.DETAILS
@@ -2203,7 +2677,7 @@ private fun DownloadItemOverflow(
  * when [onClick] is given (a remote poster exists and selection
  * mode is off — see downloadPosterPreviewUrl) tapping the
  * poster opens it fullscreen instead of falling through to the
- * card's tap («اطلاعات دانلود», round 107); [onLongClick] keeps
+ * card's tap («اطلاعات بارگیری», round 107); [onLongClick] keeps
  * the card's long-press («نمایش جزئیات», or its fallback)
  * reachable on the poster.
  */
@@ -2312,7 +2786,7 @@ private data class DownloadActionSpec(
  * / Delete used to wrap to a second row in English
  * ("Cancel download" was the long label; the card/sheet
  * button now reads the short «لغو» / "Cancel", the ⋮ menu
- * keeps the full «لغو دانلود» / "Cancel download") — with
+ * keeps the full «لغو بارگیری» / "Cancel download") — with
  * auto-fit labels so a long fa label («اشتراک‌گذاری»,
  * «ادامهٔ پخش») shrinks a touch instead of truncating.
  * The details sheet passes [grid] for a tidy two-column
@@ -2549,14 +3023,14 @@ private fun DownloadsSelectionBar(
  * every download row plays / pauses / deletes separately, carries
  * its own watched progress + finished badge, and selects
  * individually. Round 107: tapping the card header opens
- * «اطلاعات دانلود» (single; a multi header expands/collapses
+ * «اطلاعات بارگیری» (single; a multi header expands/collapses
  * to its rows, like its chevron — see [downloadCardTapAction])
  * and long-pressing it opens the title details page
  * («نمایش جزئیات»; no-identity fallbacks in
  * [downloadCardLongPressAction]: info sheet for single,
  * select-group for multi), the poster still opens fullscreen
  * on tap (its long-press mirrors the header's), and an
- * episode/file row tap opens its «اطلاعات دانلود» while its
+ * episode/file row tap opens its «اطلاعات بارگیری» while its
  * long-press opens «نمایش جزئیات». Selection mode is
  * unchanged throughout.
  */
@@ -2582,14 +3056,17 @@ private fun DownloadGroupCard(
     val single = group.items.singleOrNull()
     val allSelected = selectionMode &&
         group.items.all { it.id in selectedIds }
-    val displayTitle = if (
+    // Display form only: a Persian title's digits render Persian
+    // («شکار ۲۰۱۲»), a Latin original stays untouched; the stored
+    // group/item titles (search, filenames) keep the raw text.
+    val displayTitle = (if (
         language == LanguageUtils.LANGUAGE_FARSI &&
         !group.faTitle.isNullOrBlank()
     ) {
         group.faTitle
     } else {
         group.title
-    }
+    }).localizeTitleDigits(language)
     val finishedWatched = group.items.count { watchedFor(it)?.finished == true }
     val subtitleParts = mutableListOf<String>()
     if (group.items.size > 1) {
@@ -2644,7 +3121,8 @@ private fun DownloadGroupCard(
         ).localizeDigits(language)
     }
     subtitleParts += isolatedDownloadSizeText(
-        CacheUtils.formatSize(group.totalSizeBytes, language)
+        CacheUtils.formatSize(group.totalSizeBytes, language),
+        language
     )
 
     Card(
@@ -2676,7 +3154,7 @@ private fun DownloadGroupCard(
                         interactionSource = headerInteraction,
                         indication = LocalIndication.current,
                         // Round 107: header tap =
-                        // «اطلاعات دانلود» (single) /
+                        // «اطلاعات بارگیری» (single) /
                         // expand-collapse (multi, like the
                         // chevron below); long-press =
                         // «نمایش جزئیات» (or its fallback).
@@ -2693,7 +3171,7 @@ private fun DownloadGroupCard(
                     contentDescription = displayTitle,
                     // Round 103/107: poster tap =
                     // fullscreen, never the card tap
-                    // («اطلاعات دانلود») or expand; in
+                    // («اطلاعات بارگیری») or expand; in
                     // selection mode (or with no remote
                     // poster) it falls through to the
                     // header tap instead. Poster
@@ -2708,7 +3186,7 @@ private fun DownloadGroupCard(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     CardTitleText(
-                        text = displayTitle.localizeDigits(language),
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -2811,7 +3289,7 @@ private fun downloadTrailerLabel(item: DownloadItem): String? {
  * One download inside its title card: episode / quality label,
  * status, progress, watched bar + finished badge, and its own
  * actions (play/resume/replay, share, folder, delete, …).
- * Round 107: row tap = «اطلاعات دانلود», row long-press =
+ * Round 107: row tap = «اطلاعات بارگیری», row long-press =
  * «نمایش جزئیات» (info-sheet fallback with no identity);
  * poster tap stays fullscreen, its long-press mirrors the
  * row's, and the play button / ⋮ are unchanged.
@@ -2837,17 +3315,25 @@ private fun DownloadItemRow(
         item.totalBytes == null
     val ref = item.catalogueRef
     val trailerLabel = downloadTrailerLabel(item)
-    val label = when {
+    // (label, labelIsTitle): a title fallback keeps a Latin
+    // original's digits untouched, every other label (season/
+    // episode, teaser/trailer, quality) localises fully in FA.
+    val (label, labelIsTitle) = when {
         group.isSeries && ref != null -> listOfNotNull(
             ref.seasonTitle?.takeIf { it.isNotBlank() },
             ref.episodeTitle?.takeIf { it.isNotBlank() }
-        ).joinToString(" · ").ifBlank { item.title }
+        ).joinToString(" · ").let { episodeLabel ->
+            if (episodeLabel.isBlank()) item.title to true
+            else episodeLabel to false
+        }
         // Round 102: a preview row is labelled teaser/trailer,
         // not with its quality text.
-        trailerLabel != null -> trailerLabel
+        trailerLabel != null -> trailerLabel to false
         // Round 105: an unnamed quality («null» / "Unknown"
         // from the API) is no label at all, never the word.
-        else -> downloadQualityLabel(item.quality) ?: item.title
+        else -> downloadQualityDisplayLabel(
+            item.quality, item.sourceUrl, language
+        )?.let { it to false } ?: (item.title to true)
     }
     val interaction = remember { MutableInteractionSource() }
     Column(
@@ -2887,16 +3373,20 @@ private fun DownloadItemRow(
                 posterLocalPath = item.posterLocalPath,
                 watched = watched,
                 modifier = Modifier.size(width = 36.dp, height = 54.dp),
-                contentDescription = item.title,
+                contentDescription = item.title.localizeTitleDigits(language),
                 onClick = downloadPosterPreviewUrl(
                     item.posterUrl, selectionMode
-                )?.let { url -> { onPosterTap(url, item.title) } },
+                )?.let { url -> { onPosterTap(url, item.title.localizeTitleDigits(language)) } },
                 onLongClick = onLongPress
             )
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = label.localizeDigits(language),
+                    text = if (labelIsTitle) {
+                        label.localizeTitleDigits(language)
+                    } else {
+                        label.localizeDigits(language)
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -2909,8 +3399,10 @@ private fun DownloadItemRow(
                 } else if (group.isSeries) {
                     // Round 105: episode card quality — absent
                     // when unnamed, never the literal «null».
-                    downloadQualityLabel(item.quality)?.let { quality ->
-                        lineParts += quality.localizeDigits(language)
+                    downloadQualityDisplayLabel(
+                        item.quality, item.sourceUrl, language
+                    )?.let { quality ->
+                        lineParts += quality
                     }
                 }
                 lineParts += if (showProgress &&
@@ -2940,15 +3432,18 @@ private fun DownloadItemRow(
                 // on their own line while downloading — on a
                 // single line the long Persian ETA phrase
                 // ellipsised to «زمان…». Neither line
-                // truncates; both wrap if they must.
+                // truncates; with the Persian unit words
+                // («۱٫۲ مگابایت بر ثانیه») each line auto-fits
+                // (shrinks a touch) instead of wrapping the
+                // card taller.
                 val metaParts = downloadMetaParts(item, language)
-                Text(
+                AutoFitSingleLineText(
                     text = joinDownloadMetaParts(metaParts.take(1)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (metaParts.size > 1) {
-                    Text(
+                    AutoFitSingleLineText(
                         text = joinDownloadMetaParts(
                             metaParts.drop(1)
                         ),
@@ -2998,7 +3493,7 @@ private fun DownloadItemRow(
 }
 
 /**
- * «اطلاعات دانلود» sheet (card/row tap, ⋮, or the
+ * «اطلاعات بارگیری» sheet (card/row tap, ⋮, or the
  * no-details long-press fallback): status, quality, size,
  * date added (and completed) — Jalali in fa, Gregorian
  * in en, through
@@ -3023,20 +3518,22 @@ private fun DownloadDetailsSheet(
         skipPartiallyExpanded = true
     )
     val statusText = downloadStatusText(item)
-    // Round 103: LTR-isolated — bare in the RTL fact column
-    // «۵.۸ MB / ۱۶.۶ MB» rendered reversed.
+    // Isolated (RTL base in fa, LTR in en) — bare in the RTL
+    // fact column the size pair rendered reversed (round 103).
     val sizeText = if (item.status == DownloadStatus.COMPLETED) {
         isolatedDownloadSizeText(
             CacheUtils.formatSize(
                 downloadEffectiveSizeBytes(item), language
-            )
+            ),
+            language
         )
     } else {
         downloadSizePairText(
             CacheUtils.formatSize(item.downloadedBytes, language),
             item.totalBytes?.let {
                 CacheUtils.formatSize(it, language)
-            }
+            },
+            language
         )
     }
     val trailerLabel = downloadTrailerLabel(item)
@@ -3070,11 +3567,11 @@ private fun DownloadDetailsSheet(
                     posterLocalPath = item.posterLocalPath,
                     watched = watched,
                     modifier = Modifier.size(width = 48.dp, height = 72.dp),
-                    contentDescription = item.title,
+                    contentDescription = item.title.localizeTitleDigits(language),
                     onClick = downloadPosterPreviewUrl(
                         item.posterUrl, selectionMode = false
                     )?.let { url ->
-                        { onPosterTap(url, item.title) }
+                        { onPosterTap(url, item.title.localizeTitleDigits(language)) }
                     }
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -3085,7 +3582,7 @@ private fun DownloadDetailsSheet(
                         color = MaterialTheme.colorScheme.primary
                     )
                     CardTitleText(
-                        text = item.title.localizeDigits(language),
+                        text = item.title.localizeTitleDigits(language),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -3127,7 +3624,7 @@ private fun DownloadDetailsSheet(
                     )
                     if (downloadShowsLiveSpeedEta(item)) {
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text(
+                        AutoFitSingleLineText(
                             text = joinDownloadMetaParts(
                                 downloadMetaParts(item, language)
                                     .drop(1)
@@ -3201,7 +3698,9 @@ private fun DownloadDetailsSheet(
             } else {
                 // Round 105: no quality fact at all when the
                 // quality is unnamed («null» / "Unknown").
-                downloadQualityLabel(item.quality)?.let { quality ->
+                downloadQualityDisplayLabel(
+                    item.quality, item.sourceUrl, language
+                )?.let { quality ->
                     facts += DownloadDetailFact(
                         label = stringResource(
                             R.string.downloads_detail_quality
@@ -3486,8 +3985,9 @@ private fun DownloadActionButton(
 
 /**
  * Play options for a downloaded file: NamaPlay's player first
- * (resumes/syncs watched state), then only the external players
- * actually installed (VLC / MX / KM) — never a fake entry.
+ * (resumes/syncs watched state), then every external player
+ * (VLC / MX / KM) always shown — tapping an absent one toasts
+ * app_not_installed, exactly like the streaming options.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -3504,9 +4004,7 @@ private fun DownloadPlayOptionsSheet(
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true
     )
-    val externalPlayers = remember(item.id) {
-        DownloadManager.installedExternalPlayers(context)
-    }
+    val externalPlayers = DownloadManager.ExternalPlayer.entries
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -3533,11 +4031,11 @@ private fun DownloadPlayOptionsSheet(
                     posterLocalPath = item.posterLocalPath,
                     watched = watched,
                     modifier = Modifier.size(width = 40.dp, height = 60.dp),
-                    contentDescription = item.title,
+                    contentDescription = item.title.localizeTitleDigits(language),
                     onClick = downloadPosterPreviewUrl(
                         item.posterUrl, selectionMode = false
                     )?.let { url ->
-                        { onPosterTap(url, item.title) }
+                        { onPosterTap(url, item.title.localizeTitleDigits(language)) }
                     }
                 )
                 Spacer(modifier = Modifier.width(12.dp))
@@ -3550,7 +4048,7 @@ private fun DownloadPlayOptionsSheet(
                         color = MaterialTheme.colorScheme.primary
                     )
                     CardTitleText(
-                        text = item.title.localizeDigits(language),
+                        text = item.title.localizeTitleDigits(language),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -3559,8 +4057,9 @@ private fun DownloadPlayOptionsSheet(
                     // Trailer/teaser label, not a quality
                     // (round 102); real qualities as before.
                     val subtitle = downloadTrailerLabel(item)
-                        ?: downloadQualityLabel(item.quality)
-                            ?.localizeDigits(language)
+                        ?: downloadQualityDisplayLabel(
+                            item.quality, item.sourceUrl, language
+                        )
                     subtitle?.let {
                         Text(
                             text = it,

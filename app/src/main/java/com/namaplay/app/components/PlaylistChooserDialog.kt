@@ -33,7 +33,9 @@ import com.namaplay.app.R
 import com.namaplay.app.data.model.FavoriteGroup
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
+import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.StorageUtils
+import com.namaplay.app.utils.localizeTitleDigits
 import com.namaplay.app.ui.theme.PillShape
 import java.util.UUID
 import androidx.compose.foundation.layout.size
@@ -115,7 +117,14 @@ fun PlaylistChooserDialog(
                                 Icon(Icons.Default.PlaylistPlay, contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(start = 4.dp).size(18.dp))
-                                Text(group.name, modifier = Modifier.padding(start = 8.dp))
+                                Text(
+                                    group.name.localizeTitleDigits(
+                                        LanguageUtils.getSavedLanguage(
+                                            LocalContext.current
+                                        )
+                                    ),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
                             }
                         }
                     }

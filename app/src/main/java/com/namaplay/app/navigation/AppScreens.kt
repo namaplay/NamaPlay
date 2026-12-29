@@ -185,6 +185,18 @@ sealed class AppScreens(
         showBottomBar = true
     )
 
+    // Round 130: person results, opened by tapping a cast/crew
+    // card on a details page. The same dedicated filtered-grid
+    // screen type as genre results (title + back, Movies/Series
+    // tabs, sorts) — NOT Explore. The name travels percent-
+    // encoded in the route (see PersonResults.kt); the bottom
+    // bar stays overlaid, exactly like genre results.
+    data object PersonResults : AppScreens(
+        route = "person/{kind}/{isSeries}/{name}",
+        resourceId = R.string.cast_crew_label,
+        showBottomBar = true
+    )
+
     companion object {
         // Bottom bar (phone) and sidebar (TV) share the same five
         // sections: Home, Discover, Favorites, Downloads (round 100,
@@ -201,7 +213,7 @@ sealed class AppScreens(
             Splash, Home, Discover, Movies, Series, Search, LiveTv,
             Downloads, Settings, SingleMovie, SingleSeries, Favorites,
             ThemeSettings, PlayerSettings, ServerSettings, FontSettings,
-            FollowedSeries, Country, GenreResults
+            FollowedSeries, Country, GenreResults, PersonResults
         ) }
 
         /** The screen declaring [route], or null for an unknown route.
@@ -230,7 +242,7 @@ sealed class AppScreens(
             Home.route, Discover.route, Favorites.route, Downloads.route,
             Settings.route,
             Movies.route, Series.route, LiveTv.route, Search.route,
-            GenreResults.route -> true
+            GenreResults.route, PersonResults.route -> true
             else -> false
         }
 
@@ -393,12 +405,34 @@ sealed class AppScreens(
          * root with its state intact. With no tab ancestor
          * (cold/deep entry) navigate fresh with no save/restore,
          * so no sub-stack can ever be resurrected.
+         *
+         * The anchor the switch pops up to is no longer Home
+         * by name: the app opens on the first section of the
+         * user's bottom-bar / sidebar order (BottomBarLogic
+         * .startupRoute), so the anchor is the bottom-most
+         * section in the actual back stack — the startup
+         * section this session landed on. Reading it from the
+         * stack (never from the current order) is what keeps
+         * a mid-session reorder, bottom-bar reset or backup
+         * import from moving the anchor under a live stack,
+         * and a process-death restore keeps the anchor its
+         * restored stack started with; the new first section
+         * takes over on the next launch. The anchor itself
+         * never restores a saved stack (popping to it IS
+         * landing on it — the old Home rule, generalised);
+         * every other section restores exactly as before.
+         * With the default order the anchor is Home and every
+         * plan is identical to the pre-startup-section one.
          */
         data class SectionNavigationPlan(
             val popToRoute: String? = null,
             val navigateRoute: String? = null,
             val restoreState: Boolean = false,
-            val saveState: Boolean = false
+            val saveState: Boolean = false,
+            /** The startup-section anchor to pop up to, or null
+             * when the stack holds no section yet (cold/deep
+             * entry: navigate fresh, pop nothing). */
+            val popUpToRoute: String? = null
         )
 
         fun sectionNavigationPlan(
@@ -408,11 +442,16 @@ sealed class AppScreens(
         ): SectionNavigationPlan {
             if (currentRoute == targetRoute) return SectionNavigationPlan()
             val tabRoutes = screens.map { it.route }.toSet()
+            // The session's startup section: the bottom-most
+            // section in the stack (see above). Null only when
+            // no section has been entered yet.
+            val anchor = backStackRoutes.firstOrNull { it in tabRoutes }
             if (currentRoute in tabRoutes || currentRoute == null) {
                 return SectionNavigationPlan(
                     navigateRoute = targetRoute,
-                    restoreState = targetRoute != Home.route,
-                    saveState = true
+                    restoreState = anchor != null && targetRoute != anchor,
+                    saveState = anchor != null,
+                    popUpToRoute = anchor
                 )
             }
             val ancestor = backStackRoutes.dropLast(1)
@@ -423,8 +462,9 @@ sealed class AppScreens(
                 ancestor != null -> SectionNavigationPlan(
                     popToRoute = ancestor,
                     navigateRoute = targetRoute,
-                    restoreState = targetRoute != Home.route,
-                    saveState = true
+                    restoreState = targetRoute != anchor,
+                    saveState = true,
+                    popUpToRoute = anchor
                 )
                 else -> SectionNavigationPlan(navigateRoute = targetRoute)
             }
@@ -446,7 +486,15 @@ sealed class AppScreens(
                 navController.navigate(route) {
                     launchSingleTop = true
                     restoreState = plan.restoreState
-                    popUpTo(Home.route) { saveState = plan.saveState }
+                    // Pop up to this session's startup section
+                    // (the plan's anchor), never a hard-coded
+                    // Home that may not be in the stack at all
+                    // when another section is first in the
+                    // user's order. No anchor (cold/deep entry)
+                    // pops nothing.
+                    plan.popUpToRoute?.let { anchor ->
+                        popUpTo(anchor) { saveState = plan.saveState }
+                    }
                 }
             }
         }

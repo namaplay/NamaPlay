@@ -23,6 +23,7 @@ import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.localizeDigits
+import com.namaplay.app.utils.localizeTitleDigits
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.TimeUnit
 
@@ -189,7 +190,7 @@ object NewEpisodeNotifications {
             TitleLanguage.isPersianTitlesEnabled(appContext),
             followed.title,
             followed.faTitle
-        ).ifBlank { followed.title }
+        ).ifBlank { followed.title.localizeTitleDigits(language) }
 
         val body = when {
             newCount > 1 -> localizedContext.getString(
@@ -226,7 +227,7 @@ object NewEpisodeNotifications {
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_new_episode)
-            .setContentTitle(displayTitle.localizeDigits(language))
+            .setContentTitle(displayTitle)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(pendingIntent)

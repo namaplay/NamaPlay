@@ -51,6 +51,7 @@ import com.namaplay.app.data.model.Series
 import com.namaplay.app.data.model.SeriesLinkSelection
 import com.namaplay.app.data.model.Source
 import com.namaplay.app.ui.series.SeasonsViewModel
+import com.namaplay.app.utils.rememberEpisodeProbePrefetch
 import com.namaplay.app.ui.theme.glassBorder
 import com.namaplay.app.ui.theme.glassDialogColor
 import com.namaplay.app.ui.theme.glassFill
@@ -220,6 +221,8 @@ fun MovieLinksBottomSheet(
     mode: LinksSheetMode,
     history: PlaybackRecord? = null,
     trailerHistory: PlaybackRecord? = null,
+    // Movie cards show no film duration (header only); the
+    // teaser card resolves its own inside the section.
     onSourceClick: (Source) -> Unit,
     onDownloadSources: (List<Source>) -> Unit,
     onDismissRequest: () -> Unit
@@ -267,7 +270,8 @@ fun MovieLinksBottomSheet(
                     showTitle = false,
                     showDownloadAll = mode == LinksSheetMode.Download,
                     history = history,
-                    trailerHistory = trailerHistory
+                    trailerHistory = trailerHistory,
+                    downloadOverlay = mode == LinksSheetMode.Download
                 )
             }
         }
@@ -293,6 +297,10 @@ fun SeriesLinksBottomSheet(
     onRetry: () -> Unit,
     onDismissRequest: () -> Unit
 ) {
+    // Pre-read the first rows' exact sizes/durations at
+    // background priority, so scrolling lands on answers;
+    // visible rows queue ahead of it (ProbePriority).
+    rememberEpisodeProbePrefetch(episodeRows, selection.quality)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     // Round 39, bug 4 made this sheet opaque: at the then 0.78 glass
@@ -349,6 +357,10 @@ fun SeriesLinksBottomSheet(
                         onQualitySelected = onQualitySelected,
                         onCopyLinks = onCopyLinks,
                         onDownloadClick = onDownloadClick,
+                        posterUrl = series.image,
+                        seriesId = series.id,
+                        seriesTitle = series.title,
+                        seriesFaTitle = series.faTitle,
                         mode = mode
                     )
                 }
@@ -362,16 +374,21 @@ fun SeriesLinksBottomSheet(
                         val episodeId = EpisodeId(selectedSeason.id, episode.id)
                         SeriesEpisodeRow(
                             episode = episode,
+                            // Series poster for the row
+                            // thumbnail (the episode rows have
+                            // no still of their own).
+                            posterUrl = series.image,
                             focusKey = "sheet-episode-${selectedSeason.id}-${episode.id}-$index",
                             episodeIndex = index,
                             selectedQuality = selection.quality,
                             history = episodeHistory[episodeId],
                             legacyStarted = episodeId in startedEpisodeIds,
                             // The card-body tap follows the mode that
-                            // opened the sheet; the row's own icons are
-                            // mode-gated (Round 34: Download mode shows
-                            // copy + download only, Watch mode shows the
-                            // play triangle only).
+                            // opened the sheet; the row's own actions
+                            // are mode-gated (Download mode: copy
+                            // beside the outer poster, which is
+                            // itself the download button; Watch
+                            // mode: poster with play overlay only).
                             onPlay = { chosen ->
                                 if (mode == LinksSheetMode.Download) onDownloadClick(selectedSeason, chosen)
                                 else onEpisodeClick(selectedSeason, chosen)

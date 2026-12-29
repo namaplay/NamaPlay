@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +68,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.namaplay.app.R
+import com.namaplay.app.components.BookmarkBadge
+import com.namaplay.app.components.PosterFavoriteState
+import com.namaplay.app.components.rememberPosterFavorites
 import com.namaplay.app.components.settingsFocusBorder
 import com.namaplay.app.components.tvFocusBorder
 import com.namaplay.app.navigation.tvFocusItem
@@ -85,6 +89,7 @@ import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.TitleLanguage
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -125,9 +130,10 @@ private fun Modifier.bannerImageParallax(pagerState: PagerState, page: Int): Mod
     graphicsLayer {
         val offset = ((pagerState.currentPage - page) +
             pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
-        scaleX = 1.08f
-        scaleY = 1.08f
-        translationX = offset * 18.dp.toPx()
+        // Round 135: no parallax crop — backdrop complete.
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
     }
 
 /** Round 59, item 4: title/meta sink slightly as their page
@@ -145,7 +151,7 @@ private fun Modifier.bannerTextTransform(pagerState: PagerState, page: Int): Mod
 /**
  * Round 81, item 5 — phone carousel geometry, pure values so the
  * wider/modern proportions are unit-testable
- * (HomeBannerRound81Test).
+ * (HomeBannerTest).
  *
  * The banner sits inside the Explore grid, whose content padding
  * is already 16dp; the pager's own 16dp content padding stacked
@@ -163,10 +169,26 @@ private fun Modifier.bannerTextTransform(pagerState: PagerState, page: Int): Mod
  * unchanged.
  */
 internal object HomeBannerGeometry {
-    const val PHONE_PADDING_DP = 10
-    const val PHONE_HEIGHT_DP = 272
-    const val PHONE_PAGE_SPACING_DP = 6
+    // Round 136: the fixed 380dp box + Fit letterboxed every
+    // slide (landscape covers got black bands top/bottom,
+    // portrait posters pillarboxed at the sides — Jason's
+    // screenshots). Like the reference hero, the phone card
+    // height follows the screen width and draws the POSTER
+    // with Crop anchored to the top, so the image always
+    // fills the card — no black bands at any aspect ratio,
+    // heads stay, only the gradient/title/button-covered
+    // bottom strip crops.
+    // Round 138, item 3: height reduced ~10% from round 136's
+    // 1.15x width to 1.035x (1.15 x 0.90), clamp likewise
+    // 345..520 -> 311..468. Crop + TopCenter unchanged, so
+    // the shorter card still fills edge to edge.
+    const val PHONE_PADDING_DP = 0
+    const val PHONE_PAGE_SPACING_DP = 8
     const val CORNER_RADIUS_DP = 28
+
+    /** Phone card height for a [screenWidthDp]-wide screen. */
+    fun phoneHeightDp(screenWidthDp: Int): Int =
+        (screenWidthDp * 1.035f).roundToInt().coerceIn(311, 468)
 
     /** Neighbour peek past the pager padding, dp. */
     val peekDp: Int get() = PHONE_PADDING_DP - PHONE_PAGE_SPACING_DP
@@ -216,6 +238,7 @@ private fun BannerIndicators(pagerState: PagerState, count: Int, wrap: Boolean) 
 @Composable
 fun HomeBanner(navController: NavController?, viewModel: HomeBannerViewModel = viewModel(),
     typeFilter: String? = null) {
+    val posterFavorites = rememberPosterFavorites()
     val context = LocalContext.current
     val isTv = remember(context) { DeviceUtils.isTv(context) }
     // Round 71, item 7: user can hide the Explore carousel in
@@ -241,7 +264,17 @@ fun HomeBanner(navController: NavController?, viewModel: HomeBannerViewModel = v
         // HomeBannerGeometry. The old isTv branches here were dead
         // code since the TvHomeBanner split.
         val bannerPadding = HomeBannerGeometry.PHONE_PADDING_DP.dp
-        val bannerHeight = HomeBannerGeometry.PHONE_HEIGHT_DP.dp
+        // Round 136 (gemini-helium review): on wide screens
+        // (tablet/landscape) a portrait poster in a capped
+        // tall box crops severely — use the wide cover with
+        // a banner height instead.
+        val screenWidthDp = LocalConfiguration.current.screenWidthDp
+        val wideBanner = screenWidthDp >= 600
+        val bannerHeight = if (wideBanner) {
+            (screenWidthDp * 0.5f).roundToInt().coerceIn(300, 520).dp
+        } else {
+            HomeBannerGeometry.phoneHeightDp(screenWidthDp).dp
+        }
         when {
             viewModel.isLoading && slides.isEmpty() -> BannerShimmer(
                 bannerHeight, bannerPadding,
@@ -317,8 +350,17 @@ fun HomeBanner(navController: NavController?, viewModel: HomeBannerViewModel = v
                         Box(modifier = Modifier.fillMaxSize()
                             .bannerPageTransform(pagerState, page)
                             .clip(shape).glassBorder(shape)) {
-                            AsyncImage(model = slide.backdrop, contentDescription = null,
+                            // Round 136: poster (not the mixed-aspect
+                            // cover), Crop anchored top — fills the
+                            // card at every aspect ratio, heads stay,
+                            // only the gradient-covered bottom crops.
+                            AsyncImage(
+                                model = if (wideBanner) slide.backdrop
+                                    else slide.poster,
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
+                                alignment = if (wideBanner) Alignment.Center
+                                    else Alignment.TopCenter,
                                 modifier = Modifier.fillMaxSize()
                                     .bannerImageParallax(pagerState, page)
                                     .background(glassFill(MaterialTheme.colorScheme.surfaceVariant)))
@@ -332,10 +374,15 @@ fun HomeBanner(navController: NavController?, viewModel: HomeBannerViewModel = v
                             // over a photo, not a glass highlight.
                             Box(Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
-                                    0f to Color.Black.copy(alpha = 0.06f),
-                                    0.55f to Color.Black.copy(alpha = 0.32f),
-                                    1f to Color.Black.copy(alpha = 0.88f)
+                                    0f to MaterialTheme.colorScheme.background.copy(alpha = 0.05f),
+                                    0.55f to MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                                    1f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
                                 )))
+                            BannerBookmarkBadge(
+                                slide, posterFavorites,
+                                Modifier.align(Alignment.TopStart)
+                                    .padding(12.dp)
+                            )
                             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                                 .bannerTextTransform(pagerState, page)
                                 .padding(horizontal = 20.dp, vertical = 18.dp)) {
@@ -441,9 +488,24 @@ fun HomeBanner(navController: NavController?, viewModel: HomeBannerViewModel = v
     }
 }
 
+/** Bookmark mark on a banner slide, only when bookmarked. */
+@Composable
+private fun BannerBookmarkBadge(
+    slide: HomeSlide,
+    posterFavorites: PosterFavoriteState,
+    modifier: Modifier = Modifier
+) {
+    val bookmarked = when (slide) {
+        is HomeSlide.MovieSlide -> posterFavorites.isFavorite(slide.movie)
+        is HomeSlide.SeriesSlide -> posterFavorites.isFavorite(slide.series)
+    }
+    if (bookmarked) BookmarkBadge(modifier)
+}
+
 /** Decorative TV carousel: it never enters the D-pad focus tree. */
 @Composable
 private fun TvHomeBanner(viewModel: HomeBannerViewModel, slides: List<HomeSlide>) {
+    val posterFavorites = rememberPosterFavorites()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val padding = maxOf(maxWidth * 0.14f, (maxWidth - 850.dp) / 2)
         val height = (maxWidth - padding * 2) * (7f / 16f)
@@ -492,6 +554,11 @@ private fun TvHomeBanner(viewModel: HomeBannerViewModel, slides: List<HomeSlide>
                                     0.55f to Color.Black.copy(alpha = 0.32f),
                                     1f to Color.Black.copy(alpha = 0.88f)
                                 )))
+                                BannerBookmarkBadge(
+                                    slide, posterFavorites,
+                                    Modifier.align(Alignment.TopStart)
+                                        .padding(16.dp)
+                                )
                                 Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                                     .bannerTextTransform(pager, page)
                                     .padding(horizontal = 20.dp, vertical = 18.dp)) {

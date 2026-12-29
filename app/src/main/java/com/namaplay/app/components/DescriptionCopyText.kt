@@ -2,15 +2,20 @@ package com.namaplay.app.components
 
 import com.namaplay.app.utils.cachedRegex
 
+import com.namaplay.app.data.model.isTrailerQuality
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.QualitySize
 import com.namaplay.app.data.repository.QualitySizePair
+import com.namaplay.app.data.repository.extractQualityTokensWithProse
 import com.namaplay.app.data.repository.normalizeQualityToken
 import com.namaplay.app.data.repository.parseQualityDisplayTokens
 import com.namaplay.app.data.repository.qualityNumberOf
 import com.namaplay.app.data.repository.qualityVariantRank
 import com.namaplay.app.utils.CacheUtils
+import com.namaplay.app.utils.formatMovieLinkSizeText
 import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
+import com.namaplay.app.utils.localizeDurationDisplay
+import com.namaplay.app.utils.localizeTitleDigits
 
 /**
  * Round 58 (item 7) — copy-description clean text.
@@ -28,7 +33,7 @@ import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
  * نام پارسی: …
  * امتیاز فیلم: ۸.۱/۱۰
  * …
- * کیفیت: ۴۸۰ · ۵۰۰ MB، ۷۲۰ · ۹۰۰ MB
+ * کیفیت: ۴۸۰ · ۵۰۰ مگابایت، ۷۲۰ · ۹۰۰ مگابایت
  *
  * خلاصه فیلم
  * <plot>
@@ -40,26 +45,242 @@ import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
  * and nothing about the display changes. The ژانر field is included
  * (it is shown as chips above the section, and the old raw copy
  * carried it — dropping it would lose content). The حجم line folds
- * into the کیفیت line exactly as it folds into the quality card;
- * sizes no quality claimed keep their own حجم line, and a حجم line
- * with no parseable size keeps the یادداشت label the card shows.
+ * into the کیفیت line exactly as it folds into the quality card:
+ * there is never a separate حجم aggregate line — a size no quality
+ * claimed is simply not listed, and a quality with no known size
+ * stands alone. A حجم line with no parseable size (prose, not a
+ * size list) keeps the یادداشت label the card shows.
  */
+
+
+/**
+ * Title-carrying description labels (canonical forms plus the
+ * سریال/فیلم variants that survive parsing). Their values are
+ * titles, not prose: a Persian title's digits localise
+ * («شکار 2012» -> «شکار ۲۰۱۲») and a Latin original title stays
+ * exactly as written («نام اصلی: 1917» never becomes ۱۹۱۷).
+ */
+internal val DESCRIPTION_TITLE_LABELS = setOf(
+    "نام پارسی", "نام فارسی", "نام پارسی سریال", "نام فارسی سریال",
+    "نام پارسی فیلم", "نام فارسی فیلم", "نام اصلی", "نام اصلی سریال",
+    "نام اصلی فیلم", "نام", "نام فیلم", "نام سریال", "نام انیمه",
+    "نام انیمیشن", "نام اثر", "سایر عناوین"
+)
+
+/**
+ * One description field's value as displayed (and as copied, so
+ * the two never drift): title fields via [localizeTitleDigits],
+ * the مدت زمان field via [localizeDurationDisplay] («۱ ساعت و
+ * ۵۰ دقیقه», never «1h ۵۰m»), everything else with the generic
+ * digit localisation that preserves URLs/filenames/IDs.
+ */
+internal fun localizeDescriptionFieldValue(
+    label: String,
+    value: String,
+    language: String
+): String {
+    // A server playback note («با پلیر vlc km mx پخش می شود»)
+    // is kept, normalised to clean Persian / sensible English
+    // — see normalizePlayerPlaybackNote. Whole-value match
+    // only, so titles and prose are never rewritten.
+    normalizePlayerPlaybackNote(value, language)?.let { return it }
+    return when {
+        label in DESCRIPTION_TITLE_LABELS ->
+            value.localizeTitleDigits(language)
+        label == "مدت زمان" -> value.localizeDurationDisplay(language)
+        else -> value.localizeDigitsPreservingCodeTokens(language)
+    }
+}
 
 /** Mirrors the private NOTE_LABEL in ExpandableTextComponent. */
 private const val COPY_NOTE_LABEL = "یادداشت"
 
 /**
+ * A حجم field value that is a size list (the aggregate row
+ * the details screen no longer shows — sizes belong on the
+ * quality chips, and a size no quality claimed is not
+ * listed at all): it starts with a size or a کیفیت size
+ * block, is a bare number list, or carries several size
+ * expressions. A prose حجم value with at most one size
+ * mentioned in passing («برخی فصل ها کیفیت 480 هست») is
+ * not a size list and keeps its یادداشت row.
+ */
+internal fun isVolumeSizeList(value: String): Boolean {
+    val text = value.trim()
+    if (text.isEmpty()) return false
+    val sizeExpr = cachedRegex(
+        """[0-9۰-۹٠-٩]+(?:[.,/٫][0-9۰-۹٠-٩]+)?\s*""" +
+            """(?:مگابایت|گیگابایت|کیلوبایت|ترابایت|بایت|MB|GB|KB|TB)""",
+        RegexOption.IGNORE_CASE
+    )
+    val sizes = sizeExpr.findAll(text).count()
+    if (sizes >= 2) return true
+    if (sizes == 1 &&
+        (text.first().let { Character.digit(it, 10) >= 0 } ||
+            text.startsWith("کیفیت"))
+    ) return true
+    // Bare number list with the unit implied («500 + 900»).
+    return text.any { Character.digit(it, 10) >= 0 } &&
+        cachedRegex("""^[0-9۰-۹٠-٩\s+.,/٫\-–—()]+$""").matches(text)
+}
+
+/** One named external player in a server playback note. */
+private val PLAYER_TOKEN_REGEX = cachedRegex(
+    """(?i)vlc|وی\s*ال\s*سی|وی‌ال‌سی|km\s*player|km|کی\s*ام|""" +
+        """mx\s*player|mx|ام\s*ایکس|mpc(?:-hc)?|pot\s*player|potplayer"""
+)
+
+private fun canonicalPlayerName(token: String): String =
+    when (token.lowercase().replace(" ", "").replace("‌", "")) {
+        "vlc", "ویالسی" -> "VLC"
+        "km", "kmplayer", "کیام" -> "KM"
+        "mx", "mxplayer", "امایکس" -> "MX"
+        "mpc", "mpc-hc" -> "MPC"
+        else -> "PotPlayer"
+    }
+
+/**
+ * The player names in a note's list segment, in the
+ * provider's order, deduped — or null when the segment
+ * holds anything besides player names, list separators
+ * and an ellipsis (prose, a quality, «لود», a negation):
+ * such a note is not rewritten at all, so no meaning is
+ * ever dropped or invented. A trailing «....»/«…» rides
+ * along as a final «…» item, exactly as stated.
+ */
+private fun playerNamesIn(segment: String): List<String>? {
+    val names = PLAYER_TOKEN_REGEX.findAll(segment)
+        .map { canonicalPlayerName(it.value) }
+        .distinct().toMutableList()
+    if (names.isEmpty()) return null
+    val rest = PLAYER_TOKEN_REGEX.replace(segment, " ")
+    if (!cachedRegex("""^[\s،,+/و.…]*$""").matches(rest)) return null
+    if ("…" in segment || ".." in segment) names += "…"
+    return names
+}
+
+private fun joinPlayerNames(names: List<String>, language: String): String =
+    when {
+        names.size == 1 -> names[0]
+        language == "fa" -> names.dropLast(1).joinToString("، ") +
+            " و " + names.last()
+        names.size == 2 -> names.joinToString(" and ")
+        else -> names.dropLast(1).joinToString(", ") +
+            " and " + names.last()
+    }
+
+/**
+ * A server playback note, kept and normalised: «با پلیر
+ * vlc km mx پخش می شود» and its census variants (any
+ * order/case, bare or «player»-suffixed KM/MX, Persian
+ * «وی ال سی», comma/space/و separators, «فیلم با …» head,
+ * فقط, the imperative «حتما با وی ال سی تماشا کنید»)
+ * render as clean Persian — «با پخش‌کننده‌های VLC، KM و
+ * MX پخش می‌شود» — or sensible English in the EN UI.
+ * Whole-value match only: a note carrying anything else
+ * (لود timing, a quality, a negation, extra prose) is
+ * returned as null and displays exactly as provided.
+ * The note names external players only; nothing here
+ * claims the internal player supports the file.
+ */
+internal fun normalizePlayerPlaybackNote(
+    value: String,
+    language: String
+): String? {
+    val text = value.trim().replace(cachedRegex("""\s+"""), " ")
+    val declarative = cachedRegex(
+        """^(?:(?:این\s+)?(?:فیلم|سریال|انیمه|انیمیشن)\s+)?""" +
+            """(فقط\s+)?با\s+(?:پلیر\s+|پخش[‌\s]?کننده(?:های|ها)?\s+)?""" +
+            """(.+?)\s*(?:پخش\s+می[‌\s]?شود|پخش\s+خواهد\s+شد|""" +
+            """نمایش\s+می[‌\s]?یابد)\s*[.!؟]?$"""
+    ).matchEntire(text)
+    if (declarative != null) {
+        val names = playerNamesIn(declarative.groupValues[2])
+            ?: return null
+        val only = declarative.groupValues[1].isNotBlank()
+        val list = joinPlayerNames(names, language)
+        return if (language == "fa") {
+            val noun = if (names.size == 1) "پخش‌کنندهٔ"
+                else "پخش‌کننده‌های"
+            (if (only) "فقط " else "") +
+                "با $noun $list پخش می‌شود"
+        } else {
+            val noun = when {
+                "…" in names -> ""
+                names.size == 1 -> " player"
+                else -> " players"
+            }
+            "Plays " + (if (only) "only " else "") +
+                "with the $list$noun."
+        }
+    }
+    val imperative = cachedRegex(
+        """^(?:برای\s+(?:اینکه\s+)?(?:این\s+)?""" +
+            """(?:فیلم|سریال|انیمه|انیمیشن)\s+""" +
+            """(?:نمایش\s+یابد|پخش\s+شود)\s+)?""" +
+            """(حتماً|حتما)?\s*""" +
+            """(?:برای\s+(?:تماشای|دیدن)\s+(?:این\s+)?""" +
+            """(?:فیلم|سریال|انیمه|انیمیشن)\s+)?""" +
+            """با\s+(?:پلیر\s+|پخش[‌\s]?کننده(?:های|ها)?\s+)?""" +
+            """(.+?)\s*(?:تماشا|پخش)\s+کنید\s*[.!؟]?$"""
+    ).matchEntire(text)
+    if (imperative != null) {
+        val names = playerNamesIn(imperative.groupValues[2])
+            ?: return null
+        val must = imperative.groupValues[1].isNotBlank()
+        val list = joinPlayerNames(names, language)
+        return if (language == "fa") {
+            val noun = if (names.size == 1) "پخش‌کنندهٔ"
+                else "پخش‌کننده‌های"
+            (if (must) "حتماً " else "") +
+                "با $noun $list تماشا کنید"
+        } else {
+            val noun = when {
+                "…" in names -> ""
+                names.size == 1 -> " player"
+                else -> " players"
+            }
+            (if (must) "Make sure to watch" else "Watch") +
+                " with the $list$noun."
+        }
+    }
+    return null
+}
+
+/**
  * The quality card's pills, in display order (round 58 extraction:
  * this computation lived inside DescriptionQualityCard; the copy
  * builder needs the identical list, so both call here and the card
- * renders exactly what it rendered before).
+ * renders exactly what it rendered before). One chip per quality:
+ * exact probed size when known, else the description's exact
+ * size, else a single compatible source size, else the quality
+ * alone — never an aggregate/unmatched size list.
  */
 internal fun descriptionQualityPills(
     qualityField: DescriptionField?,
     pairs: List<QualitySizePair>,
-    fallbackPairs: List<QualitySizePair> = emptyList()
+    fallbackPairs: List<QualitySizePair> = emptyList(),
+    exactPairs: List<QualitySizePair> = emptyList(),
+    sourceQualities: List<String> = emptyList()
 ): List<Pair<String, QualitySize?>> {
     val tokens = parseQualityDisplayTokens(qualityField?.value)
+    // Near-duplicate tokens ("720", "720 BluRay", "720p BluRay",
+    // Matrix) differ only by release tag, not by codec: one pill
+    // per (number + codec). Codec variants (x265 vs plain) stay
+    // separate; dubbed/subtitled tracks at one quality share
+    // the pill and bracket their sizes as a range below.
+    fun pillKey(token: String): String {
+        val number = qualityNumberOf(token) ?: token
+        val codec = if (token.contains("x265", ignoreCase = true)) "x265"
+        else if (token.contains("x264", ignoreCase = true)) "x264" else ""
+        return "$number|$codec"
+    }
+    // An exact probed size is the file's real byte count: it
+    // replaces the description's stated size for the same
+    // pill outright, never ranges against it.
+    val exactKeys = exactPairs.map { pillKey(it.token) }.toSet()
+    val effectivePairs = exactPairs +
+        pairs.filter { pillKey(it.token) !in exactKeys }
     fun fallbackFor(token: String): QualitySize? {
         val number = qualityNumberOf(token) ?: return null
         // Round 20: the old code refused ANY fallback for a token
@@ -80,10 +301,24 @@ internal fun descriptionQualityPills(
         }
         return if (compatible.size == 1) compatible[0].size else null
     }
-    val pairPills = pairs.map { it.token to it.size }
-    val tokenPills = tokens
+    val pairPills = effectivePairs.map { it.token to it.size }
+    // Qualities the sources actually carry join the
+    // description's tokens, so a quality with no known size
+    // still gets its chip (quality only) even when the
+    // description lists no کیفیت line at all. Teaser
+    // sources never contribute a chip.
+    val sourceTokens = sourceQualities
+        .filter { !isTrailerQuality(it) }
+        .mapNotNull {
+            extractQualityTokensWithProse(it).first.firstOrNull()
+        }
+    val tokenPills = (tokens + sourceTokens)
+        .distinctBy { normalizeQualityToken(it) }
         .filter { token ->
-            pairs.none { normalizeQualityToken(it.token) == normalizeQualityToken(token) }
+            effectivePairs.none {
+                normalizeQualityToken(it.token) ==
+                    normalizeQualityToken(token)
+            }
         }
         .map { it to fallbackFor(it) }
     // A fallback pill for a quality the description already lists
@@ -96,23 +331,13 @@ internal fun descriptionQualityPills(
         .filter { fallback ->
             qualityNumberOf(fallback.token) !in knownNumbers &&
                 tokens.none { normalizeQualityToken(it) == normalizeQualityToken(fallback.token) } &&
-                pairs.none { normalizeQualityToken(it.token) == normalizeQualityToken(fallback.token) }
+                effectivePairs.none { normalizeQualityToken(it.token) == normalizeQualityToken(fallback.token) }
         }
         .map { it.token to it.size }
-    // Near-duplicate tokens ("720", "720 BluRay", "720p BluRay",
-    // Matrix) differ only by release tag, not by codec: one pill
-    // per (number + codec). A pair pill (with a size) wins over a
-    // bare token pill; codec variants (x265 vs plain) stay separate.
-    // Round 20: when the merge brings several distinct sizes into
-    // one pill (Gran Torino: "720" 800 MB + "720 BluRay" 907 MB),
-    // the sizes merge into a RANGE (800–907 MB) — the old code kept
-    // the first size and silently dropped the rest.
-    fun pillKey(token: String): String {
-        val number = qualityNumberOf(token) ?: token
-        val codec = if (token.contains("x265", ignoreCase = true)) "x265"
-        else if (token.contains("x264", ignoreCase = true)) "x264" else ""
-        return "$number|$codec"
-    }
+    // When the merge brings several distinct sizes into one
+    // pill (Gran Torino: "720" 800 MB + "720 BluRay" 907 MB;
+    // dubbed + subtitled exact sizes), the sizes merge into
+    // a RANGE (800–907 MB) — never one track's size alone.
     return (pairPills + tokenPills + extraPills)
         .groupBy { (token, _) -> pillKey(token) }
         .values.map { group ->
@@ -133,24 +358,45 @@ internal fun descriptionQualityPills(
         )
 }
 
-/** One quality pill's text ("۱۰۸۰ · ۲ GB"), exactly as the card shows it. */
+/**
+ * One quality pill's text, exactly as the card shows it:
+ * «۱۰۸۰ · ۱٫۹ گیگابایت» in FA (Persian digits AND unit —
+ * CacheUtils alone localised only the digits, leaving the
+ * Latin «GB» Jason flagged), «1080 · 1.9 GB» in EN, and
+ * the quality alone when no size is known.
+ */
 internal fun qualityPillText(token: String, size: QualitySize?, language: String): String =
     buildString {
         append(token.localizeDigitsPreservingCodeTokens(language))
         if (size != null) {
             append(" · ")
-            append(
-                if (size.maxBytes != null && size.maxBytes > size.bytes) {
-                    CacheUtils.formatSizeRange(size.bytes, size.maxBytes, language)
-                } else {
-                    CacheUtils.formatSize(size.bytes, language)
-                }
-            )
+            append(qualitySizeText(size, language))
         }
     }
 
+/** A chip/range size with localised digits and unit. */
+internal fun qualitySizeText(size: QualitySize, language: String): String =
+    formatMovieLinkSizeText(
+        if (size.maxBytes != null && size.maxBytes > size.bytes) {
+            CacheUtils.formatSizeRange(size.bytes, size.maxBytes, language)
+        } else {
+            CacheUtils.formatSize(size.bytes, language)
+        },
+        language
+    ) ?: CacheUtils.formatSize(size.bytes, language)
+
 private val COPY_MARKUP = cachedRegex("""<[^>]+>""")
 private val COPY_BREAK = cachedRegex("""(?i)<br\s*/?>""")
+/** Bidi embeddings/overrides/isolates (U+202A–U+202E,
+ * U+2066–U+2069) and the directional marks: display-only
+ * controls that must never reach the clipboard — pasted
+ * elsewhere they scramble the clean logical order the copy
+ * text is built in. Content characters are untouched. */
+private val COPY_BIDI_CONTROLS =
+    cachedRegex("[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F]")
+
+private fun stripCopyBidiControls(raw: String): String =
+    COPY_BIDI_CONTROLS.replace(raw, "")
 
 /** Strip markup leftovers and collapse whitespace; content is kept. */
 private fun cleanCopyValue(raw: String): String =
@@ -159,7 +405,8 @@ private fun cleanCopyValue(raw: String): String =
             COPY_BREAK.replace(raw, " ").replace("&nbsp;", " "),
             ""
         )
-    ).replace(cachedRegex("""\s+"""), " ").trim()
+    ).let { stripCopyBidiControls(it) }
+        .replace(cachedRegex("""\s+"""), " ").trim()
         .trim(':', '：', '،', ',', ';', '؛').trim()
 
 /**
@@ -169,8 +416,11 @@ private fun cleanCopyValue(raw: String): String =
  */
 private fun cleanCopyProse(raw: String, language: String): String {
     val lines = raw.lines().map { line ->
-        COPY_MARKUP.replace(COPY_BREAK.replace(line, " ").replace("&nbsp;", " "), "")
-            .trimEnd()
+        stripCopyBidiControls(
+            COPY_MARKUP.replace(
+                COPY_BREAK.replace(line, " ").replace("&nbsp;", " "), ""
+            )
+        ).trimEnd()
     }
     val out = mutableListOf<String>()
     for (line in lines) {
@@ -191,9 +441,11 @@ private fun cleanCopyProse(raw: String, language: String): String {
  * plot under [plotHeading], then the about block under its
  * displayed heading. [fields] is the full display-ordered list
  * (genre included — see the file header); [qualityPairs],
- * [fallbackPairs], [sharedRange] and [hasUnmatchedSizes] are the
- * same values the section computed for the quality card, so the
- * copied کیفیت/حجم lines match the pills on screen.
+ * [fallbackPairs], [exactPairs], [sourceQualities] and
+ * [sharedRange] are the same values the section computed
+ * for the quality card, so the copied کیفیت line matches
+ * the pills on screen — and no حجم aggregate line is
+ * ever copied.
  */
 internal fun buildDescriptionCopyText(
     title: String?,
@@ -204,8 +456,9 @@ internal fun buildDescriptionCopyText(
     language: String,
     qualityPairs: List<QualitySizePair> = emptyList(),
     fallbackPairs: List<QualitySizePair> = emptyList(),
-    sharedRange: QualitySize? = null,
-    hasUnmatchedSizes: Boolean = false
+    exactPairs: List<QualitySizePair> = emptyList(),
+    sourceQualities: List<String> = emptyList(),
+    sharedRange: QualitySize? = null
 ): String {
     val fieldLines = mutableListOf<String>()
     val seenLines = mutableSetOf<String>()
@@ -219,32 +472,29 @@ internal fun buildDescriptionCopyText(
             (field.label == "محصول کشور" || field.label == "کشور")
         ) CountryNames.displayCountryList(field.value, language)
         else field.value
-        val value = cleanCopyValue(raw)
-            .localizeDigitsPreservingCodeTokens(language)
+        val value = localizeDescriptionFieldValue(
+            field.label, cleanCopyValue(raw), language
+        )
         if (value.isBlank()) return
         val cleanLabel = cleanCopyValue(label)
         emitLine(if (cleanLabel.isBlank()) value else "$cleanLabel: $value")
     }
 
     val qualityField = fields.firstOrNull { it.isQuality }
-    // Sizes matched to qualities fold the حجم line into the کیفیت
-    // line, exactly as they fold into the quality card.
-    val hasFoldedSizes = qualityPairs.isNotEmpty() || sharedRange != null
     var qualityEmitted = false
     fun emitQuality() {
         if (qualityEmitted) return
         qualityEmitted = true
-        val pills = descriptionQualityPills(qualityField, qualityPairs, fallbackPairs)
+        val pills = descriptionQualityPills(
+            qualityField, qualityPairs, fallbackPairs,
+            exactPairs, sourceQualities
+        )
         val parts = pills
             .map { (token, size) -> qualityPillText(token, size, language) }
             .distinct()
             .toMutableList()
         if (sharedRange != null) {
-            parts += CacheUtils.formatSizeRange(
-                sharedRange.bytes,
-                sharedRange.maxBytes ?: sharedRange.bytes,
-                language
-            )
+            parts += qualitySizeText(sharedRange, language)
         }
         if (parts.isEmpty()) {
             // Nothing parseable: the card falls back to the plain
@@ -253,26 +503,34 @@ internal fun buildDescriptionCopyText(
             return
         }
         val label = qualityField?.label?.takeIf { it.isNotBlank() } ?: "کیفیت"
-        emitLine("$label: ${parts.joinToString("، ")}")
+        // Separator follows the UI language: Persian comma
+        // in FA, Latin comma in EN («480 · 500 MB, 720 …»).
+        val separator = if (language == "fa") "، " else ", "
+        emitLine("$label: ${parts.joinToString(separator)}")
     }
 
     for (field in fields) {
         when {
             field.isQuality -> emitQuality()
-            field.isVolume && hasFoldedSizes -> emitQuality()
+            field.isVolume && isVolumeSizeList(field.value) -> {
+                // No حجم aggregate line, matched or unmatched:
+                // the sizes live on the quality chips (or, when
+                // no quality claimed them, nowhere).
+                emitQuality()
+            }
             field.isVolume -> {
-                // Mirror the section: the quality card shows before
-                // the حجم/یادداشت card even when the حجم field
-                // precedes the کیفیت field in the list.
-                if (qualityField != null) emitQuality()
-                emitField(
-                    field,
-                    label = if (hasUnmatchedSizes) field.label else COPY_NOTE_LABEL
-                )
+                // Prose حجم value: the یادداشت row the card
+                // shows, after the quality chips.
+                emitQuality()
+                emitField(field, label = COPY_NOTE_LABEL)
             }
             else -> emitField(field)
         }
     }
+    // Chips built from the sources alone (no کیفیت/حجم field
+    // in the description) still copy, at the end of the
+    // field list where the card shows them.
+    emitQuality()
 
     val blocks = mutableListOf<String>()
     val cleanTitle = title?.let { cleanCopyValue(it) }.orEmpty()

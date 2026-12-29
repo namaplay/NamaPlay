@@ -21,7 +21,7 @@ import com.namaplay.app.R
  * the round report rather than faked.
  *
  * Matching/scoring and the Settings list order are pure functions
- * (SettingsSearchRound75Test); only the entry table references R.
+ * (SettingsSearchTest); only the entry table references R.
  */
 
 /** Where a search result takes the user. */
@@ -285,6 +285,11 @@ object SettingsSearchIndex {
             "کش خودکار cache automatic حافظه"
         ),
         SettingsSearchEntry(
+            "instant-search", R.string.instant_search, R.string.instant_search_hint,
+            SettingsDestination.ADVANCED, "settings-search-history",
+            "جستجوی هم‌زمان جستجو تایپ اینتر instant search typing enter submit live"
+        ),
+        SettingsSearchEntry(
             "search-history", R.string.search_history, R.string.search_history_hint,
             SettingsDestination.ADVANCED, "settings-search-history",
             "تاریخچه جستجو history recent"
@@ -333,27 +338,27 @@ object SettingsSearchIndex {
             "downloads", R.string.settings_downloads_title,
             R.string.settings_downloads_summary,
             SettingsDestination.ADVANCED, "settings-downloads",
-            "دانلود پوشه وای‌فای هم‌زمان اتصال سرعت اعلان ادامه خودکار حذف downloads folder wifi concurrent connections speed notifications auto resume delete"
+            "بارگیری دانلود پوشه وای‌فای هم‌زمان اتصال سرعت اعلان ادامه خودکار حذف downloads folder wifi concurrent connections speed notifications auto resume delete"
         ),
         SettingsSearchEntry(
             "downloads-folder", R.string.settings_downloads_folder_title,
             R.string.settings_downloads_folder_hint,
             SettingsDestination.ADVANCED, "settings-downloads",
-            "پوشه دانلود مسیر ذخیره folder path destination save"
+            "پوشه بارگیری دانلود مسیر ذخیره folder path destination save"
         ),
         SettingsSearchEntry(
             "downloads-concurrent",
             R.string.settings_downloads_concurrent_title,
             R.string.settings_downloads_concurrent_hint,
             SettingsDestination.ADVANCED, "settings-downloads",
-            "هم‌زمان تعداد دانلود concurrent simultaneous limit"
+            "هم‌زمان تعداد بارگیری دانلود concurrent simultaneous limit"
         ),
         SettingsSearchEntry(
             "downloads-connections",
             R.string.settings_downloads_connections_title,
             R.string.settings_downloads_connections_hint,
             SettingsDestination.ADVANCED, "settings-downloads",
-            "اتصال سرعت دانلود تکه‌ای چنداتصاله connections speed segmented parallel range"
+            "اتصال سرعت بارگیری دانلود تکه‌ای چنداتصاله connections speed segmented parallel range"
         ),
         SettingsSearchEntry(
             "downloads-wifi", R.string.settings_downloads_wifi_title,
@@ -366,7 +371,7 @@ object SettingsSearchIndex {
             R.string.settings_downloads_notifications_title,
             R.string.settings_downloads_notifications_hint,
             SettingsDestination.ADVANCED, "settings-downloads",
-            "اعلان دانلود پیشرفت پایان notifications progress finished"
+            "اعلان بارگیری دانلود پیشرفت پایان notifications progress finished"
         ),
         SettingsSearchEntry(
             "downloads-auto-resume",
@@ -380,7 +385,7 @@ object SettingsSearchIndex {
             R.string.settings_downloads_confirm_delete_title,
             R.string.settings_downloads_confirm_delete_hint,
             SettingsDestination.ADVANCED, "settings-downloads",
-            "تأیید حذف دانلود confirm delete"
+            "تأیید حذف بارگیری دانلود confirm delete"
         ),
         SettingsSearchEntry(
             "hide-system-bars", R.string.hide_system_bars_title,
@@ -535,6 +540,18 @@ object SettingsSearchIndex {
             "پرش سریع دوبار ضربه quick seek double tap"
         ),
         SettingsSearchEntry(
+            "resume-last-position", R.string.resume_from_last_position,
+            R.string.resume_from_last_position_desc,
+            SettingsDestination.PLAYER, null,
+            "ادامه از آخرین موقعیت ادامه تماشا از اول شروع resume last position continue"
+        ),
+        SettingsSearchEntry(
+            "quick-seek-icons", R.string.player_quick_seek_icons,
+            R.string.player_quick_seek_icons_desc,
+            SettingsDestination.PLAYER, null,
+            "نمایش آیکون‌های جلو و عقب سریع آیکون عقب جلو quick seek icons back forward"
+        ),
+        SettingsSearchEntry(
             "controls-opacity", R.string.player_controls_opacity, null,
             SettingsDestination.PLAYER, null,
             "شفافیت کنترل‌ها opacity controls"
@@ -588,6 +605,30 @@ object SettingsSearchIndex {
             R.string.player_subtitle_lock_desc,
             SettingsDestination.PLAYER, null,
             "قفل زیرنویس subtitle lock"
+        ),
+        SettingsSearchEntry(
+            "player-quality-cap", R.string.player_quality_cap,
+            R.string.player_quality_cap_hint,
+            SettingsDestination.PLAYER, null,
+            "سقف کیفیت تطبیقی حداکثر رزولوشن پخش زنده adaptive quality cap maximum resolution live 480 720 1080 2160"
+        ),
+        SettingsSearchEntry(
+            "player-audio-delay", R.string.player_audio_delay,
+            R.string.player_audio_delay_hint,
+            SettingsDestination.PLAYER, null,
+            "تأخیر صدا همگام‌سازی جلو عقب audio delay sync lip"
+        ),
+        SettingsSearchEntry(
+            "player-decoder", R.string.player_decoder,
+            R.string.player_decoder_hint,
+            SettingsDestination.PLAYER, null,
+            "رمزگشایی ویدیو سخت‌افزاری نرم‌افزاری تصویر خراب decoder decoding hardware software garbled"
+        ),
+        SettingsSearchEntry(
+            "player-repeat-one", R.string.player_repeat_one,
+            R.string.player_repeat_one_hint,
+            SettingsDestination.PLAYER, null,
+            "تکرار ویدیو پخش دوباره loop repeat one replay"
         ),
 
         // ---- Font sub-page ----

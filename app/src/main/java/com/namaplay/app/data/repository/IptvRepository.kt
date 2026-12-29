@@ -309,11 +309,22 @@ class IptvRepository {
     private fun startFetch(
         playlistUrl: String
     ): Deferred<List<TvChannel>> =
-        inFlight.computeIfAbsent(playlistUrl) {
-            fetchScope.async { fetchChannels(playlistUrl) }.also { deferred ->
-                deferred.invokeOnCompletion {
-                    inFlight.remove(playlistUrl, deferred)
-                }
+        inFlight[playlistUrl] ?: run {
+            val deferred = fetchScope.async {
+                fetchChannels(playlistUrl)
+            }
+            deferred.invokeOnCompletion {
+                inFlight.remove(playlistUrl, deferred)
+            }
+            // API 23: ConcurrentMap.putIfAbsent (API 1) instead
+            // of computeIfAbsent (API 24); a racing fetch wins
+            // and this one is cancelled unused.
+            val winner = inFlight.putIfAbsent(playlistUrl, deferred)
+            if (winner != null) {
+                deferred.cancel()
+                winner
+            } else {
+                deferred
             }
         }
 

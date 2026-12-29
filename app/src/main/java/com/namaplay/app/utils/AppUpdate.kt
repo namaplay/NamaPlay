@@ -112,7 +112,7 @@ sealed interface AppUpdateResult {
 
 /**
  * Pure update logic, free of Android types so it is unit-tested
- * directly (AppUpdateRound85Test): version parsing/comparison,
+ * directly (AppUpdateTest): version parsing/comparison,
  * release JSON parsing, APK asset choice, notice-once and the
  * app-start check throttle.
  */

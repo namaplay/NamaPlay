@@ -9,7 +9,7 @@ No account. No sign-up. Just open and watch.
 
 [![Latest release](https://img.shields.io/github/v/release/namaplay/NamaPlay?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/namaplay/NamaPlay/total?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases)
-[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#installation)
+[![Android 6.0+](https://img.shields.io/badge/Android-6.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#installation)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#tech-stack)
 [![Build](https://img.shields.io/github/actions/workflow/status/namaplay/NamaPlay/check-android.yml?branch=master&style=flat-square&label=build)](https://github.com/namaplay/NamaPlay/actions/workflows/check-android.yml)
 [![License: MIT](https://img.shields.io/github/license/namaplay/NamaPlay?style=flat-square)](LICENSE)
@@ -34,7 +34,7 @@ The Persian interface is a first-class part of the app, not an afterthought: it 
 
 | | |
 |---|---|
-| 📱 **Platforms** | Android 7.0+ phones and tablets, plus Android TV |
+| 📱 **Platforms** | Android 6.0+ phones and tablets, plus Android TV |
 | 🌐 **Languages** | Persian and English |
 | 👤 **Account** | Not required |
 | 💾 **Your data** | Bookmarks, playlists, history, downloads and settings stay on your device |
@@ -124,7 +124,7 @@ The TV interface is built for remote-control use: sidebar navigation, clear D-pa
 2. Open the file. If Android asks, allow installation from your browser or file manager.
 3. Install and launch. No registration needed.
 
-**Requirements:** Android 7.0 (API 24) or newer.
+**Requirements:** Android 6.0 (API 23) or newer.
 
 > [!NOTE]
 > NamaPlay is new and distributed outside Google Play, so Google Play Protect may show a warning. Only download it from this repository's official Releases page. If you trust the download, tap **More details → Install anyway**. The full source code is available here for review, and every release also includes source archives (zip and tar.gz).

@@ -62,13 +62,25 @@ object JsonSalvage {
         if (closed.isEmpty()) return emptyList()
         // Keep only objects not contained in another closed
         // object; sort by start so records keep file order.
-        val sorted = closed.sortedBy { it.first }
+        // Linear stack sweep, not a kept.any scan per object:
+        // a corrupt store with tens of thousands of nested
+        // objects (every source/genre/country in a large
+        // favourites file) made the old check quadratic on
+        // the startup path. Sorted by start ascending and
+        // end descending, a range is contained exactly when
+        // the last kept range ends after it.
+        val sorted = closed.sortedWith(
+            compareBy<IntRange> { it.first }.thenByDescending { it.last }
+        )
         val kept = mutableListOf<IntRange>()
         for (range in sorted) {
-            val contained = kept.any {
-                range.first > it.first && range.last < it.last
+            val outer = kept.lastOrNull()
+            if (outer != null &&
+                range.first > outer.first && range.last < outer.last
+            ) {
+                continue
             }
-            if (!contained) kept.add(range)
+            kept.add(range)
         }
         return kept.map { text.substring(it.first, it.last + 1) }
     }

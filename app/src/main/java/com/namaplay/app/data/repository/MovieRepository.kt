@@ -282,7 +282,6 @@ class MovieRepository(context: Context) : BaseRepository(context) {
             } catch (e: Exception) {
                 emptyList()
             },
-            votes = parseVotes(movieObj),
             faTitle = parseFaTitle(description)
         )
     }

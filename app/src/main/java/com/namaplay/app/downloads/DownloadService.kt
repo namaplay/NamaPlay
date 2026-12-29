@@ -19,6 +19,7 @@ import com.namaplay.app.R
 import com.namaplay.app.utils.CacheUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.localizeDigits
+import com.namaplay.app.utils.localizeTitleDigits
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -834,7 +835,7 @@ data class DownloadNotificationLabels(
     val failed: String,
     /** e.g. "ETA 2:30" / «زمان باقی‌مانده: ۲:۳۰». */
     val eta: (String) -> String,
-    /** e.g. "3 downloads" / «۳ دانلود». */
+    /** e.g. "3 downloads" / «۳ بارگیری». */
     val multiple: (Int) -> String,
     /**
      * Round 106 transitional labels. They default to the
@@ -889,8 +890,10 @@ const val DOWNLOAD_NOTIFICATION_TITLE_MAX_CHARS = 48
  * Round 105: a download title safe for the shade — bidi
  * control characters stripped (a catalogue title carrying
  * RLO/isolate marks reordered the whole notification line),
- * newlines/tabs collapsed to single spaces, digits in the
- * app language. ZWNJ (U+200C) is real Persian orthography
+ * newlines/tabs collapsed to single spaces, a Persian
+ * title's digits in Persian form (a Latin original stays
+ * untouched, matching the Downloads card). ZWNJ (U+200C) is
+ * real Persian orthography
  * and stays.
  */
 fun downloadNotificationFullTitle(
@@ -905,7 +908,7 @@ fun downloadNotificationFullTitle(
     }
     .replace(Regex("\\s+"), " ")
     .trim()
-    .localizeDigits(language)
+    .localizeTitleDigits(language)
 
 /**
  * Round 105: [downloadNotificationFullTitle] bounded to
@@ -968,7 +971,8 @@ private fun downloadNotificationSizePair(
 ): String = downloadSizePairText(
     CacheUtils.formatSize(record.downloadedBytes, language),
     record.totalBytes.takeIf { it > 0 }
-        ?.let { CacheUtils.formatSize(it, language) }
+        ?.let { CacheUtils.formatSize(it, language) },
+    language
 )
 
 private fun downloadNotificationSpeed(
@@ -978,7 +982,9 @@ private fun downloadNotificationSpeed(
 ): String? = record.speedBytesPerSec.takeIf {
     record.status == DownloadStatus.DOWNLOADING && it > 0 &&
         downloadNotificationSpeedEtaFresh(record, nowMs)
-}?.let { downloadSpeedText(CacheUtils.formatSize(it, language)) }
+}?.let {
+    downloadSpeedText(CacheUtils.formatSize(it, language), language)
+}
 
 private fun downloadNotificationEta(
     record: DownloadRecord,
@@ -1385,7 +1391,7 @@ fun downloadFinishedNotificationContent(
         else -> record.downloadedBytes
     }
     val sizeText = isolatedDownloadSizeText(
-        CacheUtils.formatSize(sizeBytes, language)
+        CacheUtils.formatSize(sizeBytes, language), language
     )
     val statusText = if (completed) labels.completed else labels.failed
     val reason = record.errorMessage?.trim()?.takeIf {

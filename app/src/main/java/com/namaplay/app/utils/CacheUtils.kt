@@ -141,29 +141,23 @@ object CacheUtils {
     }
 
     /**
-     * Human-readable size, e.g. "850 B", "12.5 KB", "3.2 MB", "1.1 GB".
-     * Digits are localised for display only ([language] "fa" -> Persian
-     * digits); the unit letters stay Latin and the decimal point stays "."
-     * per the existing digits-only convention. Stored byte counts are
-     * untouched. A whole value drops the ".0" so a description size reads
-     * exactly as the provider wrote it ("751 MB", not "751.0 MB").
-     *
-     * Round 22 (E) — the "." is deliberate, not an oversight, and is
-     * the same rule as ratings (round 21): the Persian-correct
-     * separator U+066B "٫" renders as a diagonal slash in every
-     * bundled Persian font (Vazirmatn, Sahel, Samim, Shabnam —
-     * verified by rendering the actual font files: "۷٫۹" is visually
-     * identical to "۷/۹", while "۷.۹" is an unmistakable dot), so
-     * "۷٫۹ GB" would read as "۷/۹ GB" — a fraction, not a decimal.
-     * The "." is the decimal point: "۷.۹ GB" means 7.9 GB. It is
-     * used consistently by every size surface (quality pills, link
-     * group headers, link rows, episode rows, cache size) because
-     * they all format through here; there is no second size path
-     * that could emit "٫". The "%.1f %s" shape plus the ".0 " strip
-     * can never emit a trailing dot.
+     * Human-readable size: EN "850 B" / "12.5 KB" / "3.2 MB" /
+     * "1.1 GB"; FA fully Persian («۸۵۰ بایت», «۱۲٫۵ کیلوبایت»,
+     * «۳٫۲ مگابایت», «۱٫۱ گیگابایت» — Persian digits, unit word
+     * and «٫» decimal separator, Jason's hybrid-unit rule).
+     * Localising here, in the one formatter every size surface
+     * shares (Downloads cards/groups/details/storage and
+     * notifications, Settings cache and auto-cache chips,
+     * poster/cast quality sizes, link/episode sizes), keeps any
+     * surface from showing a Latin unit in the Persian UI; the
+     * link-card wrapper ([formatLocalizedSizeText]) is idempotent
+     * on this output. Stored byte counts are untouched. A whole
+     * value drops the ".0" so a description size reads exactly as
+     * the provider wrote it ("751 MB" / «۷۵۱ مگابایت»).
      */
     fun formatSize(bytes: Long, language: String = LanguageUtils.LANGUAGE_ENGLISH): String =
-        formatSizeUs(bytes).localizeDigits(language)
+        formatLocalizedSizeText(formatSizeUs(bytes), language)
+            ?: formatSizeUs(bytes)
 
     /** Unlocalised [formatSize]: "751 MB", "1.3 GB", "850 B". */
     private fun formatSizeUs(bytes: Long): String {
@@ -182,10 +176,11 @@ object CacheUtils {
 
     /**
      * Display text for a source's file size (round 13): a single size
-     * ("1.3 GB"), or a provider-stated per-episode range ("187–211 MB"
-     * — one unit when both bounds land in it, otherwise each bound with
-     * its own, e.g. "881 MB–1.2 GB"). Null when the size is unknown, so
-     * callers show nothing extra.
+     * ("1.3 GB" / «۱٫۳ گیگابایت»), or a provider-stated per-episode
+     * range ("187–211 MB" / «۱۸۷–۲۱۱ مگابایت» — one unit when both
+     * bounds land in it, otherwise each bound with its own, e.g.
+     * "881 MB–1.2 GB" / «۸۸۱ مگابایت–۱٫۲ گیگابایت»). Null when the
+     * size is unknown, so callers show nothing extra.
      */
     fun formatSourceSize(source: com.namaplay.app.data.model.Source,
                          language: String = LanguageUtils.LANGUAGE_ENGLISH): String? {
@@ -214,7 +209,7 @@ object CacheUtils {
         if (exactBytes != null && exactBytes > 0) formatSize(exactBytes, language)
         else formatSourceSize(source, language)
 
-    /** "187–211 MB" / "881 MB–1.2 GB" (see [formatSourceSize]). */
+    /** "187–211 MB" / «۱۸۷–۲۱۱ مگابایت» (see [formatSourceSize]). */
     fun formatSizeRange(minBytes: Long, maxBytes: Long,
                         language: String = LanguageUtils.LANGUAGE_ENGLISH): String {
         val lo = formatSizeUs(minBytes)
@@ -224,7 +219,7 @@ object CacheUtils {
         val merged = if (loUnit == hiUnit)
             "${lo.substringBeforeLast(' ')}–${hi.substringBeforeLast(' ')} $hiUnit"
         else "$lo–$hi"
-        return merged.localizeDigits(language)
+        return formatLocalizedSizeText(merged, language) ?: merged
     }
 
     /**

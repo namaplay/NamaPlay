@@ -70,12 +70,7 @@ import com.namaplay.app.R
 import com.namaplay.app.navigation.AppScreens
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.navigation.tvFocusItem
-import com.namaplay.app.ui.theme.LocalVisualStyle
 import com.namaplay.app.ui.theme.sectionRiseCounter
-import com.namaplay.app.ui.theme.VisualStyle
-import com.namaplay.app.ui.theme.chromePillColor
-import com.namaplay.app.ui.theme.glassChrome
-import com.namaplay.app.ui.theme.neonGlow
 import com.namaplay.app.ui.theme.PillShape
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.HeaderOrderLogic
@@ -85,12 +80,13 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import com.namaplay.app.ui.theme.AppDropdownMenu
 
-/** Shared main-page header pill: four reorderable elements
- * (title, logo, language, theme) resting in the ORIGINAL
- * fixed slots — title flush at the start edge, logo
- * centred in the pill, language+theme clustered at the
- * end edge with the original 8dp spacing (RTL mirrored) —
- * in whatever order the user put them (round 90).
+/** Shared main-page header (frameless — no pill fill/border):
+ * four reorderable elements resting in fixed slots. Default
+ * order logo, title, language, theme: logo immediately before
+ * the app name in reading order (right in fa/RTL, left in
+ * en/LTR) as the start cluster, language+theme discs clustered
+ * at the end edge with 8dp spacing (RTL mirrored) — in
+ * whatever order the user saved (drag order preserved).
  *
  * Round 22 — Telegram-style floating pill, designed as a set with the
  * floating pill bottom navigation (BottomNavigation.kt): the same fully
@@ -125,8 +121,8 @@ import com.namaplay.app.ui.theme.AppDropdownMenu
  * Round 72 — the four elements can be reordered by long-press
  * drag (phone) or the MENU / long-OK move menu (TV); the order
  * persists (HeaderOrderSettings) and round-trips through
- * backups. The order is stored logically (start → end: title,
- * logo, language, theme — "favorites" in stored orders from
+ * backups. The order is stored logically (start → end; default
+ * logo, title, language, theme — "favorites" in stored orders from
  * v2.81.0, mapped in place) and mirrored physically in RTL.
  *
  * Round 88's packed LazyRow dragged smoothly but its
@@ -181,7 +177,6 @@ fun MainSectionHeader(
     endOverlayAction: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val style = LocalVisualStyle.current
     val isTv = DeviceUtils.isTv(context)
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     // Round 67, item 5: pill fill and accent are read directly, no
@@ -193,22 +188,18 @@ fun MainSectionHeader(
     // animation restarting around a section switch is exactly the
     // dim/bright flash Jason reported on the header buttons. The
     // header now swaps in place at its final colours, every frame.
-    val pillColor = chromePillColor()
     val accent = MaterialTheme.colorScheme.primary
     // Round 67, item 5: the opaque colour the language/theme discs
     // sit on, so the discs can be drawn as stable opaque
     // composites that the section-cut overlap cannot brighten —
-    // see glassIconDisc in SettingsIconButton.kt. Round 79,
-    // item 2: the pill body itself takes this same opaque shade
-    // (see the Surface colour below), so discs, drag backing and
-    // pill are one invariant shade in glass styles. Round 80,
-    // item 6: the composite base is the backdrop gradient band
-    // (background lerped toward the primary), not the flat page
-    // background round 79 used — flat made the pill a shade too
-    // dark/matte against the bluish backdrop (headerGlassPillColor).
-    val discBacking = headerGlassPillColor(
-        pillColor, MaterialTheme.colorScheme.background,
-        accent, style)
+    // see glassIconDisc in SettingsIconButton.kt. The composite
+    // base is the backdrop gradient band (background lerped
+    // toward the primary), not the flat page background
+    // (headerGlassPillColor). Shared verbatim with the Settings
+    // header through headerDiscBacking(), so the language/theme
+    // pair is identical in every section; the drag backing below
+    // takes this same shade.
+    val discBacking = headerDiscBacking()
     // Fully rounded pill: 50% of the 58dp height rounds both ends
     // completely — the same shape and height as the bottom pill.
     val pillShape = PillShape
@@ -305,9 +296,7 @@ fun MainSectionHeader(
             // occupied height (58 + 8 + 8 = 74dp). Side
             // margins (8dp phone / 16dp TV) and drag are
             // exactly as before.
-            .height(HeaderOrderLogic.PILL_HEIGHT_DP.dp)
-            .neonGlow(pillShape)
-            .glassChrome(pillShape),
+            .height(HeaderOrderLogic.PILL_HEIGHT_DP.dp),
         shape = pillShape,
         // Round 79, item 2 — the pill body is an OPAQUE shade:
         // chromePillColor() (glass surface at the 0.55 chrome
@@ -330,14 +319,17 @@ fun MainSectionHeader(
         // backdrop pulse, arriving content, Haze source swap —
         // can change it. DEFAULT is unchanged: headerGlassPillColor
         // returns the opaque pillColor exactly there.
-        color = discBacking,
+        // Frameless header: no pill fill/border/glow —
+        // logo+name and the language/theme discs sit
+        // directly on the page background.
+        color = androidx.compose.ui.graphics.Color.Transparent,
         // DEFAULT keeps a tonal elevation + shadow so the opaque pill
         // separates from the content scrolling under it. Glass gets its
         // edge from glassBorder's plain faint border (round 11: no
         // highlight, no shadow) — elevation is forced to 0 there.
         // Same split as BottomNavigationBar.
-        tonalElevation = if (style == VisualStyle.DEFAULT) 3.dp else 0.dp,
-        shadowElevation = if (style == VisualStyle.DEFAULT) 6.dp else 0.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         BoxWithConstraints(
             Modifier.fillMaxWidth()
@@ -585,26 +577,30 @@ fun MainSectionHeader(
                                         .tvFocusItem("main-logo", initial = true),
                                     onClick = {
                                         // Logo tap goes Home; it must never open the old website promo dialog.
-                                        // popUpTo Home (round 57): launchSingleTop alone stacked a
-                                        // duplicate Home entry from other sections, whose saved
-                                        // stack later broke bottom-bar Home navigation.
-                                        // Round 60, item 2: already on Home = no-op. The
-                                        // navigate below is NOT a no-op in that state —
-                                        // popUpTo(Home) + launchSingleTop still ran a
-                                        // full NavHost transition to a fresh Home entry,
-                                        // so repeated logo taps flashed the whole
-                                        // content blank (Jason's recording). The check
-                                        // reads the controller synchronously, not a
-                                        // captured route, so rapid taps can never race
-                                        // a stale value. From a Home-section sub-route
-                                        // (genre results) this still navigates Home.
+                                        // Round 60, item 2: already on Home = no-op, checked
+                                        // synchronously on the controller (not a captured
+                                        // route, so rapid taps can never race a stale
+                                        // value) — navigating in that state ran a full
+                                        // NavHost transition to a fresh Home entry and
+                                        // repeated logo taps flashed the whole content
+                                        // blank (Jason's recording).
+                                        // Otherwise the same section navigation as a
+                                        // bottom-bar / rail tap: Home may not be in
+                                        // the stack at all when another section is
+                                        // first in the user's order (the startup
+                                        // section is the anchor), and the old
+                                        // popUpTo(Home) then stacked Home over the
+                                        // current section — a multi-section stack a
+                                        // later tab switch could save and restore
+                                        // onto the wrong section. From a sub-route
+                                        // (genre results) this still lands on the
+                                        // Home root.
                                         if (navController?.currentDestination?.route ==
                                             AppScreens.Home.route) return@NetworkLogoButton
-                                        navController?.navigate(AppScreens.Home.route) {
-                                            popUpTo(AppScreens.Home.route) {
-                                                inclusive = false
-                                            }
-                                            launchSingleTop = true
+                                        navController?.let {
+                                            AppScreens.navigateToSection(
+                                                it, AppScreens.Home.route
+                                            )
                                         }
                                     })
                                 HeaderOrderLogic.LANGUAGE -> LanguageIconButton(
@@ -933,9 +929,8 @@ internal fun headerTitleCapPx(
     dpPx: (Float) -> Float
 ): Float = minOf(
     widthPx * 0.46f,
-    widthPx / 2f - logoPx / 2f - dpPx(4f),
     dpPx(220f),
-    widthPx - logoPx - buttonPx * 2f - dpPx(24f)
+    widthPx - logoPx - buttonPx * 2f - dpPx(32f)
 ).coerceAtLeast(1f)
 
 /** Round 103 fit floor: below round 100's 0.55, so a wide app

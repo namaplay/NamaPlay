@@ -2,6 +2,7 @@
 
 package com.namaplay.app.screens
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
@@ -57,18 +58,15 @@ import com.namaplay.app.ui.theme.VisualStyle
 import com.namaplay.app.ui.theme.glassControlChipBorder
 import com.namaplay.app.ui.theme.glassControlChipColors
 import com.namaplay.app.ui.theme.glassControlColor
+import com.namaplay.app.ui.theme.glassSelectedControlColor
 import com.namaplay.app.ui.theme.glassDialogColor
 import com.namaplay.app.ui.theme.glassFilterChipColors
-import com.namaplay.app.ui.theme.glassFill
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import com.namaplay.app.ui.theme.GlassCard as Card
-import com.namaplay.app.ui.theme.SmallCardCornerRadius
-import com.namaplay.app.ui.theme.LargeCardCornerRadius
 import com.namaplay.app.ui.theme.LargeCardShape
 import com.namaplay.app.ui.theme.PillShape
 import com.namaplay.app.ui.theme.SmallCardShape
-import com.namaplay.app.ui.theme.concentricInnerRadius
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -108,6 +106,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,7 +124,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.namaplay.app.R
 import com.namaplay.app.VideoPlayerActivity
+import com.namaplay.app.components.CardTextSlot
 import com.namaplay.app.components.CountryFlagLabel
+import com.namaplay.app.components.cardTextSlotHeight
 import com.namaplay.app.components.DragEdgeAutoScroll
 import com.namaplay.app.components.pinScrollPositionForReorder
 import com.namaplay.app.components.DraggableFilterPill
@@ -302,7 +304,8 @@ fun LiveTvScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp,
                 bottom = 16.dp + bottomBarClearance()),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Round 128, item 6: clear 16dp row separation.
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { phoneHeader() }
         when {
             // Round 65, item 2: loaded channels stay visible during
@@ -560,20 +563,24 @@ fun LiveTvScreen(
 
 /**
  * A single channel card: logo + name (+ country flag / group).
- * Uses Material3 Card(onClick) so it is focusable and clickable with a TV remote.
+ *
+ * Frameless (Jason's Music 4 / 4Kurd screenshot): the double frame
+ * — outer GlassCard fill/border around an inner bordered logo
+ * stage panel — is gone in every visual style. The logo/icon sits
+ * directly on the background, larger (full-width stage, 4dp logo
+ * padding, 54dp placeholder icon), with name + category pill clean
+ * below it. GlassCard cannot do this: it always stacks its glass
+ * border (and a floored fill / neon tint / DEFAULT elevation), so
+ * the container is a plain Column + clickable with ripple
+ * indication, Role.Button and the same TV focus wiring
+ * (tvFocusItem key, goldFocus ring in LargeCardShape, bring-into-
+ * view) the Card carried. The category pill keeps its own fill/
+ * border; only the card and stage frames were removed.
  *
  * Round 81, item 7 — modernised from Jason's screenshot (3-column
  * grid, star in a big dark blob overlapping the logo, white-box
  * logos clashing with the glass, names truncating mid-"(720p)",
  * dead space in the logo box):
- *  - 16dp LargeCardShape, the poster-card radius, instead of 12dp.
- *  - The logo sits on a matte stage panel (faint onSurface tint +
- *    hairline border, concentric radius): transparent logos get a
- *    defined stage, white-box logos become inset rounded tiles
- *    (the image itself is clipped, see ChannelLogoImage) instead
- *    of hard white rectangles on glass. The tint is a plain alpha
- *    wash, so DEFAULT stays opaque (opaque card, tinted panel)
- *    and glass stays matte — no second glass fill is stacked.
  *  - The favourite star is a small circular chip inset from the
  *    stage corner (24dp phone / 36dp TV, round 82) with a thin
  *    light rim, not the old flush dark square covering the logo.
@@ -610,10 +617,34 @@ fun LiveTvScreen(
  * block instead of clipping.
  */
 internal object ChannelCardMetrics {
-    const val NAME_LINES = 2
+    const val NAME_LINES = 1
+    /** Frameless logo stage aspect (unchanged): uniform card heights. */
+    const val STAGE_ASPECT_RATIO = 1.6f
+    /** Logo inset inside the stage; was 10dp inside the framed panel. */
+    val logoPadding = 4.dp
+    /** LiveTv placeholder/fallback icon; was 36dp on the framed stage. */
+    val placeholderIconSize = 54.dp
     /** Original category/country text size (pre-round-81). */
     val categoryFontSize = 10.sp
     val categoryVerticalPadding = 3.dp
+    /** Round 128, item 6 — logo stage -> name gap. Round 129:
+     * the name below it takes the fixed compact one-line slot
+     * (top-aligned, not centred), so the gap reads the same on
+     * one- and two-line names. Round 130: nominal 6dp (was 8dp)
+     * so the visual logo->glyph gap matches the poster cards'
+     * ~6dp once the name's font leading is counted. */
+    val logoNameGap = 6.dp
+    /** Round 128, item 6 — name slot -> category chip gap.
+     * Round 130: nominal 2dp (was 4dp), same visual-gap rule
+     * as PosterCardMetrics.titleMetaGap. */
+    val nameCategoryGap = 2.dp
+    /** Compact chip line height for the 10sp category text
+     * (labelSmall's 16sp line made the pill tall and loose;
+     * round 130: 1.28x, the shared compact factor). */
+    val categoryLineHeight = 12.8.sp
+    /** Compact name line height: 1.28 x bodySmall 12sp
+     * (round 130, was 1.36x). */
+    val nameLineHeight = 15.4.sp
     val starChipPhone = 30.dp
     val starIconPhone = 16.dp
     val starChipTv = 36.dp
@@ -643,192 +674,202 @@ internal fun ChannelCard(
     val showName = CardDisplaySettings.showChannelName.value
     val showCategory = CardDisplaySettings.showChannelCategory.value
     val scheme = MaterialTheme.colorScheme
-    // Round 82, item 3: exact info heights from the typography
-    // line heights (font-scale aware), never heightIn(min=).
-    // Round 83, item 5: name height follows the restored
-    // original bodySmall line height (16sp), not titleSmall.
-    val density = LocalDensity.current
-    val nameHeight = ChannelCardMetrics.reservedHeight(
-        with(density) { MaterialTheme.typography.bodySmall.lineHeight.toDp() },
-        ChannelCardMetrics.NAME_LINES
-    )
-    val categoryHeight = with(density) {
-        MaterialTheme.typography.labelSmall.lineHeight.toDp()
-    } + ChannelCardMetrics.categoryVerticalPadding * 2
-    // Logo stage shape: concentric with the 16dp card at its 8dp
-    // inset (16 - 8 = 8dp), the poster-card rule.
-    val stageShape = RoundedCornerShape(
-        concentricInnerRadius(LargeCardCornerRadius, 8.dp))
-
-    Card(
-        onClick = onClick,
-        interactionSource = interactionSource,
+    // Round 129/130 — uniform compact slots (Jason's Live TV
+    // screenshot: two-line names made cards taller and pushed
+    // the category chip below its neighbours'). The name takes
+    // a fixed top-aligned two-line slot at the compact 15.4sp
+    // line height (30.8dp at fontScale 1.0 — not the loose
+    // round-82/83 reserve, and the text measures unbounded
+    // inside the slot so the second line is never squeezed),
+    // and the category pill takes a slot of one compact line
+    // + its vertical padding when the group is non-empty
+    // (round 130: empty groups reserve nothing). The logo
+    // stage stays uniform (aspect ratio), so name tops and
+    // chip Y align across the row at every font size.
+    // Frameless container: no card fill/border/elevation and no
+    // stage panel in any style — logo, name and category pill sit
+    // directly on the background. Clickable + ripple (clipped to
+    // the old card shape) and the goldFocus ring keep tap/focus
+    // feedback; the focused name colour below is unchanged.
+    Column(
         modifier = Modifier
             .tvFocusItem("tv-channel-${channel.favoriteKey}")
             .fillMaxWidth().tvBringIntoViewOnFocus(margin = 4.dp, horizontalMargin = 0.dp)
-            .goldFocus(isFocused, LargeCardShape, thin = isTv),
-        shape = LargeCardShape,
-        colors = CardDefaults.cardColors(
-            // Round 10: the unfocused fill must be the single glass fill,
-            // not a second raw surface next to the focused glassFill —
-            // GlassCard normalises this centrally too; explicit here so
-            // the intent is visible at the call site.
-            containerColor = if (isFocused)
-                glassFill(scheme.surfaceVariant)
-            else
-                glassFill(scheme.surface)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isFocused) 8.dp else 2.dp)
+            .goldFocus(isFocused, LargeCardShape, thin = isTv)
+            .clip(LargeCardShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
+        // Channel logo directly on the background; the aspect
+        // stage (no panel fill/border) only reserves uniform
+        // height and anchors the favourite chip.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .aspectRatio(ChannelCardMetrics.STAGE_ASPECT_RATIO),
+            contentAlignment = Alignment.Center
         ) {
-            // Channel logo on its matte stage panel.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1.6f)
-                    .clip(stageShape)
-                    .background(scheme.onSurface.copy(alpha = 0.06f))
-                    .border(
-                        1.dp,
-                        if (isFocused) scheme.primary.copy(alpha = 0.45f)
-                        else scheme.onSurface.copy(alpha = 0.10f),
-                        stageShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!showLogo) {
-                    // Logo hidden by card personalisation; stage + star stay.
-                } else {
-                    // Round 77, item 4: candidate chain (official
-                    // override -> playlist logo -> iptv-org alternate
-                    // -> one transient retry), TV-icon placeholder /
-                    // fallback. The NamaPlay splash mark is gone from
-                    // here: as placeholder+error it read as the
-                    // channel's own logo (Jason's 4Kurd screenshot).
-                    ChannelLogoImage(channel = channel)
-                }
+            if (!showLogo) {
+                // Logo hidden by card personalisation; stage + star stay.
+            } else {
+                // Round 77, item 4: candidate chain (official
+                // override -> playlist logo -> iptv-org alternate
+                // -> one transient retry), TV-icon placeholder /
+                // fallback. The NamaPlay splash mark is gone from
+                // here: as placeholder+error it read as the
+                // channel's own logo (Jason's 4Kurd screenshot).
+                ChannelLogoImage(channel = channel)
+            }
 
-                // ---- Favorite (star) toggle: small circular chip
-                // inset from the stage corner, above the logo ----
-                // Round 96: plain Box, not IconButton — IconButton's
-                // 48dp minimum made the black circle huge.
+            // ---- Favorite (star) toggle: small circular chip
+            // inset from the stage corner, above the logo ----
+            // Round 96: plain Box, not IconButton — IconButton's
+            // 48dp minimum made the black circle huge.
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .tvFocusItem("tv-star-${channel.favoriteKey}")
+                    .align(Alignment.TopEnd)
+                    .size(42.dp)
+                    .clickable(interactionSource = starInteractionSource, indication = null, onClick = onToggleFavorite)
+            ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .tvFocusItem("tv-star-${channel.favoriteKey}")
-                        .align(Alignment.TopEnd)
-                        .size(42.dp)
-                        .clickable(interactionSource = starInteractionSource, indication = null, onClick = onToggleFavorite)
+                        .size(if (isTv) ChannelCardMetrics.starChipTv else ChannelCardMetrics.starChipPhone)
+                        .settingsFocusBorder(isStarFocused, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(if (isTv) ChannelCardMetrics.starChipTv else ChannelCardMetrics.starChipPhone)
-                            .settingsFocusBorder(isStarFocused, CircleShape)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.38f))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                    ) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
-                        contentDescription = stringResource(
-                            if (isFavorite) R.string.tv_remove_favorite else R.string.tv_add_favorite
-                        ),
-                        tint = if (isFavorite)
-                            Color(0xFFFFC107) // amber for a starred channel
-                        else
-                            Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(
-                            if (isTv) ChannelCardMetrics.starIconTv
-                            else ChannelCardMetrics.starIconPhone
-                        )
+                Icon(
+                    imageVector = if (isFavorite) Icons.Default.Bookmark else Icons.Outlined.BookmarkBorder,
+                    contentDescription = stringResource(
+                        if (isFavorite) R.string.tv_remove_favorite else R.string.tv_add_favorite
+                    ),
+                    tint = if (isFavorite)
+                        Color(0xFFFFC107) // amber for a starred channel
+                    else
+                        Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(
+                        if (isTv) ChannelCardMetrics.starIconTv
+                        else ChannelCardMetrics.starIconPhone
                     )
-                    }
+                )
                 }
             }
+        }
 
-            if (showName || showCategory) {
-                Spacer(modifier = Modifier.height(8.dp))
-            }
+        // Round 130: the gap only when something actually
+        // follows it — an empty category no longer reserves a
+        // slot (below), so it must not leave this spacer behind
+        // as dead space either.
+        if (showName || (showCategory && channel.group.isNotEmpty())) {
+            Spacer(modifier = Modifier.height(ChannelCardMetrics.logoNameGap))
+        }
 
-            // Channel name: two lines in a fixed-height block so
-            // long names fit and every card keeps the same height.
-            if (showName) Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(nameHeight)
-                    .padding(horizontal = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
+        // Channel name in the fixed compact ONE-line slot
+        // (round 130, Jason: تک‌خطی): one line, then ellipsis, top-
+        // aligned so one-line names start at the same Y and the
+        // category chip below never moves.
+        if (showName) {
+            // Round 83, item 5: original size/weight
+            // (bodySmall 12sp Medium), not round 81's
+            // titleSmall SemiBold. Compact line height
+            // (round 128) so two lines stay tight.
+            val nameStyle = MaterialTheme.typography.bodySmall.copy(
+                lineHeight = ChannelCardMetrics.nameLineHeight,
+                // Round 130: no platform font padding, like the
+                // poster-card texts (visual-gap rule).
+                platformStyle = PlatformTextStyle(
+                    includeFontPadding = false
+                )
+            )
+            CardTextSlot(
+                slotHeight = cardTextSlotHeight(nameStyle, ChannelCardMetrics.NAME_LINES)
+            ) { slotModifier ->
                 Text(
                     text = channel.name,
-                    // Round 83, item 5: original size/weight
-                    // (bodySmall 12sp Medium), not round 81's
-                    // titleSmall SemiBold.
-                    style = MaterialTheme.typography.bodySmall,
+                    style = nameStyle,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 2,
+                    maxLines = ChannelCardMetrics.NAME_LINES,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
-                    color = if (isFocused) scheme.primary else scheme.onSurface
+                    color = if (isFocused) scheme.primary else scheme.onSurface,
+                    modifier = slotModifier.fillMaxWidth()
+                        .padding(horizontal = 2.dp)
                 )
             }
+        }
 
-            // Group / flag line as a small pill: country names and
-            // categories arrive in English from iptv-org; show them
-            // in the app language. The row height is reserved even
-            // for an empty group so grid rows stay aligned.
-            if (showCategory) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier.height(categoryHeight),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (channel.group.isNotEmpty()) {
-                        val language = LanguageUtils.getSavedLanguage(LocalContext.current)
-                        Box(
-                            modifier = Modifier
-                                .height(categoryHeight)
-                                .clip(PillShape)
-                                .background(scheme.onSurface.copy(alpha = 0.07f))
-                                .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), PillShape)
-                                .padding(horizontal = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (showCountryFlag) {
-                                // Round 67, item 1: Iran = Lion and Sun image.
-                                CountryFlagLabel(
-                                    country = channel.group,
-                                    text = IptvRepository.displayCountryName(channel.group, language),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = ChannelCardMetrics.categoryFontSize
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = scheme.onSurfaceVariant,
-                                    flagWidth = 14.dp
-                                )
-                            } else {
-                                Text(
-                                    text = IptvRepository.displayCategoryName(
-                                        channel.group.split(';').firstOrNull()?.trim() ?: channel.group,
-                                        language
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = ChannelCardMetrics.categoryFontSize,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = scheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+        // Group / flag line as a small pill: country names and
+        // categories arrive in English from iptv-org; show them
+        // in the app language. Round 129: fixed pill slot
+        // (compact line height + 3dp vertical padding) under
+        // the name slot. Round 130: an empty group shows no
+        // pill AND reserves no slot — the chip Y is already
+        // pinned by the name slot, the grid row follows its
+        // tallest card, and the reserved empty slot was pure
+        // dead space under every such channel.
+        if (showCategory && channel.group.isNotEmpty()) {
+            if (showName) {
+                Spacer(modifier = Modifier.height(
+                    ChannelCardMetrics.nameCategoryGap))
+            }
+            val language = LanguageUtils.getSavedLanguage(LocalContext.current)
+            val chipStyle = MaterialTheme.typography.labelSmall.copy(
+                fontSize = ChannelCardMetrics.categoryFontSize,
+                lineHeight = ChannelCardMetrics.categoryLineHeight,
+                platformStyle = PlatformTextStyle(
+                    includeFontPadding = false
+                )
+            )
+            CardTextSlot(
+                slotHeight = cardTextSlotHeight(chipStyle, 1) +
+                    ChannelCardMetrics.categoryVerticalPadding * 2,
+                contentAlignment = Alignment.TopCenter
+            ) { slotModifier ->
+            if (channel.group.isNotEmpty()) {
+            Box(
+                modifier = slotModifier
+                    .clip(PillShape)
+                    .background(scheme.onSurface.copy(alpha = 0.07f))
+                    .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), PillShape)
+                    .padding(
+                        horizontal = 9.dp,
+                        vertical = ChannelCardMetrics.categoryVerticalPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                if (showCountryFlag) {
+                    // Round 67, item 1: Iran = Lion and Sun image.
+                    CountryFlagLabel(
+                        country = channel.group,
+                        text = IptvRepository.displayCountryName(channel.group, language),
+                        style = chipStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = scheme.onSurfaceVariant,
+                        flagWidth = 14.dp
+                    )
+                } else {
+                    Text(
+                        text = IptvRepository.displayCategoryName(
+                            channel.group.split(';').firstOrNull()?.trim() ?: channel.group,
+                            language
+                        ),
+                        style = chipStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = scheme.onSurfaceVariant
+                    )
                 }
+            }
+            }
             }
         }
     }
@@ -876,7 +917,7 @@ private fun ChannelLogoImage(channel: TvChannel) {
                 imageVector = Icons.Default.LiveTv,
                 contentDescription = channel.name,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(ChannelCardMetrics.placeholderIconSize)
             )
         }
         val current = attempts.getOrNull(attempt)
@@ -894,10 +935,11 @@ private fun ChannelLogoImage(channel: TvChannel) {
                 contentDescription = channel.name,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(10.dp)
+                    .padding(ChannelCardMetrics.logoPadding)
                     // Round 81, item 7: round the logo's own corners
-                    // so a white-background logo reads as an inset
-                    // tile on the stage panel, not a hard rectangle.
+                    // so a white-background logo reads as a rounded
+                    // tile directly on the background (frameless
+                    // card), not a hard rectangle.
                     .clip(RoundedCornerShape(8.dp)),
                 contentScale = ContentScale.Fit,
                 onLoading = { loaded = false },
@@ -1146,7 +1188,7 @@ private fun LiveTvBrowsePill(
     val scheme = MaterialTheme.colorScheme
     val glassStyle = LocalVisualStyle.current != VisualStyle.DEFAULT
     val labelColor = when {
-        selected && glassStyle -> scheme.primary
+        selected && glassStyle -> scheme.onPrimary
         selected -> scheme.onSecondaryContainer
         glassStyle -> scheme.onSurface
         else -> scheme.onSecondary
@@ -1172,6 +1214,7 @@ private fun LiveTvBrowsePill(
         shape = PillShape,
         colors = CardDefaults.cardColors(
             containerColor = when {
+                selected && glassStyle -> glassSelectedControlColor()
                 glassStyle -> glassControlColor()
                 selected -> scheme.secondaryContainer
                 else -> scheme.secondary

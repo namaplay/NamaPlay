@@ -21,6 +21,15 @@ import com.namaplay.app.components.FilterPillOrder
  * shown, fully rounded pill, 58dp,
  * Home/Discover/Favorites/Downloads/Settings since round 100),
  * so an upgrade changes nothing until the user opts in.
+ *
+ * The first section in the stored order is also the section the
+ * app opens on (see [BottomBarLogic.startupRoute]): reordering
+ * another section to the front makes that section the startup
+ * section on the next launch, on the phone bar and the TV rail
+ * alike. The order itself — persisted here and carried in
+ * backups — is the only input, so a restored backup's first
+ * section opens first too, with no separate setting to keep in
+ * sync.
  */
 
 /** Which tabs show their text label under the icon. */
@@ -90,7 +99,7 @@ enum class BottomBarShape {
 
 /**
  * Pure bottom-bar logic, free of Compose/Android types so it is
- * unit-testable (BottomBarSettingsRound57Test).
+ * unit-testable (BottomBarSettingsTest).
  */
 object BottomBarLogic {
 
@@ -292,6 +301,20 @@ object BottomBarLogic {
     }
 
     /**
+     * The section the app opens on for a [stored] tab order: the
+     * first tab of the bar / rail exactly as the user sees it.
+     * Going through [sanitizeOrder] means every stored form is
+     * safe — empty, unknown or duplicated ids fall back towards
+     * the default order (Home first), a pre-Downloads order opens
+     * on whatever the round-100 migration puts first, and a full
+     * reordered order (the persisted form and the backup form
+     * alike) opens on its first section, whichever of the five
+     * that is.
+     */
+    fun startupRoute(stored: List<String>): String =
+        sanitizeOrder(stored).first()
+
+    /**
      * Scrub math (item 4): the logical tab index under a finger at
      * physical [xPx] inside a bar row [widthPx] wide holding [count]
      * equal tabs. In RTL the first logical tab sits at the physical
@@ -463,6 +486,23 @@ object BottomBarSettings {
             }
         }
         return true
+    }
+
+    /**
+     * The section a launch opens on: the first section of the
+     * current order (see [BottomBarLogic.startupRoute]). Read at
+     * splash timeout, so the persisted order is loaded before the
+     * landing section is chosen even though the bar / rail itself
+     * only composes after splash. Reorder, reset and backup
+     * import all publish through [order], so the next launch —
+     * including a relaunch in the same process — reads the new
+     * first section; the running session's back stack is never
+     * moved by this (its anchor is the section it started on,
+     * see AppScreens.sectionNavigationPlan).
+     */
+    fun startupRoute(context: Context): String {
+        ensureLoaded(context)
+        return BottomBarLogic.startupRoute(order.value)
     }
 
     private fun persist(context: Context) {

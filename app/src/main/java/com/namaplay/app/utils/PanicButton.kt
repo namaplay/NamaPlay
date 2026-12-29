@@ -67,12 +67,21 @@ object PanicButton {
      * toggle can turn it off, which hides the icon immediately (the
      * player re-reads this pref on resume).
      */
-    fun isPanicButtonEnabled(context: Context): Boolean =
+    fun isPanicButtonEnabled(context: Context): Boolean = try {
+        // Raw read: a wrong-typed stored value must not throw
+        // ClassCastException into the player/settings.
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, true)
+            .all[KEY_ENABLED] as? Boolean ?: true
+    } catch (_: Exception) {
+        true
+    }
 
     fun setPanicButtonEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_ENABLED, enabled).apply()
+        try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_ENABLED, enabled).apply()
+        } catch (_: Exception) {
+            // A failed write keeps the previous value.
+        }
     }
 }

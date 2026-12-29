@@ -165,6 +165,7 @@ import com.namaplay.app.notifications.SeriesFollowToggle
 import com.namaplay.app.notifications.rememberSeriesFollowToggle
 import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberViewMode
+import com.namaplay.app.components.rememberPosterLayoutScroll
 import com.namaplay.app.components.settingsFocusBorder
 import com.namaplay.app.components.tvFocusBorder
 import com.namaplay.app.utils.DeviceUtils
@@ -186,6 +187,7 @@ import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.ViewMode
 import com.namaplay.app.utils.localizeDigits
+import com.namaplay.app.utils.localizeTitleDigits
 import java.util.UUID
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
@@ -207,7 +209,12 @@ import androidx.compose.material.icons.filled.Refresh
  */
 @Composable
 fun FavoriteGroup.displayName(): String =
-    if (isDefault) stringResource(R.string.favorites) else name
+    if (isDefault) stringResource(R.string.favorites)
+    // Display only: a Persian playlist name's digits render
+    // Persian; the stored name (rename field, matching) is raw.
+    else name.localizeTitleDigits(
+        LanguageUtils.getSavedLanguage(LocalContext.current)
+    )
 
 /**
  * Round 69, item 6 — Favourites header title: the selected
@@ -298,8 +305,8 @@ fun FavoritesScreen(navController: NavController) {
     // Explore, and Explore picks no longer change Favourites.
     // Default 2 columns here (the round-8 Favourites look); wide
     // screens keep 3, TV keeps 6 via its own content.
-    val (viewMode, onViewModeChange) = rememberViewMode(GridSection.FAVORITES)
-    val (gridColumns, onGridColumnsChange) = rememberGridColumns(
+    val (viewMode, applyViewModeChange) = rememberViewMode(GridSection.FAVORITES)
+    val (gridColumns, applyGridColumnsChange) = rememberGridColumns(
         section = GridSection.FAVORITES,
         sectionDefault = FAVORITES_DEFAULT_GRID_COLUMNS,
         wideColumns = 3
@@ -347,9 +354,12 @@ fun FavoritesScreen(navController: NavController) {
     // (reorderFavoritesForDrag), so a drag can never break pinned-first.
     // Round 75 (item 2): search filters AFTER sorting, so the
     // active sort and pinned-first order survive filtering exactly.
-    val displayedFavorites = remember(favorites, favoritesSort, favoritesSearchQuery) {
+    val displayedFavorites = remember(
+        favorites, favoritesSort, favoritesSearchQuery
+    ) {
         filterFavoritesByTitle(
-            sortFavorites(favorites, favoritesSort), favoritesSearchQuery
+            sortFavorites(favorites, favoritesSort),
+            favoritesSearchQuery
         )
     }
     // Round 74 (item 1): chip counts derived from the LIVE
@@ -435,6 +445,24 @@ fun FavoritesScreen(navController: NavController) {
     // Round 121: hoisted so the Last Watched scroll drives
     // the same tabs+filter collapse as the favourites lists.
     val phoneHistoryListState = rememberLazyListState()
+    // Round 138, item 2: grid/list + 2/3 switches keep the first
+    // visible item instead of jumping to the top (see
+    // PosterLayoutScroll). Wraps the round-77 hoisted states
+    // above, so the scroll-to-top disc and header collapse keep
+    // reading them; no header items precede the posters here.
+    val layoutScroll = rememberPosterLayoutScroll(
+        headerItems = 0,
+        gridState = phoneFavGridState,
+        listState = phoneFavListState
+    )
+    val onViewModeChange: (ViewMode) -> Unit = { target ->
+        layoutScroll.switchViewMode(viewMode, target, applyViewModeChange)
+    }
+    val onGridColumnsChange: (Int) -> Unit = { target ->
+        layoutScroll.switchGridColumns(
+            viewMode, gridColumns, target, applyGridColumnsChange)
+    }
+    layoutScroll.RestoreEffect(viewMode, gridColumns)
 
     // Round 93 (item 5) + round 105: the segmented tabs
     // AND the chips row (with search / sort / overflow, and
@@ -774,7 +802,7 @@ fun FavoritesScreen(navController: NavController) {
             onDismissRequest = { showDeleteGroupDialog = false },
             title = { DialogTitle(stringResource(R.string.delete_playlist), Icons.Default.Delete, destructive = true) },
             text = { 
-                Text(stringResource(R.string.delete_playlist_message, groupToDelete!!.name)) 
+                Text(stringResource(R.string.delete_playlist_message, groupToDelete!!.name.localizeTitleDigits(language))) 
             },
             confirmButton = {
                 TextButton(
@@ -857,7 +885,7 @@ fun FavoritesScreen(navController: NavController) {
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 4.dp).size(18.dp))
                             Text(
-                                text = group.name,
+                                text = group.name.localizeTitleDigits(language),
                                 modifier = Modifier.padding(start = 8.dp)
                             )
                         }
@@ -1029,7 +1057,12 @@ fun FavoritesScreen(navController: NavController) {
         // now: header pill + slim tabs here, ONE icon toolbar row and
         // ONE playlist chip strip in playlistHeader below. No function
         // was removed — see the toolbar/strip comments there.
-        val commonHeader: @Composable () -> Unit = {
+        // onClearHistory is non-null only from LastWatchedPanel while
+        // history records exist: it opens that panel's existing
+        // clear confirmation. Bookmarks passes null (playlistHeader),
+        // so no trash disc ever appears there.
+        val commonHeader: @Composable (onClearHistory: (() -> Unit)?) -> Unit =
+            { onClearHistory ->
             Column {
                 AnimatedVisibility(
                     visible = true,
@@ -1046,7 +1079,7 @@ fun FavoritesScreen(navController: NavController) {
                             selectedGroup = selectedGroup,
                             historyTitle = stringResource(R.string.last_watched),
                             allTitle = stringResource(R.string.favorites_all)
-                        ),
+                        ).localizeTitleDigits(language),
                         navController = navController
                     )
                 }
@@ -1160,6 +1193,24 @@ fun FavoritesScreen(navController: NavController) {
                         modifier = Modifier
                             .tvFocusItem("favorite-filter-series").weight(1f)
                     )
+                    // Compact trash disc at the END of the filter row
+                    // (logical end: fa left, en right), same 34dp
+                    // height as the tabs, replacing the old full-width
+                    // «پاک کردن آخرین تماشاها» pill row under it.
+                    // Last Watched only, and only while records exist
+                    // (the panel passes null otherwise); tap opens the
+                    // existing confirmation dialog in the panel.
+                    onClearHistory?.let { clearHistory ->
+                        FavoritesIconAction(
+                            icon = Icons.Default.Delete,
+                            contentDescription = stringResource(
+                                R.string.history_clear_all),
+                            danger = true,
+                            size = 34.dp,
+                            focusId = "history-clear",
+                            onClick = clearHistory
+                        )
+                    }
                 }
                 }
                 }
@@ -1297,7 +1348,7 @@ fun FavoritesScreen(navController: NavController) {
                 }
             }
             Column {
-                commonHeader()
+                commonHeader(null)
                 // Round 93 (items 2+3): the icon toolbar row is
                 // GONE (Jason: three header rows were too tall).
                 // Search and sort stay visible as discs beside
@@ -1343,7 +1394,7 @@ fun FavoritesScreen(navController: NavController) {
                                 FavoritesSort.NEWEST to R.string.favorites_sort_newest_added,
                                 FavoritesSort.OLDEST to R.string.favorites_sort_oldest_added,
                                 FavoritesSort.RATING_LOW to R.string.favorites_sort_rating_low,
-                                FavoritesSort.RATING_HIGH to R.string.favorites_sort_rating_high
+                                FavoritesSort.RATING_HIGH to R.string.favorites_sort_rating_high,
                             ).forEach { (sort, labelRes) ->
                                 DropdownMenuItem(
                                     text = { Text(stringResource(labelRes)) },
@@ -2379,6 +2430,19 @@ fun FavoritesScreen(navController: NavController) {
                                             onClick = { handleFavoriteClick(favorite) },
                                             faTitle = favorite.faTitle,
                                             countries = favorite.country,
+                                            genres = favorite.genres,
+                                            durationProbeSources =
+                                                if (favorite.type == "movie") {
+                                                    favorite.sources
+                                                } else {
+                                                    emptyList()
+                                                },
+                                            durationProbeKey =
+                                                if (favorite.type == "movie") {
+                                                    "movie:${favorite.id}"
+                                                } else {
+                                                    null
+                                                },
                                             // Round 9, item 7 — filled heart
                                             // on the poster thumb; tapping it
                                             // opens the same remove-confirm
@@ -2447,7 +2511,8 @@ fun FavoritesScreen(navController: NavController) {
                             bottom = 12.dp + bottomBarClearance() +
                                 if (selectionMode) 64.dp else 0.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        // Round 128, item 7: 16dp grid row gap.
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         itemsIndexed(displayedFavorites, key = { _, it -> favoriteKey(it) }) { index, favorite ->
                             DraggableFavoriteItem(
@@ -2455,7 +2520,7 @@ fun FavoritesScreen(navController: NavController) {
                                 index = index,
                                 itemCount = displayedFavorites.size,
                                 columns = favColumns,
-                                horizontalSpacing = 10.dp, verticalSpacing = 10.dp,
+                                horizontalSpacing = 10.dp, verticalSpacing = 16.dp,
                                 // Drag reorder only in Custom sort, outside selection
                                 // mode, and only in the "All favorites" view.
                                 enabled = favoritesSort == FavoritesSort.CUSTOM && !selectionMode && canReorder,
@@ -2619,6 +2684,7 @@ private fun FavoritesIconAction(
     selected: Boolean = false,
     emphasized: Boolean = false,
     danger: Boolean = false,
+    size: Dp = 36.dp,
     focusId: String,
     onClick: () -> Unit
 ) {
@@ -2628,7 +2694,7 @@ private fun FavoritesIconAction(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        modifier = modifier.size(36.dp)
+        modifier = modifier.size(size)
             .tvFocusItem(focusId)
             .settingsFocusBorder(focused, CircleShape),
         shape = CircleShape,
@@ -2829,26 +2895,31 @@ fun FavoriteItemCard(
                         tint = Color.White, modifier = Modifier.size(14.dp))
                 }
             }
-            // Round 66, item 4 (same class as the list-row ⋮): the
-            // 48dp minimum interactive size inflated this 34dp phone
-            // button to a 48dp black box centred in its slot,
-            // overflowing the poster corner. Enforcement off, so the
-            // matte disc on the poster is exactly 34dp (48dp on TV,
-            // unchanged) and inset 4dp from the corner like the
-            // heart/rating/type badges.
+            // Round 130: ⋮ back on poster bottom-end, medium 35dp visual disc in 40dp touch (48 TV), title full width.
             Box(Modifier.align(Alignment.BottomEnd).padding(4.dp)) {
                 CompositionLocalProvider(
                     LocalMinimumInteractiveComponentSize provides Dp.Unspecified
                 ) {
-                    IconButton(
-                        onClick = { showMenu = true; restoreAfterMenu = true }, interactionSource = menuInteraction,
-                        modifier = Modifier.tvFocusItem("favorite-menu-${favorite.type}-${favorite.id}")
-                            .size(if (DeviceUtils.isTv(context)) 48.dp else 34.dp)
-                            .settingsFocusBorder(menuFocused, RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                    val glassStyle = LocalVisualStyle.current != VisualStyle.DEFAULT
+                    Surface(
+                        onClick = { showMenu = true; restoreAfterMenu = true },
+                        interactionSource = menuInteraction,
+                        modifier = Modifier
+                            .tvFocusItem("favorite-menu-${favorite.type}-${favorite.id}")
+                            .size(if (DeviceUtils.isTv(context)) 48.dp else 40.dp)
+                            .settingsFocusBorder(menuFocused, CircleShape)
+                            .glassBorder(CircleShape),
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        contentColor = Color.White
                     ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.favorite_more_options),
-                            tint = Color.White, modifier = Modifier.size(18.dp))
+                        Box(contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(if (DeviceUtils.isTv(context)) 40.dp else 35.dp).background(Color.Black.copy(alpha = 0.72f), CircleShape).glassBorder(CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.MoreVert,
+                                contentDescription = stringResource(R.string.favorite_more_options),
+                                modifier = Modifier.size(20.dp))
+                            }
+                        }
                     }
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
@@ -2968,7 +3039,9 @@ private fun FavoriteListMenu(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val glassStyle = LocalVisualStyle.current != VisualStyle.DEFAULT
-    Box(Modifier.padding(start = 8.dp)) {
+    // Round 128, item 10: no start padding — the row's end column
+    // spaces this disc from the text.
+    Box {
         CompositionLocalProvider(
             LocalMinimumInteractiveComponentSize provides Dp.Unspecified
         ) {

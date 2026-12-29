@@ -33,7 +33,7 @@ object DownloadStore {
         val prefs = context.getSharedPreferences(
             PREFS_NAME, Context.MODE_PRIVATE
         )
-        val json = prefs.getString(KEY_DOWNLOADS_JSON, null)
+        val json = prefs.all[KEY_DOWNLOADS_JSON] as? String
         if (json.isNullOrBlank()) {
             emptyList()
         } else {
@@ -53,10 +53,7 @@ object DownloadStore {
                         "${records.size} record(s) salvaged"
                 )
                 runCatching {
-                    if (prefs.getString(
-                            KEY_DOWNLOADS_JSON_CORRUPT, null
-                        ) != json
-                    ) {
+                    if (prefs.all[KEY_DOWNLOADS_JSON_CORRUPT] != json) {
                         prefs.edit()
                             .putString(KEY_DOWNLOADS_JSON_CORRUPT, json)
                             .commit()
@@ -172,12 +169,18 @@ object DownloadStore {
             val array = root.optJSONArray("items")
                 ?: return emptyList<DownloadRecord>() to
                     (json.isNotBlank() && json.trim() != "{}")
-            val records = buildList {
+            val parsed = buildList {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
                     parseItem(obj)?.let { add(it) }
                 }
             }
+            // Duplicate ids (old double-write, hand-edited
+            // store) crash the Downloads lazy list, whose
+            // group keys derive from record identity, and
+            // make every id-addressed action ambiguous.
+            // First occurrence wins, as in the salvage path.
+            val records = parsed.distinctBy { it.id }
             return records to (records.size != array.length())
         } catch (e: Exception) {
             runCatching { Log.e(TAG, "Corrupt download records JSON", e) }
@@ -222,14 +225,14 @@ object DownloadStore {
                 .ifBlank { DownloadLogic.mimeTypeFor(fileName) },
             status = status,
             downloadedBytes = obj.optLong("downloadedBytes", 0L).coerceAtLeast(0L),
-            totalBytes = obj.optLong("totalBytes", -1L),
+            totalBytes = obj.optLong("totalBytes", -1L).coerceAtLeast(-1L),
             createdAt = obj.optLong("createdAt", 0L),
             updatedAt = obj.optLong("updatedAt", 0L),
             completedAt = obj.optLong("completedAt", 0L),
             errorMessage = obj.optNullableString("errorMessage"),
             outputUri = obj.optNullableString("outputUri"),
             outputPath = obj.optNullableString("outputPath"),
-            outputSizeBytes = obj.optLong("outputSizeBytes", 0L),
+            outputSizeBytes = obj.optLong("outputSizeBytes", 0L).coerceAtLeast(0L),
             etag = obj.optNullableString("etag"),
             lastModified = obj.optNullableString("lastModified"),
             // Records saved before catalogue identity / network
@@ -254,8 +257,10 @@ object DownloadStore {
                 .coerceAtLeast(0L),
             watchedFinished = obj.optBoolean("watchedFinished", false),
             // Records saved before round 110 have no retry state.
+            // Bounded: an absurd stored count must not
+            // overflow the retry arithmetic on failure.
             retryAttempts = obj.optInt("retryAttempts", 0)
-                .coerceAtLeast(0),
+                .coerceIn(0, 1000),
             nextRetryAtMs = obj.optLong("nextRetryAtMs", 0L)
                 .coerceAtLeast(0L)
         )

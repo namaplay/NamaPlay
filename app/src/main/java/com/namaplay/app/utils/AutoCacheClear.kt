@@ -280,18 +280,18 @@ object AutoCacheClear {
 
     /**
      * Display label for a custom amount: the exact whole MB the
-     * user typed ("9800 MB", Persian digits in the Persian UI),
+     * user typed ("9800 MB" / «۹۸۰۰ مگابایت» in the Persian UI),
      * at every size. Deliberately NOT [CacheUtils.formatSize] on
      * the byte count — that switches to one-decimal GB at
      * 1024 MB (9800 MB -> "9.6 GB"), which reads as a different,
-     * rounded amount (round 57, item 5). The unit letters stay
-     * Latin, same convention as formatSize. Also used for the
+     * rounded amount (round 57, item 5). Also used for the
      * dialog's min/max labels, so the bounds are stated in the
-     * same unit the field takes ("5 MB".."10240 MB", not
-     * "10 GB" for a field that wants 10240).
+     * same unit the field takes ("5 MB".."10240 MB" /
+     * «۵ مگابایت»..«۱۰۲۴۰ مگابایت», not "10 GB" for a field that
+     * wants 10240).
      */
     fun formatCustomMb(mb: Int, language: String): String =
-        "$mb MB".localizeDigits(language)
+        formatLocalizedSizeText("$mb MB", language) ?: "$mb MB"
 
     /**
      * Parses the custom-amount field: a whole number of MB within

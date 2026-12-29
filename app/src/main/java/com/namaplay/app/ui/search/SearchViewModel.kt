@@ -24,6 +24,57 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/**
+ * Pure decision logic for «جستجوی هم‌زمان» / Instant search, kept
+ * free of Android types so it is unit-testable. The setting
+ * defaults ON (StorageUtils.INSTANT_SEARCH_DEFAULT), which is the
+ * behaviour the Search screen always had: a debounced search while
+ * typing. OFF means typing never searches — only an explicit
+ * submit (Enter, the search button, a recent-search chip) does.
+ */
+internal object InstantSearchLogic {
+
+    /** Typing pause before an instant search fires (unchanged). */
+    const val DEBOUNCE_MS = 300L
+
+    enum class QueryChangeAction {
+        /** Query cleared: back to history / country stories. */
+        CLEAR,
+
+        /** Instant on: search after [DEBOUNCE_MS] of no typing. */
+        DEBOUNCED_SEARCH,
+
+        /** Instant off: keep the text, wait for an explicit submit. */
+        WAIT_FOR_SUBMIT
+    }
+
+    fun onQueryChanged(
+        instantSearchEnabled: Boolean,
+        trimmedQuery: String
+    ): QueryChangeAction = when {
+        trimmedQuery.isEmpty() -> QueryChangeAction.CLEAR
+        instantSearchEnabled -> QueryChangeAction.DEBOUNCED_SEARCH
+        else -> QueryChangeAction.WAIT_FOR_SUBMIT
+    }
+
+    /**
+     * Whether a filter change may re-run the network search for a
+     * query whose response is not cached. With instant search off
+     * it may not: the typed-but-unsubmitted text must not be
+     * searched until the user submits it (the filters then apply
+     * to that submit). Cached responses are re-filtered locally in
+     * either mode and never reach this check.
+     */
+    fun filterChangeMaySearch(
+        instantSearchEnabled: Boolean,
+        hasSearched: Boolean
+    ): Boolean = instantSearchEnabled && hasSearched
+
+    /** Backup import: an absent field keeps the current choice. */
+    fun resolveBackup(imported: Boolean?, current: Boolean): Boolean =
+        imported ?: current
+}
+
 class SearchViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = SearchRepository(application)
     private val countryRepository = CountryRepository(application)
@@ -82,6 +133,12 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     var isSearchHistoryEnabled by mutableStateOf(true)
         private set
 
+    /** «جستجوی هم‌زمان» — default on (see [InstantSearchLogic]).
+     * Re-read on Search entry and on every keystroke, so flipping
+     * it in Settings applies without a restart. */
+    var isInstantSearchEnabled by mutableStateOf(true)
+        private set
+
     private var searchJob: Job? = null
     private var debounceJob: Job? = null
     private var genresJob: Job? = null
@@ -135,10 +192,13 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
             // Response for this query is cached: re-filter it locally.
             // If a search is still in flight, its completion applies
             // the new filters anyway — no second fetch, no flash.
-            if (!isLoading) searchResults = filters.applyToSearchResults(rawSearchResults)
+            if (!isLoading) applyFiltersToResults()
             return
         }
-        if (hasSearched) {
+        // Instant search off: never search unsubmitted text from a
+        // filter tap; the filters apply when the user submits.
+        if (InstantSearchLogic.filterChangeMaySearch(
+                instantSearchEnabled(), hasSearched)) {
             debounceJob?.cancel()
             search(query)
         }
@@ -146,12 +206,24 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearFilters() = updateFilters(ExploreFilters())
 
+    /** Apply [filters] to the cached raw response. */
+    private fun applyFiltersToResults() {
+        searchResults = filters.applyToSearchResults(rawSearchResults)
+    }
+
     /** Re-read the history toggle and list (e.g. after the Settings screen changed them). */
     fun refreshSearchHistory() {
         val app = getApplication<Application>()
         isSearchHistoryEnabled = StorageUtils.isSearchHistoryEnabled(app)
+        isInstantSearchEnabled = StorageUtils.isInstantSearchEnabled(app)
         searchHistory = if (isSearchHistoryEnabled) StorageUtils.getSearchHistory(app) else emptyList()
     }
+
+    /** Current instant-search choice, re-read so a Settings flip
+     * applies to the very next keystroke/filter tap. */
+    private fun instantSearchEnabled(): Boolean =
+        StorageUtils.isInstantSearchEnabled(getApplication())
+            .also { isInstantSearchEnabled = it }
 
     /**
      * Record the current query as a recent search. Called on explicit submit and
@@ -173,34 +245,47 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSearchQuery(query: String) {
         if (query == searchQuery) return
-        // Both the TV EditText and the phone field search live as the user types.
-        // A late response to the old query must not surface (the in-flight
-        // job is cancelled below).
+        // A late response to the old query must not surface (the
+        // in-flight job is cancelled below), in either mode.
         searchJob?.cancel()
         debounceJob?.cancel()
         searchQuery = query
         errorMessage = null
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
-            // Explicit empty query: back to history / country stories.
-            searchResults = emptyList()
-            rawSearchResults = emptyList()
-            lastFetchedQuery = null
-            hasSearched = false
-            isLoading = false
-            return
-        }
-        // Round 21 (K): do NOT clear searchResults on every keystroke.
-        // Clearing flipped the screen between its two lazy layouts and
-        // destroyed the focused TextField, so the keyboard closed on
-        // every keystroke. The previous results stay visible until the
-        // new response arrives (the screen is hoisted so the field
-        // survives either way).
-        hasSearched = true
-        // Wait for a typing pause before searching; a new keystroke cancels this.
-        debounceJob = viewModelScope.launch {
-            delay(300)
-            search(trimmed)
+        when (InstantSearchLogic.onQueryChanged(
+            instantSearchEnabled(), trimmed)) {
+            InstantSearchLogic.QueryChangeAction.CLEAR -> {
+                // Explicit empty query: back to history / country stories.
+                searchResults = emptyList()
+                rawSearchResults = emptyList()
+                lastFetchedQuery = null
+                hasSearched = false
+                isLoading = false
+            }
+            InstantSearchLogic.QueryChangeAction.WAIT_FOR_SUBMIT -> {
+                // Instant search off: typing only edits the text.
+                // Previous results (if any) stay until the user
+                // submits; hasSearched is left as-is so a never-
+                // submitted query still shows the initial state,
+                // not "no results". No debounce, no network.
+                isLoading = false
+            }
+            InstantSearchLogic.QueryChangeAction.DEBOUNCED_SEARCH -> {
+                // Round 21 (K): do NOT clear searchResults on every
+                // keystroke. Clearing flipped the screen between its
+                // two lazy layouts and destroyed the focused
+                // TextField, so the keyboard closed on every
+                // keystroke. The previous results stay visible until
+                // the new response arrives (the screen is hoisted so
+                // the field survives either way).
+                hasSearched = true
+                // Wait for a typing pause before searching; a new
+                // keystroke cancels this.
+                debounceJob = viewModelScope.launch {
+                    delay(InstantSearchLogic.DEBOUNCE_MS)
+                    search(trimmed)
+                }
+            }
         }
     }
 
@@ -232,7 +317,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                 // filters narrow + sort that response client-side (AND).
                 rawSearchResults = result.posters
                 lastFetchedQuery = query
-                searchResults = filters.applyToSearchResults(rawSearchResults)
+                applyFiltersToResults()
             } catch (e: CancellationException) {
                 throw e // A later query must not surface as an error or overwrite results.
             } catch (e: Exception) {

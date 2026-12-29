@@ -119,7 +119,8 @@ internal fun TvLiveTvContent(
         modifier = Modifier.weight(1f).fillMaxSize().clipToBounds(), state = state,
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 32.dp, bottom = scrollSpace.bottomPadding()),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Round 128, item 6: clear 16dp row separation, same as phone.
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (!TV_PIN_HEADER) item(key = "tv-pinned-header", span = { GridItemSpan(maxLineSpan) }) { pinnedHeader() }
         item(key = "tv-controls", span = { GridItemSpan(maxLineSpan) }) {

@@ -18,7 +18,7 @@ class HomeBannerRepository(context: Context) {
         var firstError: Exception? = null
         val newestMovies: List<Movie> = try {
             // The same repository-level ad rule applies to banner movie slides.
-            movies.getMovieBatch(0, 0, FilterType.DEFAULT, minItems = 5).items
+            movies.getMovieBatch(0, 0, FilterType.DEFAULT, minItems = 8).items
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

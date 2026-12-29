@@ -282,7 +282,17 @@ internal fun TvFavoritesContent(
                 )
             },
             tvTabFocus = historyTab,
-            tvEmptyAction = { navController.navigate(AppScreens.Home.route) },
+            // Section navigation (not a plain push): Home may
+            // already sit under Bookmarks, or Bookmarks may be
+            // the startup section — either way this lands on
+            // the Home root without stacking a duplicate
+            // section a later rail switch could restore onto
+            // the wrong section.
+            tvEmptyAction = {
+                AppScreens.navigateToSection(
+                    navController, AppScreens.Home.route
+                )
+            },
             // Round 47, item 6: MENU / held OK in آخرین تماشاها → details.
             onOpenDetails = { entry ->
                 navController.navigate(
@@ -298,7 +308,7 @@ internal fun TvFavoritesContent(
             modifier = Modifier.weight(1f).fillMaxSize().clipToBounds(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 32.dp, bottom = scrollSpace.bottomPadding()),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp) // Round 128, item 7: 16dp row gap
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.tvResetGridRowOnFocus()) {
@@ -376,7 +386,13 @@ internal fun TvFavoritesContent(
                                 }
                             }
                         } else {
-                            TextButton(onClick = { navController.navigate(AppScreens.Home.route) },
+                            // Same section navigation as the
+                            // history empty action above.
+                            TextButton(onClick = {
+                                AppScreens.navigateToSection(
+                                    navController, AppScreens.Home.route
+                                )
+                            },
                                 modifier = Modifier.focusRequester(firstCardFocus)
                                     .focusProperties {
                                         up = if (groups.isNotEmpty()) groupFocus else favoritesTab

@@ -4,6 +4,7 @@ import com.namaplay.app.utils.cachedRegex
 
 import com.namaplay.app.data.model.Season
 import com.namaplay.app.data.model.Source
+import com.namaplay.app.data.model.isTrailerQuality
 import java.util.Locale
 
 /**
@@ -494,6 +495,16 @@ internal fun qualityVariantRank(token: String): Int {
  */
 internal fun normalizeQualityToken(text: String): String {
     return text
+        // A server-track suffix names the host, not the encode:
+        // «720 (سرور سریع)» is the description's plain 720 size,
+        // exactly as «720 زیرنویس» is. Without this the token
+        // never matched and the fast-server link alone showed
+        // no size (its exact size is probed regardless — see
+        // shouldProbeExactSize — this keeps the description
+        // size as the immediate fallback).
+        .replace(cachedRegex("""\(\s*سرور[^)]*\)"""), "")
+        .replace(cachedRegex("""(?i)\(\s*server[^)]*\)"""), "")
+        .replace(cachedRegex("""سرور\s*(?:سریع|دوم|اول)?"""), "")
         .replace(cachedRegex("(?i)زیرنویس|دوبله"), "")
         .replace(" ", "")
         .uppercase(Locale.ROOT)
@@ -693,7 +704,7 @@ internal fun parseDescriptionQualitySizes(
                 else QualitySize(hi, lo)
             }
         } ?: continue
-        explicit.putIfAbsent(token, size)
+        if (!explicit.containsKey(token)) explicit[token] = size
     }
     // Round 20: a per-episode range with a second size after a comma
     // ("کیفیت 720 ( 71----107 مگابایت , قسمت پانزدهم 207 مگابایت )"):
@@ -942,7 +953,11 @@ internal fun List<Source>.withEmbeddedSourceSizes(): List<Source> =
  * An embedded "949 MB …" prefix is used first; otherwise the size
  * already attached to the source (by the description matcher or by
  * an earlier [withEmbeddedSourceSizes] pass) with the token read off
- * the cleaned quality. Deduped by normalised token.
+ * the cleaned quality. Deduped by normalised token. Teaser
+ * sources never contribute: a teaser's embedded size («45 MB
+ * تیزر 720») must not size the film's own 720 chip, nor create
+ * a chip for a quality only the teaser has — the same rule
+ * [exactProbedQualitySizePairs] already applied.
  */
 internal fun List<Source>.embeddedQualitySizePairs(): List<QualitySizePair> {
     // One entry per (token, size): two tracks at the same quality
@@ -952,6 +967,7 @@ internal fun List<Source>.embeddedQualitySizePairs(): List<QualitySizePair> {
     // the pill instead of one track's size for both.
     val seen = linkedMapOf<String, QualitySizePair>()
     for (source in this) {
+        if (isTrailerQuality(source.quality)) continue
         // Round 20: strip the provider's zero-size placeholder
         // ("00MB …") BEFORE parsing — the old code passed the raw
         // string to parseEmbeddedSourceSize, whose leading-size
@@ -969,10 +985,49 @@ internal fun List<Source>.embeddedQualitySizePairs(): List<QualitySizePair> {
         val size = parsed?.first
             ?: source.size?.let { QualitySize(it, source.sizeMax) }
             ?: continue
-        seen.putIfAbsent(
-            "${normalizeQualityToken(token)}|${size.bytes}",
-            QualitySizePair(token, size)
-        )
+        val seenKey = "${normalizeQualityToken(token)}|${size.bytes}"
+        if (!seen.containsKey(seenKey)) {
+            seen[seenKey] = QualitySizePair(token, size)
+        }
+    }
+    return seen.values.toList()
+}
+
+/**
+ * Exact probed sizes already known for these sources (the
+ * details screen passes SourceSizeProbe's cached peek — no
+ * new probe is started for the quality chips), as
+ * (token, size) pairs for the chips. A probed size is the
+ * file's real byte count, so it outranks the description's
+ * stated size for the same quality (see
+ * descriptionQualityPills). Teaser sources never contribute:
+ * a teaser token could otherwise size the film's own
+ * quality chip. One entry per (token, size), like
+ * [embeddedQualitySizePairs] — dubbed/subtitled tracks at
+ * one quality with different exact sizes both survive and
+ * the chip brackets them as a range, never one track's
+ * size standing for both. Movie sources only by design:
+ * a series chip states the per-episode size, and one
+ * episode's exact bytes must not stand for every episode.
+ */
+internal fun List<Source>.exactProbedQualitySizePairs(
+    exactSizeForUrl: (String) -> Long?
+): List<QualitySizePair> {
+    val seen = linkedMapOf<String, QualitySizePair>()
+    for (source in this) {
+        if (isTrailerQuality(source.quality)) continue
+        val bytes = exactSizeForUrl(source.url)
+            ?.takeIf { it > 0 } ?: continue
+        val cleanedQuality = ZERO_SIZE_PREFIX
+            .replace(source.quality, "").trim()
+        val parsed = parseEmbeddedSourceSize(cleanedQuality)
+        val token = extractQualityTokensWithProse(
+            parsed?.second ?: source.quality
+        ).first.firstOrNull() ?: continue
+        val seenKey = "${normalizeQualityToken(token)}|$bytes"
+        if (!seen.containsKey(seenKey)) {
+            seen[seenKey] = QualitySizePair(token, QualitySize(bytes))
+        }
     }
     return seen.values.toList()
 }

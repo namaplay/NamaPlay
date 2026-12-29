@@ -41,7 +41,7 @@ data class SectionVisibilityValues(
 
 /**
  * Pure section-visibility logic, free of Compose/Android types so
- * it is unit-testable (SectionVisibilityRound72Test).
+ * it is unit-testable (SectionVisibilityTest).
  */
 object SectionVisibilityLogic {
 

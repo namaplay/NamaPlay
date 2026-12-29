@@ -18,6 +18,7 @@ import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Scale
 import com.namaplay.app.R
 import com.namaplay.app.VideoPlayerActivity
 import kotlinx.coroutines.CancellationException
@@ -27,7 +28,64 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.io.FileOutputStream
 
+/**
+ * Round 132, items 3–4 — what an image download/share/copy is OF,
+ * so its user-visible text names the right thing in fa and en.
+ * [POSTER] keeps every existing poster string; [CAST_CREW] (a
+ * person photo from the «دست‌اندرکاران» section / person header)
+ * uses the تصویر دست‌اندرکاران / cast & crew image strings —
+ * never «پوستر» / poster — in the system download title, the
+ * enqueue/completion/failure toasts, the share chooser title
+ * and failure toast, and the copy label/toast.
+ */
+enum class DownloadImageKind { POSTER, CAST_CREW }
+
 object DownloadUtils {
+
+    /** System DownloadManager title for [kind]. */
+    internal fun downloadTitleRes(kind: DownloadImageKind): Int =
+        when (kind) {
+            DownloadImageKind.POSTER -> R.string.poster_download_title
+            DownloadImageKind.CAST_CREW ->
+                R.string.person_image_download_title
+        }
+
+    /** Completion toast for [kind] (success / failure). */
+    internal fun downloadCompletionRes(
+        kind: DownloadImageKind,
+        success: Boolean
+    ): Int = when (kind) {
+        DownloadImageKind.POSTER ->
+            if (success) R.string.poster_downloaded
+            else R.string.poster_download_failed
+        DownloadImageKind.CAST_CREW ->
+            if (success) R.string.person_image_downloaded
+            else R.string.person_image_download_completion_failed
+    }
+
+    /** Share-chooser title for [kind]. */
+    internal fun shareTitleRes(kind: DownloadImageKind): Int =
+        when (kind) {
+            DownloadImageKind.POSTER -> R.string.image_share
+            DownloadImageKind.CAST_CREW -> R.string.person_image_share
+        }
+
+    /** Clipboard label for a copied image link of [kind]. */
+    internal fun copyLabelRes(kind: DownloadImageKind): Int =
+        when (kind) {
+            DownloadImageKind.POSTER -> R.string.link_label
+            DownloadImageKind.CAST_CREW ->
+                R.string.person_image_link_label
+        }
+
+    /** Copy-confirmation toast for an image link of [kind]. */
+    internal fun copyToastRes(kind: DownloadImageKind): Int =
+        when (kind) {
+            DownloadImageKind.POSTER -> R.string.link_copied
+            DownloadImageKind.CAST_CREW ->
+                R.string.person_image_link_copied
+        }
+
     /**
      * Download an image with the system DownloadManager into the public
      * Pictures/NamaPlay folder, so it shows up in the gallery. Returns true
@@ -47,8 +105,10 @@ object DownloadUtils {
      * both qualities and the direct-download path are all covered.
      * Honest limit: the toast needs the app process alive when the
      * download finishes; if the process was killed meanwhile, the
-     * system completion notification (VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
-     * unchanged) is still shown by DownloadManager itself.
+     * Round 135: VISIBILITY_VISIBLE (progress only) — the
+     * system's own completion notification reads "Download
+     * complete" in the system language even in the Persian
+     * UI; the app's localized toast announces completion.
      *
      * Round 54, item 2: Jason reported "Poster downloaded" in
      * English in the Persian UI. Two sources, both fixed here. (1) The
@@ -66,7 +126,12 @@ object DownloadUtils {
      * follow the app language, not the system language. Toast text,
      * timing, destination and file naming are unchanged.
      */
-    fun downloadImage(context: Context, url: String, fileName: String? = null): Boolean {
+    fun downloadImage(
+        context: Context,
+        url: String,
+        fileName: String? = null,
+        kind: DownloadImageKind = DownloadImageKind.POSTER
+    ): Boolean {
         val appContext = context.applicationContext
         // App-language context for user-visible strings (round 54,
         // item 2): applicationContext alone resolves in the system
@@ -81,10 +146,10 @@ object DownloadUtils {
                     ?: Uri.parse(trimmedUrl).lastPathSegment
             )
             val request = DownloadManager.Request(Uri.parse(trimmedUrl))
-                .setTitle(localizedContext.getString(R.string.poster_download_title))
+                .setTitle(localizedContext.getString(downloadTitleRes(kind)))
                 .setDescription(name)
                 .setNotificationVisibility(
-                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                    DownloadManager.Request.VISIBILITY_VISIBLE
                 )
                 .setDestinationInExternalPublicDir(
                     Environment.DIRECTORY_PICTURES, "NamaPlay/$name"
@@ -125,9 +190,9 @@ object DownloadUtils {
                     // say nothing rather than guess success or failure.
                     val messageRes = when (status) {
                         DownloadManager.STATUS_SUCCESSFUL ->
-                            R.string.poster_downloaded
+                            downloadCompletionRes(kind, success = true)
                         DownloadManager.STATUS_FAILED ->
-                            R.string.poster_download_failed
+                            downloadCompletionRes(kind, success = false)
                         else -> null
                     }
                     if (messageRes != null) {
@@ -223,13 +288,17 @@ object DownloadUtils {
         }
     }
 
-    fun copyToClipboard(context: Context, text: String) {
+    fun copyToClipboard(
+        context: Context,
+        text: String,
+        kind: DownloadImageKind = DownloadImageKind.POSTER
+    ) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val clip = android.content.ClipData.newPlainText(localizedString(context, R.string.link_label), text)
+        val clip = android.content.ClipData.newPlainText(localizedString(context, copyLabelRes(kind)), text)
         clipboard.setPrimaryClip(clip)
         
         // Show a toast or snackbar to indicate success
-        android.widget.Toast.makeText(context, localizedString(context, R.string.link_copied), android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(context, localizedString(context, copyToastRes(kind)), android.widget.Toast.LENGTH_SHORT).show()
     }
 
     fun openWithADM(context: Context, url: String) {
@@ -277,6 +346,62 @@ object DownloadUtils {
         } catch (e: Exception) {
             // If ADM is not installed, show error message
             android.widget.Toast.makeText(context, localizedString(context, R.string.app_not_installed, "ADM"), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** True when [packageName] is installed and visible to us
+     *  (declared in the manifest <queries>). Same shape as the
+     *  downloaded-file external-player detection. */
+    fun isPackageInstalled(context: Context, packageName: String): Boolean =
+        try {
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+
+    /**
+     * Hand [url] to an external download manager (Gopeed /
+     * AB Download Manager, round 127 item 2). The dialog always
+     * offers both, like ADM; when the app is absent (or the launch
+     * still fails), the honest fallback is the same
+     * "not installed" toast ADM uses — never a silent no-op.
+     */
+    fun openWithDownloadManager(
+        context: Context,
+        manager: ExternalDownloadManager,
+        url: String
+    ) {
+        if (!isWebUrl(url)) {
+            rejectNonWebUrl(context)
+            return
+        }
+        val pkg = ExternalDownloadManagers.installedPackage(manager) {
+            isPackageInstalled(context, it)
+        }
+        val spec = pkg?.let {
+            ExternalDownloadManagers.intentSpec(manager, it, url)
+        }
+        val launched = spec != null && try {
+            val intent = Intent(spec.action).apply {
+                setPackage(spec.packageName)
+                spec.dataUri?.let { data = Uri.parse(it) }
+                spec.mimeType?.let { type = it }
+                spec.extraText?.let { putExtra(Intent.EXTRA_TEXT, it) }
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!launched) {
+            android.widget.Toast.makeText(
+                context,
+                localizedString(
+                    context, R.string.app_not_installed, manager.displayName
+                ),
+                android.widget.Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -347,17 +472,10 @@ object DownloadUtils {
             }
         }
         
-        // If none of the specific packages work, try a general approach
+        // No generic ACTION_VIEW fallback: absent KM Player says
+        // so, exactly like VLC (never opens some other player).
         if (!success) {
-            try {
-                val intent = Intent(Intent.ACTION_VIEW)
-                intent.setDataAndType(Uri.parse(url), "video/*")
-                context.startActivity(intent)
-                success = true
-            } catch (e: Exception) {
-                // If all else fails, show error message
-                android.widget.Toast.makeText(context, localizedString(context, R.string.app_not_installed, "KM Player"), android.widget.Toast.LENGTH_SHORT).show()
-            }
+            android.widget.Toast.makeText(context, localizedString(context, R.string.app_not_installed, "KM Player"), android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -405,7 +523,8 @@ object DownloadUtils {
         context: Context,
         imageUrl: String,
         preferRawDownload: Boolean = false,
-        fileName: String? = null
+        fileName: String? = null,
+        kind: DownloadImageKind = DownloadImageKind.POSTER
     ): Boolean {
         return try {
             val file = withContext(Dispatchers.IO) {
@@ -420,7 +539,7 @@ object DownloadUtils {
                 clipData = ClipData.newUri(context.contentResolver, file.name, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(sendIntent, localizedString(context, R.string.image_share))
+            val chooser = Intent.createChooser(sendIntent, localizedString(context, shareTitleRes(kind)))
             chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (context !is Activity) {
                 chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -474,8 +593,16 @@ object DownloadUtils {
     /** Decode the (already cached) image with Coil and write it as a file. */
     private suspend fun writeBitmapFromCoil(context: Context, url: String, file: File): Boolean {
         return try {
+            // Round 132: bounded decode — a cast/crew original
+            // (or a large poster original) must not decode at
+            // full size into memory just to be re-encoded for
+            // sharing; 2048px on the long side stays generous
+            // for a shared image. (The raw-download path, used
+            // for original quality, is untouched.)
             val request = ImageRequest.Builder(context)
                 .data(url)
+                .size(2048, 2048)
+                .scale(Scale.FIT)
                 .allowHardware(false)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .memoryCachePolicy(CachePolicy.ENABLED)

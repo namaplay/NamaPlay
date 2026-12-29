@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -34,7 +35,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.namaplay.app.R
 import com.namaplay.app.ui.theme.LocalThemeModeControl
@@ -52,10 +52,12 @@ import com.namaplay.app.utils.LanguageUtils
 
 /** Round 43 (E) — the flat tonal disc behind the header icon buttons in glass
  * styles: onSurface at 0.08 alpha, so the language + theme controls read as
- * frosted glass discs on the pill instead of bare glyphs floating on it. Flat
+ * frosted glass discs instead of bare glyphs. Flat
  * and uniform — not a highlight (no gradient, no sheen, no shadow, round 11).
- * DEFAULT is untouched (transparent, as before). Both buttons are header-only
- * in usage (MainSectionHeader + the Search headers), so the disc is header chrome.
+ * Since the frameless header the same disc also draws in DEFAULT
+ * (see [headerDiscFill]). Both buttons are header-only
+ * in usage (MainSectionHeader, the Search headers and the Settings
+ * header), so the disc is header chrome.
  *
  * Round 44 — the disc MUST be drawn by the slot Box (see [headerIconDiscBox]),
  * never as a background on the IconButton's own modifier chain: IconButton
@@ -152,6 +154,24 @@ internal fun headerGlassPillColor(
     pill.compositeOver(
         lerp(background, primary, HeaderBackdropTint).copy(alpha = 1f))
 
+/**
+ * The one opaque backing behind the language/theme discs, shared
+ * by MainSectionHeader and the Settings header so the pair is the
+ * exact same component, geometry, fill and glyph tint in every
+ * section (fa/en, Default/Glass/Neon, light/dark): the chrome
+ * pill shade composited over the backdrop gradient band (see
+ * [headerGlassPillColor]). The Search headers are the only
+ * callers without a backing (disc directly on the backdrop,
+ * sequenced fade-through, never two headers overlapping).
+ */
+@Composable
+internal fun headerDiscBacking(): Color = headerGlassPillColor(
+    chromePillColor(),
+    MaterialTheme.colorScheme.background,
+    MaterialTheme.colorScheme.primary,
+    LocalVisualStyle.current
+)
+
 /** Round 68, item 1 — Jason: «در حالت های شیشه ای آیکون های تغییر
  * زبان و تم کمی پر رنگ شده اند، اصلاح بشه» (in the glass modes the
  * language/theme icons have become a bit too saturated/bold). The
@@ -202,21 +222,52 @@ internal fun headerGlyphTint(discBacking: Color? = null): Color =
         discBacking = discBacking
     )
 
+/**
+ * The round disc fill behind the language/theme header glyphs, in
+ * EVERY visual style. It used to draw only in the glass styles
+ * (DEFAULT relied on the header pill behind the glyphs); with the
+ * frameless header there is no pill, so DEFAULT glyphs floated bare
+ * on the page/scrolling content. The disc is therefore always
+ * drawn: the opaque steady-state composite when the caller knows
+ * the backing (main header — no double-draw flash, round 67), else
+ * the plain translucent tonal fill (Search headers). [style] is
+ * accepted so callers/tests pin the all-styles contract explicitly;
+ * the fill itself is deliberately style-independent so the pair
+ * reads the same in Default, Glass and Neon Glass, light and dark.
+ */
+@Suppress("UNUSED_PARAMETER") // style pins the all-styles contract (above)
+internal fun headerDiscFill(
+    style: VisualStyle,
+    onSurface: Color,
+    discBacking: Color?
+): Color = if (discBacking != null) headerDiscColor(onSurface, discBacking)
+    else onSurface.copy(alpha = 0.08f)
+
+/** Faint uniform edge that keeps the disc defined against the
+ * frameless header background in every style (the glassBorder
+ * alpha); flat, no highlight/shadow. */
+internal fun headerDiscBorderColor(onSurface: Color): Color =
+    onSurface.copy(alpha = 0.15f)
+
 @Composable
-private fun glassIconDisc(discBacking: Color?, discColor: Color? = null): Modifier =
-    // Round 83, item 1: an explicit disc colour (the Settings
-    // header variant) wins over the glass-disc logic below; null
-    // keeps every existing header disc exactly as before.
-    if (discColor != null) Modifier.background(discColor, CircleShape)
-    else if (LocalVisualStyle.current == VisualStyle.DEFAULT) Modifier
-    else Modifier.background(
-        if (discBacking != null)
-            headerDiscColor(MaterialTheme.colorScheme.onSurface, discBacking)
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-        CircleShape)
+private fun glassIconDisc(discBacking: Color?): Modifier =
+    Modifier
+        .background(
+            headerDiscFill(
+                LocalVisualStyle.current,
+                MaterialTheme.colorScheme.onSurface,
+                discBacking
+            ),
+            CircleShape
+        )
+        .border(
+            1.dp,
+            headerDiscBorderColor(MaterialTheme.colorScheme.onSurface),
+            CircleShape
+        )
 
 /** Round 44 — header icon-button geometry, shared with the round-44 layout
- * test ([HeaderButtonsRound44Test]). The phone slot/disc is 40dp and the TV
+ * test ([HeaderButtonsTest]). The phone slot/disc is 40dp and the TV
  * one 48dp; [headerIconButtonSpacing] is the gap between the language and
  * theme pair in the header rows, so the two discs — exactly their slot
  * size since round 44 — can never touch, at any width or font scale. */
@@ -236,17 +287,13 @@ val headerIconButtonSpacing = 8.dp
 private fun headerIconDiscBox(
     isFocused: Boolean,
     discBacking: Color? = null,
-    // Round 83, item 1: explicit disc size/colour for the
-    // Settings header variant; null = the header geometry above.
-    discSize: Dp? = null,
-    discColor: Color? = null,
     content: @Composable () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(discSize ?: if (DeviceUtils.isTv(LocalContext.current))
+            .size(if (DeviceUtils.isTv(LocalContext.current))
                 headerIconButtonSizeTv else headerIconButtonSizePhone)
-            .then(glassIconDisc(discBacking, discColor))
+            .then(glassIconDisc(discBacking))
             .settingsFocusBorder(isFocused, CircleShape),
         contentAlignment = Alignment.Center
     ) {
@@ -320,10 +367,10 @@ val LocalLanguageControl = compositionLocalOf<LanguageControl?> { null }
 
 /**
  * Language switcher shown next to the theme button at the top of the
- * main screens. Tapping it toggles EN <-> FA in place through
- * [LocalLanguageControl] (round 60; before that it recreated the
- * activity — the Settings screen's button joined this path in
- * round 84, item 2, after its recreate made the bottom bar jump).
+ * main screens and in the Settings header — the exact same button
+ * everywhere, no Settings-only variant. Tapping it toggles EN <-> FA
+ * in place through [LocalLanguageControl] (round 60; before that it
+ * recreated the activity).
  * (Round 5; round 14: the icon is Translate — the globe/Language
  * glyph read as "web/region" and did not say "change language".)
  */
@@ -432,24 +479,21 @@ fun LanguageIconButton(
  *
  * Same glass disc, size and focus ring as the gear it replaces.
  *
- * Round 83, item 1 — the same button also sits beside the language
- * button in the Settings header (only there; the Home / Explore /
- * Favourites header buttons are unchanged, and there is still no
- * heart button in any header). The Settings header is not the
- * main-section pill: its language button is a 48dp
- * [chromePillColor] disc with an onSurfaceVariant glyph (primary
- * on focus), so [settingsDisc] matches that neighbour exactly —
- * same cycle logic, icons, morph and focus ring, only the disc
- * size/colour and glyph tint follow the Settings header. The
- * default (false) is the existing header disc everywhere else.
+ * The same button also sits beside the language button in the
+ * Settings header (theme beside language there only; there is
+ * still no heart button in any header) — the exact same
+ * component, disc, glyph tint and morph as the main-section
+ * headers, with the shared [headerDiscBacking]. There is no
+ * Settings-only disc variant any more: the old 48dp
+ * chromePillColor disc with an onSurfaceVariant glyph made the
+ * Settings pair read as a different, larger, flatter control
+ * than every other section's 40dp phone / 48dp TV pair.
  */
 @Composable
 fun ThemeModeIconButton(
     modifier: Modifier = Modifier,
     // Round 67, item 5: see LanguageIconButton's discBacking.
-    discBacking: Color? = null,
-    // Round 83, item 1: Settings-header disc variant (see above).
-    settingsDisc: Boolean = false
+    discBacking: Color? = null
 ) {
     val context = LocalContext.current
     val control = LocalThemeModeControl.current
@@ -461,15 +505,10 @@ fun ThemeModeIconButton(
     val mode = control?.mode ?: fallbackMode
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    // Round 83, item 1: read unconditionally (composition locals);
-    // only applied when settingsDisc is set.
-    val settingsDiscColor = chromePillColor()
 
     headerIconDiscBox(
         isFocused = isFocused,
-        discBacking = discBacking,
-        discSize = if (settingsDisc) 48.dp else null,
-        discColor = if (settingsDisc) settingsDiscColor else null
+        discBacking = discBacking
     ) {
         HeaderGlyphButton(
             onClick = {
@@ -496,15 +535,9 @@ fun ThemeModeIconButton(
             // sets on Fast, and the overlay peaks below opaque, so
             // the morph is actually visible. Reduced motion: swap.
             // Round 68, item 1: toned glyph tint in glass styles
-            // (see headerGlyphColor); DEFAULT is full primary.
-            // Round 83, item 1: in the Settings header the glyph
-            // follows its language neighbour instead
-            // (onSurfaceVariant, primary on focus).
-            val headerTint = headerGlyphTint(discBacking)
-            val glyphTint = if (settingsDisc) {
-                if (isFocused) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            } else headerTint
+            // (see headerGlyphColor); DEFAULT is full primary —
+            // in the Settings header exactly as everywhere else.
+            val glyphTint = headerGlyphTint(discBacking)
             val icon: @Composable (ThemeMode) -> Unit = { m ->
                 Icon(
                     imageVector = when (m) {

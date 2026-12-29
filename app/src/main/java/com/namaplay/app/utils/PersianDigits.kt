@@ -64,6 +64,47 @@ fun String.localizeDigits(language: String): String =
     if (language == "fa") toPersianDigits() else this
 
 /**
+ * Percent in the UI language: FA «۴۵٪» (Persian digits and sign),
+ * EN "45%". The one formatter for every percent surface
+ * (brightness/volume indicators, controls/subtitle opacity,
+ * buffered percent), so no surface keeps a Latin "%" in the
+ * Persian UI. Callers clamp/round as their surface requires.
+ */
+fun formatPercentText(percent: Int, language: String): String =
+    if (language == "fa") {
+        percent.toString().toPersianDigits() + "٪"
+    } else {
+        "$percent%"
+    }
+
+/** True when the text carries Persian/Arabic script letters. */
+fun String.hasPersianScript(): Boolean = any {
+    it in '\u0600'..'\u06FF' || it in '\uFB50'..'\uFDFF' ||
+        it in '\uFE70'..'\uFEFF'
+}
+
+/**
+ * Digits inside a TITLE (or a person/playlist name) for display.
+ *
+ * A Persian-script title localises every digit — «شب خشونت آمیز 2»
+ * -> «شب خشونت آمیز ۲», «شکار 2012» -> «شکار ۲۰۱۲», matching the
+ * نام پارسی description row, which already localised — while a
+ * Latin original title stays exactly as the provider wrote it
+ * ("1917", "Se7en", "F1" never become «۱۹۱۷»/«Se۷en»/«F۱»), in
+ * either UI language. Code-shaped runs inside a Persian title
+ * (a URL, a filename, an opaque ID) keep their Latin digits via
+ * [localizeDigitsPreservingCodeTokens]. Display only: the stored
+ * title, search matching and clipboard content keep the raw
+ * string (see TitleLanguage.rawTitle).
+ */
+fun String.localizeTitleDigits(language: String = "fa"): String =
+    if (language == "fa" && hasPersianScript()) {
+        localizeDigitsPreservingCodeTokens(language)
+    } else {
+        this
+    }
+
+/**
  * Round 21 (A) — a rating / playback-speed decimal must never be
  * formatted with the default locale. [LanguageUtils.wrapContext]
  * sets the JVM default locale to fa, so `String.format("%.1f", x)`
@@ -255,7 +296,13 @@ fun sanitizeSourceQuality(quality: String): String {
     // letter lookahead instead.)
     text = cachedRegex("نیم[\\s\u200C]*بها(?![\\p{L}])").replace(text, "")
         .replace(cachedRegex("\\s+"), " ").trim()
-    return text.trim().trimEnd('·', '•', ' ').trim()
+    // A separator left dangling by any strip above («دانلود ·
+    // 1080 زیرنویس» -> «· 1080 زیرنویس», Pure Scum) is not
+    // part of the quality: trim separators from BOTH ends,
+    // not just the trailing one, and collapse the spaces the
+    // strips may have doubled.
+    return text.replace(cachedRegex("\\s+"), " ").trim()
+        .trim('·', '•', '-', '|', ' ').trim()
 }
 
 /**
@@ -308,16 +355,58 @@ fun formatQuality(quality: String, language: String): String =
  * The value is normalised through [formatDuration] FIRST, so a raw stored
  * value ("87 min", bare "100") always becomes the canonical "1h 27m"
  * shape before any digit is touched — no call site can show a raw
- * "87 min" or a half-localised value. Then EVERY digit is converted:
- * FA -> all Persian digits ("1h 27m" -> "۱h ۲۷m"), EN -> all Latin
- * digits (a previously-localised "۱h ۲۷m" comes back as "1h 27m").
- * Unit letters stay Latin in both locales ("h"/"m", rounds 5-7
- * convention); series season counts ("1 فصل" -> "۱ فصل") pass through
- * the same path. Before: FA details showed "1h ۲۷m" (Latin hour digit,
- * Persian minutes); after: "۱h ۲۷m".
+ * "87 min" or a half-localised value. FA then spells the units out
+ * with Persian digits — "1h 50m" -> «۱ ساعت و ۵۰ دقیقه», "45m" ->
+ * «۴۵ دقیقه», "1h" -> «۱ ساعت» — the same rendering the link cards
+ * already used (formatMovieLinkDurationText); the details header
+ * used to show the mixed «1h ۵۰m». EN keeps the clean "1h 50m"
+ * with Latin digits (a previously-localised value comes back
+ * Latin). A non-runtime value (series season count "1 فصل" ->
+ * «۱ فصل») passes through with only its digits localised.
  */
 fun formatDurationText(duration: String, language: String): String {
     val normalised = formatDuration(duration) ?: duration
-    return if (language == "fa") normalised.toPersianDigits()
-    else normalised.toLatinDigits()
+    if (language != "fa") return normalised.toLatinDigits()
+    val hoursMinutes = cachedRegex("""^(\d+)h(?:\s*(\d+)m)?$""")
+        .matchEntire(normalised)
+    val minutesOnly = cachedRegex("""^(\d+)m$""").matchEntire(normalised)
+    if (hoursMinutes == null && minutesOnly == null) {
+        return normalised.toPersianDigits()
+    }
+    val hours = hoursMinutes?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val minutes = when {
+        hoursMinutes != null ->
+            hoursMinutes.groupValues[2].toIntOrNull() ?: 0
+        else -> minutesOnly!!.groupValues[1].toIntOrNull() ?: 0
+    }
+    val parts = mutableListOf<String>()
+    if (hours > 0) parts += "$hours ساعت"
+    if (minutes > 0 || parts.isEmpty()) parts += "$minutes دقیقه"
+    // Hours and minutes join with «و» («۱ ساعت و ۳۰ دقیقه»);
+    // a single part («۴۵ دقیقه» / «۱ ساعت») stands alone.
+    return parts.joinToString(" و ").toPersianDigits()
+}
+
+/**
+ * A description مدت زمان field value for display: a value that is
+ * only a duration ("1h 50m", "110 دقیقه", "۱ ساعت و ۵۰ دقیقه")
+ * renders exactly like [formatDurationText] («۱ ساعت و ۵۰ دقیقه»
+ * in FA), never the mixed «1h ۵۰m» the generic digit localisation
+ * produced. A value carrying extra prose keeps the whole text,
+ * digits localised as before — nothing is dropped.
+ */
+fun String.localizeDurationDisplay(language: String): String {
+    val trimmed = trim()
+    val durationOnly = cachedRegex(
+        """^(?:[0-9۰-۹٠-٩\s:：.,/٫hHmMpPtT]""" +
+            """|mins?|minutes?|hours?|hrs?)+$""" +
+            """|^[0-9۰-۹٠-٩\s:：.,/٫]*(?:ساعت|دقیقه|ثانیه|و|نیم""" +
+            """|[0-9۰-۹٠-٩\s:：.,/٫])*$""",
+        RegexOption.IGNORE_CASE
+    ).matches(trimmed)
+    return if (durationOnly && formatDuration(trimmed) != null) {
+        formatDurationText(trimmed, language)
+    } else {
+        localizeDigitsPreservingCodeTokens(language)
+    }
 }

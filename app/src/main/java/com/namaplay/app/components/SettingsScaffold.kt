@@ -101,7 +101,7 @@ fun Modifier.settingsFocusBorder(
  * single line into the available width: unchanged when it
  * already fits, scaled down proportionally when it does not,
  * never below [minSp]. Pure, so the fit maths is unit-tested
- * (SettingsTextFitRound76Test); the measuring is the caller's.
+ * (SettingsTextFitTest); the measuring is the caller's.
  */
 fun fittedFontSizeSp(
     baseSp: Float,

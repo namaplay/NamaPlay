@@ -19,3 +19,12 @@ License for test-only components).
 Third-party names, logos and artwork (including network/streaming
 service logos) remain the property of their respective owners and are
 not licensed under NamaPlay's MIT License.
+
+Cast & Crew person photos are loaded at runtime from Wikipedia /
+Wikimedia (English and Persian editions, images from
+thumb.wikimedia.org / upload.wikimedia.org; article text CC BY-SA,
+each image under its own license and author as recorded on its file
+page) and, as a fallback for an exact name match, from TVMaze
+(api.tvmaze.com, images from static.tvmaze.com; TVMaze data
+CC BY-SA, images remain the property of their respective owners).
+No person photo is bundled with the app. See THIRD_PARTY_NOTICES.md.

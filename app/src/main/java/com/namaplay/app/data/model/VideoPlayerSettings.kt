@@ -48,7 +48,34 @@ data class VideoPlayerSettings(
      * bar is dimmed and disabled, so Picture-in-Picture cannot be
      * entered at all (not only locked after entering it).
      */
-    val pipLockEnabled: Boolean = false
+    val pipLockEnabled: Boolean = false,
+    /**
+     * Adaptive quality cap: maximum video height (480/720/1080/
+     * 2160) for adaptive (multi-quality / Live TV) streams;
+     * [QUALITY_CAP_AUTO] (0) = no cap. Single-quality files are
+     * unaffected.
+     */
+    val adaptiveQualityCapHeight: Int = 0,
+    /** Audio delay in ms; positive plays the sound later. */
+    val audioDelayMs: Int = 0,
+    /**
+     * Prefer software video decoders over hardware ones (for
+     * devices whose hardware decoder garbles the picture).
+     * Applies from the next playback.
+     */
+    val preferSoftwareDecoder: Boolean = false,
+    /**
+     * Repeat the current video from the start instead of
+     * auto-playing the next episode.
+     */
+    val repeatOneEnabled: Boolean = false,
+    /**
+     * Resume a movie/episode/download from its last watched
+     * position. Off = every internal playback starts from the
+     * beginning; watch history itself is still recorded and
+     * kept exactly as before.
+     */
+    val resumeFromLastPosition: Boolean = true
 ) {
     /** Clamp every numeric field to the range the UI offers. */
     fun sanitized(): VideoPlayerSettings {
@@ -80,7 +107,12 @@ data class VideoPlayerSettings(
                 longPressSpeed.coerceIn(LONG_PRESS_SPEED_MIN, LONG_PRESS_SPEED_MAX)
             } else {
                 2f
-            }
+            },
+            adaptiveQualityCapHeight = adaptiveQualityCapHeight
+                .takeIf { it == 0 || it == 480 || it == 720 || it == 1080 || it == 2160 }
+                ?: QUALITY_CAP_AUTO,
+            audioDelayMs = audioDelayMs
+                .coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS)
         )
         return if (clean == this) this else clean
     }
@@ -95,6 +127,11 @@ data class VideoPlayerSettings(
         const val LONG_PRESS_SPEED_MIN = 1.25f
         const val LONG_PRESS_SPEED_MAX = 3.5f
         const val SEEK_DEFAULT_SECONDS = 10
+        /** No adaptive quality cap. */
+        const val QUALITY_CAP_AUTO = 0
+        const val AUDIO_DELAY_MIN_MS = -10_000
+        const val AUDIO_DELAY_MAX_MS = 10_000
+        const val AUDIO_DELAY_STEP_MS = 250
         val DEFAULT = VideoPlayerSettings(
             seekTimeSeconds = SEEK_DEFAULT_SECONDS,
             quickSeekSeconds = SEEK_DEFAULT_SECONDS

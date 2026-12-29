@@ -65,6 +65,7 @@ import com.namaplay.app.ui.theme.glassFill
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.localizeDigits
+import com.namaplay.app.utils.localizeTitleDigits
 
 /**
  * Round 48 (item 5) — followed series management (Settings sub-page,
@@ -222,7 +223,7 @@ private fun FollowedSeriesRow(
     val language = LanguageUtils.getSavedLanguage(context)
     val displayTitle = TitleLanguage.displayTitle(
         TitleLanguage.isPersianTitlesEnabled(context), series.title, series.faTitle
-    ).ifBlank { series.title }
+    ).ifBlank { series.title.localizeTitleDigits(language) }
 
     val latestText = when {
         series.lastSeenSeason != null && series.lastSeenEpisode != null ->
@@ -264,7 +265,7 @@ private fun FollowedSeriesRow(
                 // Round 78, items 2 + 6: script-direction title,
                 // two lines then ellipsis (see CardTitleText.kt).
                 CardTitleText(
-                    text = displayTitle.localizeDigits(language),
+                    text = displayTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,

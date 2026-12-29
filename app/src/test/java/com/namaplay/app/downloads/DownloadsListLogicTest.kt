@@ -667,4 +667,67 @@ class DownloadsListLogicTest {
             downloadDisplayPath(item("b", fileName = "Old.mp4"))
         )
     }
+
+    // ---- Round 127: status filter + pause/resume all ----
+
+    @Test
+    fun `status filter keeps matching items and drops empty groups`() {
+        val groups = listOf(
+            DownloadGroup(
+                key = "a", mediaType = "series", title = "A",
+                faTitle = null, posterUrl = null,
+                items = listOf(
+                    item("a1", status = DownloadStatus.DOWNLOADING),
+                    item("a2", status = DownloadStatus.PAUSED)
+                )
+            ),
+            DownloadGroup(
+                key = "b", mediaType = "movie", title = "B",
+                faTitle = null, posterUrl = null,
+                items = listOf(
+                    item("b1", status = DownloadStatus.COMPLETED)
+                )
+            )
+        )
+        assertEquals(
+            groups,
+            filterDownloadGroupsByStatus(
+                groups, DownloadStatusFilter.ALL
+            )
+        )
+        val paused = filterDownloadGroupsByStatus(
+            groups, DownloadStatusFilter.PAUSED
+        )
+        assertEquals(listOf("a"), paused.map { it.key })
+        assertEquals(listOf("a2"), paused.single().items.map { it.id })
+        assertTrue(
+            filterDownloadGroupsByStatus(
+                groups, DownloadStatusFilter.FAILED
+            ).isEmpty()
+        )
+        assertEquals(
+            listOf(
+                DownloadStatusFilter.ALL,
+                DownloadStatusFilter.DOWNLOADING,
+                DownloadStatusFilter.PAUSED,
+                DownloadStatusFilter.QUEUED,
+                DownloadStatusFilter.COMPLETED,
+                DownloadStatusFilter.FAILED
+            ),
+            DownloadStatusFilter.entries.toList()
+        )
+    }
+
+    @Test
+    fun `pause all and resume all pick only eligible items`() {
+        val items = listOf(
+            item("d", status = DownloadStatus.DOWNLOADING),
+            item("q", status = DownloadStatus.QUEUED),
+            item("p", status = DownloadStatus.PAUSED),
+            item("c", status = DownloadStatus.COMPLETED),
+            item("f", status = DownloadStatus.FAILED)
+        )
+        assertEquals(listOf("d", "q"), downloadIdsToPause(items))
+        assertEquals(listOf("p"), downloadIdsToResume(items))
+    }
 }

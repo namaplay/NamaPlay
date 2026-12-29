@@ -40,9 +40,12 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
@@ -85,6 +88,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,17 +112,24 @@ import com.namaplay.app.ui.theme.glassFill
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.PlaybackInfoSnapshot
+import com.namaplay.app.utils.QUALITY_CAP_OPTIONS
 import com.namaplay.app.utils.SleepTimerOption
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.audioTrackLabel
 import com.namaplay.app.utils.bitrateLabel
 import com.namaplay.app.utils.codecLabel
+import com.namaplay.app.utils.formatAudioDelaySeconds
+import com.namaplay.app.utils.formatPercentText
 import com.namaplay.app.utils.formatPlaybackSpeed
+import com.namaplay.app.utils.frameRateLabel
 import com.namaplay.app.utils.formatQuality
 import com.namaplay.app.utils.livePlayerVisibility
+import com.namaplay.app.utils.showAdaptiveQualityCap
+import com.namaplay.app.utils.showAutoplayNextEpisode
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.rememberAppFontSize
 import com.namaplay.app.utils.resolutionLabel
+import com.namaplay.app.utils.stepAudioDelayMs
 import com.namaplay.app.utils.videoTrackLabel
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -160,6 +171,12 @@ fun PlayerPanel(
     playbackInfo: PlaybackInfoSnapshot,
     // Round 122: Live TV hides inapplicable tabs/controls.
     isLiveTv: Boolean = false,
+    // Round 128, item 1: autoplay-next-episode shows only for
+    // a series episode, never for a movie (Live TV already hid
+    // it). Item 12: the adaptive quality cap shows in VOD only
+    // for an adaptive (HLS/DASH) stream; Live TV keeps it.
+    isSeriesEpisode: Boolean = false,
+    isAdaptiveStream: Boolean = false,
     onDismiss: () -> Unit,
     onInteraction: () -> Unit = {}
 ) {
@@ -264,6 +281,13 @@ fun PlayerPanel(
             modifier = panelModifier
                 .glassBorder(panelShape)
                 .clip(panelShape)
+                // Round 128: fully opaque under the glass tint.
+                // glassFill alone is 0.45 alpha in glass styles,
+                // so the seek bar, title and play disc ghosted
+                // through the panel. The opaque page background
+                // underneath keeps the glass look with no
+                // see-through overlap, fa/en, both orientations.
+                .background(MaterialTheme.colorScheme.background)
                 .background(glassFill(MaterialTheme.colorScheme.surface))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -335,7 +359,18 @@ fun PlayerPanel(
             ) {
                 when (tab) {
                     PlayerPanelTab.QUALITY -> QualityTab(
-                        tracks, trackSelector, playbackInfo, appLanguage, onInteraction
+                        tracks, trackSelector, playbackInfo,
+                        videoPlayerSettings, onVideoPlayerSettingsChanged,
+                        appLanguage, onInteraction,
+                        showQualityCap = showAdaptiveQualityCap(
+                            isLiveTv = isLiveTv,
+                            isAdaptiveStream = isAdaptiveStream,
+                            hasMultiRenditionVideoGroup =
+                                tracks.groups.any {
+                                    it.type == C.TRACK_TYPE_VIDEO &&
+                                        it.length > 1
+                                }
+                        )
                     )
                     PlayerPanelTab.AUDIO -> AudioTab(
                         tracks, trackSelector, videoPlayerSettings,
@@ -357,7 +392,11 @@ fun PlayerPanel(
                         sleepRemainingMinutes, onSleepOptionChanged,
                         playbackInfo, appLanguage, onInteraction,
                         isLiveTv = isLiveTv,
-                        showQualityInfo = visibility.showQualityTab
+                        showQualityInfo = visibility.showQualityTab,
+                        showAutoplay = showAutoplayNextEpisode(
+                            isLiveTv = isLiveTv,
+                            isSeriesEpisode = isSeriesEpisode
+                        )
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -783,10 +822,18 @@ private fun PanelInfoRow(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
-        Text(
-            value, style = MaterialTheme.typography.bodyMedium,
+        // Auto-fit single line: the Persian playback-info value
+        // («۱۹۲۰×۱۰۸۰ · H.264 · ۲٫۵ مگابیت بر ثانیه · ۲۴ فریم بر
+        // ثانیه») is longer than the Latin one and must shrink a
+        // touch instead of wrapping the row taller or squeezing
+        // the label away.
+        AutoFitSingleLineText(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1.6f)
         )
     }
 }
@@ -824,8 +871,13 @@ private fun QualityTab(
     tracks: Tracks,
     trackSelector: DefaultTrackSelector?,
     playbackInfo: PlaybackInfoSnapshot,
+    videoPlayerSettings: VideoPlayerSettings,
+    onVideoPlayerSettingsChanged: (VideoPlayerSettings) -> Unit,
     appLanguage: String,
-    onInteraction: () -> Unit
+    onInteraction: () -> Unit,
+    // Round 128, item 12: cap card only where a stream can
+    // actually adapt (Live TV / HLS / DASH).
+    showQualityCap: Boolean = true
 ) {
     val videoGroups = remember(tracks) {
         tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
@@ -868,7 +920,8 @@ private fun QualityTab(
                 PanelSelectRow(
                     label = videoTrackLabel(
                         format.width, format.height, format.bitrate,
-                        format.frameRate, format.sampleMimeType, format.label
+                        format.frameRate, format.sampleMimeType,
+                        format.label, appLanguage
                     ).localizeDigits(appLanguage),
                     selected = isOverride,
                     enabled = group.isTrackSupported(i)
@@ -886,6 +939,85 @@ private fun QualityTab(
         }
         if (videoGroups.isEmpty()) {
             PanelHint(stringResource(R.string.player_quality_none))
+        }
+    }
+
+    // Adaptive quality cap: its own titled card, separate from
+    // the Auto/track selection above. Round 128, item 12:
+    // hidden for a single-quality progressive VOD stream,
+    // where there is nothing to cap; the stored cap and the
+    // app Settings row are untouched.
+    if (showQualityCap) {
+    PanelSectionLabel(
+        stringResource(R.string.player_quality_cap),
+        Icons.Default.HighQuality
+    )
+    PanelCard {
+        PanelHint(stringResource(R.string.player_quality_cap_hint))
+        PanelChipRow {
+            QUALITY_CAP_OPTIONS.forEach { capHeight ->
+                PanelChoiceChip(
+                    label = if (capHeight == 0) {
+                        stringResource(R.string.player_quality_cap_auto)
+                    } else {
+                        "${capHeight}p".localizeDigits(appLanguage)
+                    },
+                    selected =
+                        videoPlayerSettings.adaptiveQualityCapHeight ==
+                            capHeight
+                ) {
+                    onInteraction()
+                    onVideoPlayerSettingsChanged(
+                        videoPlayerSettings.copy(
+                            adaptiveQualityCapHeight = capHeight
+                        )
+                    )
+                }
+            }
+        }
+    }
+    }
+
+    // Video decoding: its own titled card after the quality
+    // cap, always shown (a garbled picture is exactly when the
+    // user opens this tab, Live TV and single-quality files
+    // included). Same VideoPlayerSettings.preferSoftwareDecoder
+    // field as Settings -> Video player; the hint states it
+    // applies from the next playback, so changing it here never
+    // pretends to fix the stream already playing.
+    PanelSectionLabel(
+        stringResource(R.string.player_decoder),
+        Icons.Default.Memory
+    )
+    PanelCard {
+        PanelHint(stringResource(R.string.player_decoder_hint))
+        PanelChipRow {
+            PanelChoiceChip(
+                label = stringResource(
+                    R.string.player_decoder_hardware
+                ),
+                selected = !videoPlayerSettings.preferSoftwareDecoder
+            ) {
+                onInteraction()
+                onVideoPlayerSettingsChanged(
+                    videoPlayerSettings.copy(
+                        preferSoftwareDecoder = false
+                    )
+                )
+            }
+            PanelChoiceChip(
+                label = stringResource(
+                    R.string.player_decoder_software
+                ),
+                selected = videoPlayerSettings.preferSoftwareDecoder
+            ) {
+                onInteraction()
+                onVideoPlayerSettingsChanged(
+                    videoPlayerSettings.copy(
+                        preferSoftwareDecoder = true
+                    )
+                )
+            }
         }
     }
 }
@@ -1006,6 +1138,59 @@ private fun AudioTab(
             onVideoPlayerSettingsChanged(
                 videoPlayerSettings.copy(nightMode = checked)
             )
+        }
+    }
+
+    // Audio delay: its own titled card, same stepper pattern
+    // as subtitle delay.
+    PanelSectionLabel(
+        stringResource(R.string.player_audio_delay), Icons.Default.Timer
+    )
+    PanelCard {
+        PanelStepperRow(
+            label = stringResource(R.string.player_audio_delay),
+            valueText = stringResource(
+                R.string.player_subtitle_delay_value,
+                formatAudioDelaySeconds(videoPlayerSettings.audioDelayMs)
+            ).localizeDigits(appLanguage),
+            canDecrease = videoPlayerSettings.audioDelayMs >
+                VideoPlayerSettings.AUDIO_DELAY_MIN_MS,
+            canIncrease = videoPlayerSettings.audioDelayMs <
+                VideoPlayerSettings.AUDIO_DELAY_MAX_MS,
+            onDecrease = {
+                onInteraction()
+                onVideoPlayerSettingsChanged(
+                    videoPlayerSettings.copy(
+                        audioDelayMs = stepAudioDelayMs(
+                            videoPlayerSettings.audioDelayMs, -1
+                        )
+                    )
+                )
+            },
+            onIncrease = {
+                onInteraction()
+                onVideoPlayerSettingsChanged(
+                    videoPlayerSettings.copy(
+                        audioDelayMs = stepAudioDelayMs(
+                            videoPlayerSettings.audioDelayMs, 1
+                        )
+                    )
+                )
+            }
+        )
+        PanelHint(stringResource(R.string.player_audio_delay_hint))
+        if (videoPlayerSettings.audioDelayMs != 0) {
+            PanelChipRow {
+                PanelChoiceChip(
+                    label = stringResource(R.string.player_subtitle_sync_reset),
+                    selected = false
+                ) {
+                    onInteraction()
+                    onVideoPlayerSettingsChanged(
+                        videoPlayerSettings.copy(audioDelayMs = 0)
+                    )
+                }
+            }
         }
     }
 }
@@ -1640,7 +1825,10 @@ private fun PlaybackTab(
     onInteraction: () -> Unit,
     // Round 122 Live TV: no speed/autoplay/seek/subtitle-rise.
     isLiveTv: Boolean = false,
-    showQualityInfo: Boolean = true
+    showQualityInfo: Boolean = true,
+    // Round 128, item 1: autoplay card only for series
+    // episodes; a movie keeps speed + repeat-one, no autoplay.
+    showAutoplay: Boolean = false
 ) {
     if (!isLiveTv) {
     PanelSectionLabel(stringResource(R.string.playback_speed), Icons.Default.Speed)
@@ -1662,6 +1850,8 @@ private fun PlaybackTab(
     }
 
     // Round 118: autoplay has its own card, not the speed card.
+    // Round 128, item 1: series episodes only.
+    if (showAutoplay) {
     PanelSectionLabel(
         stringResource(R.string.autoplay_next_episode), Icons.Default.SkipNext
     )
@@ -1675,6 +1865,50 @@ private fun PlaybackTab(
             onInteraction()
             onVideoPlayerSettingsChanged(
                 videoPlayerSettings.copy(autoplayNextEpisode = checked)
+            )
+        }
+    }
+    }
+
+    // Repeat one: its own titled card, right after autoplay.
+    PanelSectionLabel(
+        stringResource(R.string.player_repeat_one),
+        Icons.Default.RepeatOne
+    )
+    PanelCard {
+        PanelToggleRow(
+            icon = Icons.Default.RepeatOne,
+            label = stringResource(R.string.player_repeat_one),
+            description = stringResource(R.string.player_repeat_one_hint),
+            checked = videoPlayerSettings.repeatOneEnabled
+        ) { checked ->
+            onInteraction()
+            onVideoPlayerSettingsChanged(
+                videoPlayerSettings.copy(repeatOneEnabled = checked)
+            )
+        }
+    }
+
+    // Resume from last position: its own titled card, after
+    // repeat-one; same field as app Settings.
+    PanelSectionLabel(
+        stringResource(R.string.resume_from_last_position),
+        Icons.Default.History
+    )
+    PanelCard {
+        PanelToggleRow(
+            icon = Icons.Default.History,
+            label = stringResource(R.string.resume_from_last_position),
+            description = stringResource(
+                R.string.resume_from_last_position_desc
+            ),
+            checked = videoPlayerSettings.resumeFromLastPosition
+        ) { checked ->
+            onInteraction()
+            onVideoPlayerSettingsChanged(
+                videoPlayerSettings.copy(
+                    resumeFromLastPosition = checked
+                )
             )
         }
     }
@@ -1802,8 +2036,10 @@ private fun PlaybackTab(
     PanelCard {
         PanelStepperRow(
             label = stringResource(R.string.player_controls_opacity),
-            valueText = "${(videoPlayerSettings.controlsOpacity * 100).roundToInt()}%"
-                .localizeDigits(appLanguage),
+            valueText = formatPercentText(
+                (videoPlayerSettings.controlsOpacity * 100).roundToInt(),
+                appLanguage
+            ),
             canDecrease = videoPlayerSettings.controlsOpacity >
                 VideoPlayerSettings.CONTROLS_OPACITY_MIN,
             canIncrease = videoPlayerSettings.controlsOpacity < 1f,
@@ -1931,12 +2167,8 @@ private fun PlaybackTab(
         val videoParts = listOfNotNull(
             resolutionLabel(playbackInfo.videoWidth, playbackInfo.videoHeight),
             codecLabel(playbackInfo.videoMimeType),
-            bitrateLabel(playbackInfo.videoBitrateBps),
-            if (playbackInfo.frameRate > 0f) {
-                "${playbackInfo.frameRate.toInt()} fps"
-            } else {
-                null
-            }
+            bitrateLabel(playbackInfo.videoBitrateBps, appLanguage),
+            frameRateLabel(playbackInfo.frameRate, appLanguage)
         )
         PanelInfoRow(
             stringResource(R.string.player_info_video),
@@ -1964,7 +2196,7 @@ private fun PlaybackTab(
         )
         PanelInfoRow(
             stringResource(R.string.player_info_buffered),
-            "${playbackInfo.bufferedPercent}%".localizeDigits(appLanguage)
+            formatPercentText(playbackInfo.bufferedPercent, appLanguage)
         )
         if (!isLiveTv) {
             PanelInfoRow(

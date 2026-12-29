@@ -10,9 +10,12 @@ import com.namaplay.app.data.model.FavoritesSort
 import com.namaplay.app.data.model.preserveMissingFavorites
 import com.namaplay.app.data.model.toggleFavoritePinned as togglePinnedInList
 import com.namaplay.app.data.model.resavedFavorite
+import com.namaplay.app.data.model.canonicalFavoriteType
 import com.namaplay.app.data.model.withoutFavorite
+import com.namaplay.app.data.model.Country
 import com.namaplay.app.data.model.Movie
 import com.namaplay.app.data.model.PlaybackKey
+import com.namaplay.app.data.model.PlaybackMetadataHint
 import com.namaplay.app.data.model.PlaybackRecord
 import com.namaplay.app.data.model.Series
 import com.namaplay.app.data.model.SeriesLinkSelection
@@ -23,6 +26,7 @@ import com.namaplay.app.data.model.FontSettings
 import com.namaplay.app.data.model.FontType
 import com.namaplay.app.data.model.WatchedEpisode
 import com.namaplay.app.data.repository.withResolvedFaTitle
+import com.namaplay.app.notifications.FollowedSeriesStore
 import com.namaplay.app.downloads.DownloadsSort
 import com.namaplay.app.downloads.downloadsSortFromStored
 import kotlinx.serialization.encodeToString
@@ -40,7 +44,41 @@ import java.util.concurrent.Executors
 object StorageUtils {
     private const val TAG = "StorageUtils"
     // Older saved media and player preferences may contain fields retired by newer builds.
-    internal val savedJson = Json { ignoreUnknownKeys = true }
+    // coerceInputValues: a legacy/hand-edited null for a
+    // field that now has a default decodes as that default
+    // instead of failing the whole store file (one null
+    // description used to make every bookmark unreadable).
+    internal val savedJson = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
+
+    /**
+     * Read caps for stored files. Every store read used to
+     * be an unbounded readText(): a corrupt, foreign or
+     * runaway file (truncated restore, a video renamed
+     * .json, a store that grew without bound in an old
+     * build) was loaded whole into memory on the startup/
+     * composition path, where an OutOfMemoryError is not
+     * caught by the loaders' Exception guards and crashes
+     * the app on every launch until data is cleared. Real
+     * stores are far below these caps (history is capped
+     * at 200 records on write; a details file is one title;
+     * settings files are a few hundred bytes), and the
+     * backup import already refuses files over 64 MB.
+     */
+    internal const val MAX_STORE_FILE_BYTES = 64L * 1024 * 1024
+    internal const val MAX_DETAILS_FILE_BYTES = 16L * 1024 * 1024
+    internal const val MAX_SETTINGS_FILE_BYTES = 4L * 1024 * 1024
+
+    /** [file]'s text, or null when missing/oversized/unreadable. */
+    internal fun readFileTextBounded(file: File, maxBytes: Long): String? =
+        try {
+            if (!file.isFile || file.length() > maxBytes) null
+            else file.readText()
+        } catch (_: Exception) {
+            null
+        }
 
     /**
      * Atomic file replace: write a temp file in the same directory, then
@@ -106,7 +144,13 @@ object StorageUtils {
         file: File
     ): List<T> {
         if (!file.exists()) return emptyList()
-        val text = file.readText()
+        // Oversized = corrupt/foreign, never read whole
+        // (see MAX_STORE_FILE_BYTES). Not quarantined: copying
+        // a runaway file would double the damage. The empty
+        // result is the salvage outcome for a file no record
+        // could be trusted from.
+        val text = readFileTextBounded(file, MAX_STORE_FILE_BYTES)
+            ?: return emptyList()
         if (text.isBlank()) return emptyList()
         return try {
             savedJson.decodeFromString<List<T>>(text)
@@ -153,7 +197,10 @@ object StorageUtils {
             return false
         }
         val unreadable = try {
-            val text = file.readText()
+            // Oversized counts as unreadable (writers keep
+            // refusing, bytes preserved) without reading it.
+            val text = readFileTextBounded(file, MAX_STORE_FILE_BYTES)
+                ?: return true.also { favoritesUnreadable = it }
             if (text.isBlank()) true
             else {
                 savedJson.decodeFromString<List<FavoriteItem>>(text)
@@ -166,7 +213,9 @@ object StorageUtils {
             // refusing, as before — this only preserves a second
             // copy for recovery).
             runCatching {
-                JsonSalvage.quarantineCorrupt(file, file.readText())
+                readFileTextBounded(file, MAX_STORE_FILE_BYTES)?.let {
+                    JsonSalvage.quarantineCorrupt(file, it)
+                }
             }
             true
         }
@@ -201,22 +250,33 @@ object StorageUtils {
         }
         try {
             val favorites = loadAllFavorites(context).toMutableList()
+            // One stored spelling («series», never the catalogue's
+            // «serie»), so a poster save and a details save of the
+            // same series are the same favourite, not two.
+            val canonicalType = canonicalFavoriteType(favorite.type)
 
             // Round 65 (item 5): re-saving a title that is already a
             // favourite (detail-screen / poster heart) must not drop
             // its pin — the incoming item is built fresh from the
             // catalogue and carries pinnedAt = 0.
-            val existing = favorites
-                .firstOrNull { it.id == favorite.id && it.type == favorite.type }
+            val existing = favorites.firstOrNull {
+                it.id == favorite.id &&
+                    canonicalFavoriteType(it.type) == canonicalType
+            }
 
             // Remove existing favorite with same id and type if it exists
-            favorites.removeAll { it.id == favorite.id && it.type == favorite.type }
+            favorites.removeAll {
+                it.id == favorite.id &&
+                    canonicalFavoriteType(it.type) == canonicalType
+            }
 
             // Real favourited-at moment (round 59, item 8): every
             // caller already stamps addedAt, but a 0 must never be
             // stored going forward — 0 means "saved before
             // timestamps existed" and sorts after timestamped items.
-            val resolvedFavorite = favorite.withResolvedFaTitle()
+            val resolvedFavorite = favorite
+                .copy(type = canonicalType)
+                .withResolvedFaTitle()
             val stamped = resavedFavorite(
                 if (resolvedFavorite.addedAt == 0L)
                     resolvedFavorite.copy(addedAt = System.currentTimeMillis())
@@ -263,7 +323,10 @@ object StorageUtils {
             // chip kept counting a title that no longer exists;
             // callers that also call removeFavoriteFromAllGroups
             // now simply find nothing left to remove.
-            pruneFavoriteMembersFromGroups(context, setOf("$type:$id"))
+            pruneFavoriteMembersFromGroups(
+                context,
+                setOf("${canonicalFavoriteType(type)}:$id", "$type:$id")
+            )
             Log.d(TAG, "Favorite removed: $id ($type)")
         } catch (e: Exception) {
             Log.e(TAG, "Error removing favorite", e)
@@ -458,7 +521,11 @@ object StorageUtils {
     fun isFavorite(context: Context, id: Int, type: String): Boolean {
         return try {
             val favorites = loadAllFavorites(context)
-            favorites.any { it.id == id && it.type == type }
+            favorites.any {
+                it.id == id &&
+                    canonicalFavoriteType(it.type) ==
+                    canonicalFavoriteType(type)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error checking if favorite exists", e)
             false
@@ -474,7 +541,12 @@ object StorageUtils {
         return try {
             val file = File(context.filesDir, "favorites.json")
             val loaded = if (file.exists()) {
-                val jsonString = file.readText()
+                val jsonString = readFileTextBounded(
+                    file, MAX_STORE_FILE_BYTES
+                ) ?: run {
+                    favoritesUnreadable = true
+                    return emptyList()
+                }
                 if (jsonString.isBlank()) {
                     // Round 60: a blank file is "unreadable", not
                     // "empty" — report empty for display but never
@@ -491,6 +563,14 @@ object StorageUtils {
                     // Persian-titles option shows Persian on every
                     // card/dialog instead of leaking English.
                     .map { it.withResolvedFaTitle() }
+                    // A duplicated identity (old double-save,
+                    // hand-edited file) must not reach the
+                    // lazy lists, whose item keys are exactly
+                    // this identity — Compose throws on a
+                    // duplicate key and Bookmarks crashes on
+                    // open. First occurrence wins: the file
+                    // is newest-first.
+                    .distinctBy { "${it.type}:${it.id}" }
             } else {
                 emptyList()
             }
@@ -500,7 +580,27 @@ object StorageUtils {
         } catch (e: Exception) {
             Log.e(TAG, "Error loading all favorites", e)
             favoritesUnreadable = true
-            emptyList()
+            // Display salvage (history/downloads rule): one
+            // corrupt record must not blank every bookmark.
+            // Writers still refuse via favoritesFileUnreadable,
+            // so the corrupt bytes are preserved untouched;
+            // only the complete records are shown/exported.
+            val salvaged = runCatching {
+                val text = readFileTextBounded(
+                    File(context.filesDir, "favorites.json"),
+                    MAX_STORE_FILE_BYTES
+                ) ?: return@runCatching emptyList()
+                JsonSalvage.salvageJsonObjects(text)
+                    .mapNotNull { obj ->
+                        runCatching {
+                            savedJson.decodeFromString<FavoriteItem>(obj)
+                        }.getOrNull()
+                    }
+                    .map { it.withResolvedFaTitle() }
+                    .distinctBy { "${it.type}:${it.id}" }
+            }.getOrDefault(emptyList())
+            if (salvaged.isNotEmpty()) favoritesCache = salvaged
+            salvaged
         }
     }
     
@@ -616,7 +716,9 @@ object StorageUtils {
             val fileName = "movie_$movieId.json"
             val file = File(context.filesDir, fileName)
             if (file.exists()) {
-                val jsonString = file.readText()
+                val jsonString = readFileTextBounded(
+                    file, MAX_DETAILS_FILE_BYTES
+                ) ?: return null
                 savedJson.decodeFromString<Movie>(jsonString)
                     .withResolvedFaTitle().also {
                     // Round 110: prewarm like saveMovieToFile —
@@ -697,7 +799,9 @@ object StorageUtils {
             val fileName = "series_$seriesId.json"
             val file = File(context.filesDir, fileName)
             if (file.exists()) {
-                val jsonString = file.readText()
+                val jsonString = readFileTextBounded(
+                    file, MAX_DETAILS_FILE_BYTES
+                ) ?: return null
                 savedJson.decodeFromString<Series>(jsonString)
                     .withResolvedFaTitle().also {
                     com.namaplay.app.components
@@ -782,7 +886,8 @@ object StorageUtils {
         val file = File(context.filesDir, "favorite_groups.json")
         if (!file.exists()) return listOf(FavoriteGroupOrder.newDefaultGroup())
         return try {
-            val text = file.readText()
+            val text = readFileTextBounded(file, MAX_STORE_FILE_BYTES)
+                ?: return null
             if (text.isBlank()) null
             else FavoriteGroupOrder.normalize(
                 savedJson.decodeFromString<List<FavoriteGroup>>(text)
@@ -791,7 +896,9 @@ object StorageUtils {
             Log.e(TAG, "favorite_groups.json exists but is unreadable", e)
             // Round 110: quarantine copy, as favorites.json.
             runCatching {
-                JsonSalvage.quarantineCorrupt(file, file.readText())
+                readFileTextBounded(file, MAX_STORE_FILE_BYTES)?.let {
+                    JsonSalvage.quarantineCorrupt(file, it)
+                }
             }
             null
         }
@@ -1112,7 +1219,9 @@ object StorageUtils {
         return try {
             val file = File(context.filesDir, "subtitle_settings.json")
             if (file.exists()) {
-                val jsonString = file.readText()
+                val jsonString = readFileTextBounded(
+                    file, MAX_SETTINGS_FILE_BYTES
+                ) ?: throw IllegalStateException("oversized settings file")
                 savedJson.decodeFromString<SubtitleSettings>(jsonString)
                     .withClampedOutlineThickness()
             } else {
@@ -1142,7 +1251,9 @@ object StorageUtils {
         return try {
             val file = File(context.filesDir, "video_player_settings.json")
             if (file.exists()) {
-                val jsonString = file.readText()
+                val jsonString = readFileTextBounded(
+                    file, MAX_SETTINGS_FILE_BYTES
+                ) ?: throw IllegalStateException("oversized settings file")
                 savedJson.decodeFromString<VideoPlayerSettings>(jsonString).sanitized()
             } else {
                 VideoPlayerSettings.DEFAULT
@@ -1179,7 +1290,8 @@ object StorageUtils {
 
     /** Normalize retired Persian selections on disk, retaining the English choice and future keys. */
     internal fun readFontSettingsFile(file: File): FontSettings {
-        val jsonString = file.readText()
+        val jsonString = readFileTextBounded(file, MAX_SETTINGS_FILE_BYTES)
+            ?: throw IllegalStateException("oversized font settings file")
         val settings = savedJson.decodeFromString<FontSettings>(jsonString)
         if (settings.fontType == FontType.DEFAULT) {
             val saved = savedJson.parseToJsonElement(jsonString).jsonObject
@@ -1228,9 +1340,11 @@ object StorageUtils {
             // watch history — a corrupt file used to read as
             // empty and the next star toggle overwrote every
             // favourite channel with just the new one.
+            // Duplicate channel keys crash the Live TV lazy
+            // lists (key = id|url); first occurrence wins.
             decodeStoreFileSalvaging<FavoriteChannel>(
                 File(context.filesDir, FAVORITE_CHANNELS_FILE)
-            )
+            ).distinctBy { it.key }
         } catch (e: Exception) {
             Log.e(TAG, "Error loading favorite channels", e)
             emptyList()
@@ -1329,7 +1443,35 @@ object StorageUtils {
         }
     }
 
-    // --- Title language: English (default) or Persian -----------------------
+    // --- Instant search («جستجوی هم‌زمان») --------------------------------
+    // Default ON: the main Search screen has always searched while
+    // typing (debounced), so an absent key preserves that behaviour
+    // exactly. Off = submit only (Enter / search button / recent
+    // chip); typing then never hits the network. Same prefs file as
+    // search history, so data wipe already covers it.
+    private const val INSTANT_SEARCH_ENABLED_KEY = "instant_search_enabled"
+
+    /** The default when nothing is saved: search while typing. */
+    const val INSTANT_SEARCH_DEFAULT = true
+
+    fun isInstantSearchEnabled(context: Context): Boolean = try {
+        context.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(INSTANT_SEARCH_ENABLED_KEY, INSTANT_SEARCH_DEFAULT)
+    } catch (e: Exception) {
+        Log.e(TAG, "Error checking instant search setting", e)
+        INSTANT_SEARCH_DEFAULT
+    }
+
+    fun setInstantSearchEnabled(context: Context, enabled: Boolean) {
+        try {
+            context.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(INSTANT_SEARCH_ENABLED_KEY, enabled).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving instant search setting", e)
+        }
+    }
+
+    // --- Title language: Persian by default on a Persian device --------
     // Persian titles come from the API data itself (the "نام پارسی:" line in
     // each item's description, see parseFaTitle) — never translated locally.
     // When Persian is on and an item has no Persian title, its English title
@@ -1346,8 +1488,14 @@ object StorageUtils {
     fun isPersianTitlesEnabled(context: Context): Boolean {
         persianTitlesCache?.let { return it }
         val enabled = try {
-            context.getSharedPreferences(TITLE_LANGUAGE_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(PERSIAN_TITLES_KEY, false)
+            val prefs = context.getSharedPreferences(
+                TITLE_LANGUAGE_PREFS, Context.MODE_PRIVATE
+            )
+            if (prefs.contains(PERSIAN_TITLES_KEY)) {
+                prefs.getBoolean(PERSIAN_TITLES_KEY, false)
+            } else {
+                LanguageUtils.deviceLanguage() == LanguageUtils.LANGUAGE_FARSI
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error checking Persian titles setting", e)
             false
@@ -1448,10 +1596,29 @@ object StorageUtils {
     // Settings, and resets when Settings is left; a stale
     // "backup_card" preference from round 83 is simply ignored.
 
+    /**
+     * Stored queries as the UI may safely key a lazy list by
+     * them: trimmed, non-blank, de-duplicated (the search
+     * chips use the query itself as the item key, so a
+     * duplicated stored query crashed Search on open) and
+     * capped at the same maximum the writer enforces — a
+     * legacy store written before the cap, or a hand-edited
+     * one, must not hand composition an unbounded list.
+     * Pure, so the rule is unit-tested without a Context.
+     */
+    internal fun sanitizeSearchHistory(queries: List<String>): List<String> =
+        queries.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .take(SEARCH_HISTORY_MAX)
+
     fun getSearchHistory(context: Context): List<String> = try {
         val json = context.getSharedPreferences(SEARCH_HISTORY_PREFS, Context.MODE_PRIVATE)
-            .getString(SEARCH_HISTORY_QUERIES_KEY, null) ?: return emptyList()
-        savedJson.decodeFromString<List<String>>(json)
+            .all[SEARCH_HISTORY_QUERIES_KEY] as? String
+            ?: return emptyList()
+        sanitizeSearchHistory(
+            savedJson.decodeFromString<List<String>>(json)
+        )
     } catch (e: Exception) {
         Log.e(TAG, "Error loading search history", e)
         emptyList()
@@ -1607,52 +1774,263 @@ object StorageUtils {
             // overwrite the whole history with one record.
             val loaded = decodeStoreFileSalvaging<PlaybackRecord>(file)
                 .sortedByDescending { it.updatedAt }
+                // One record per playback key, newest first:
+                // a duplicated key crashes the delete-choice
+                // lazy list (keyed by PlaybackKey) and would
+                // resurrect after removal. The writer already
+                // maintains this; a legacy/corrupt file may not.
+                .distinctBy { it.key }
             playbackHistoryCache = loaded
             loaded
         } catch (e: Exception) {
             Log.e(TAG, "Error loading playback history", e)
             emptyList()
         }
-        // Round 94 (item 2): history records carry no description,
-        // so a record saved before faTitle existed can only heal
-        // from a sibling record of the same title or from the
-        // favourite of the same title. Applied on every read (the
-        // favourite may be added after the history first loaded);
-        // the next history write persists the healed records.
-        if (raw.none { it.faTitle == null }) return raw.toList()
-        return backfillPlaybackFaTitles(raw, loadAllFavorites(context))
+        // History records carry no description, so a record
+        // saved before faTitle/year/countries were captured at
+        // launch can only heal from somewhere else the title is
+        // known: a sibling record, its bookmark, a followed
+        // series, or the details cache. That was the missing
+        // Continue Watching year: the card rendered year only
+        // from the record, old records decode year = 0, and the
+        // only healing path was replaying the title. Applied
+        // on every read (a bookmark may be added after the
+        // history first loaded); the next history write — or
+        // an explicit catalogue backfill — persists the healed
+        // records. Positions and timestamps are never touched.
+        if (raw.none { it.needsMetadataBackfill() }) return raw.toList()
+        // Healing is best-effort decoration on the read path
+        // (composition, prewarm, progress saves): a failure
+        // in a hint source must return the history as stored,
+        // never throw into the caller.
+        return try {
+            backfillPlaybackMetadata(
+                raw, localPlaybackMetadataHints(context, raw)
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Playback metadata backfill failed", e)
+            raw.toList()
+        }
+    }
+
+    private fun PlaybackRecord.needsMetadataBackfill(): Boolean =
+        faTitle == null || year <= 0 || countries.isEmpty()
+
+    /**
+     * Every locally known metadata hint for the titles in
+     * [records] that still miss a field: bookmarks first, then
+     * followed series, then the details cache (in-memory, then
+     * its file — read at most once per title per process, see
+     * [detailsCacheHint]). No network here; the catalogue
+     * lookup for titles known nowhere locally lives in the
+     * Continue Watching section and persists through
+     * [applyPlaybackMetadataHints].
+     */
+    private fun localPlaybackMetadataHints(
+        context: Context,
+        records: List<PlaybackRecord>
+    ): List<PlaybackMetadataHint> {
+        val hints = mutableListOf<PlaybackMetadataHint>()
+        for (favorite in loadAllFavorites(context)) {
+            // Favourite types are "movie"/"series"; a series
+            // favourite may be stored as "serie" from search.
+            hints += PlaybackMetadataHint(
+                type = if (favorite.type == "movie") "movie" else "series",
+                contentId = favorite.id,
+                faTitle = favorite.faTitle,
+                year = favorite.year,
+                countries = favorite.country
+            )
+        }
+        val missingSeries = records
+            .filter { it.type == "series" && it.needsMetadataBackfill() }
+            .map { it.contentId }.toSet()
+        if (missingSeries.isNotEmpty()) {
+            for (followed in FollowedSeriesStore.loadAll(context)) {
+                if (followed.seriesId !in missingSeries) continue
+                hints += PlaybackMetadataHint(
+                    type = "series",
+                    contentId = followed.seriesId,
+                    faTitle = followed.faTitle,
+                    year = followed.year,
+                    countries = followed.countries
+                )
+            }
+        }
+        val missingKeys = records
+            .filter { it.needsMetadataBackfill() }
+            .map { it.type to it.contentId }.distinct()
+        for ((type, contentId) in missingKeys) {
+            detailsCacheHint(context, type, contentId)
+                ?.let { hints += it }
+        }
+        return hints
+    }
+
+    // Details-cache hints already resolved this process, and
+    // titles whose cache file was absent/unreadable (so a
+    // history read during playback never re-decodes detail
+    // files). A title opened later publishes to the in-memory
+    // details cache first, which is checked before either.
+    private val playbackHintCache =
+        ConcurrentHashMap<Pair<String, Int>, PlaybackMetadataHint>()
+    private val playbackHintMisses: MutableSet<Pair<String, Int>> =
+        java.util.Collections.newSetFromMap(
+            ConcurrentHashMap<Pair<String, Int>, Boolean>()
+        )
+
+    private fun detailsCacheHint(
+        context: Context,
+        type: String,
+        contentId: Int
+    ): PlaybackMetadataHint? {
+        val key = type to contentId
+        val cached = if (type == "movie") {
+            peekCachedMovie(contentId)?.let {
+                PlaybackMetadataHint(
+                    type, contentId, it.faTitle, it.year, it.country
+                )
+            }
+        } else {
+            peekCachedSeries(contentId)?.let {
+                PlaybackMetadataHint(
+                    type, contentId, it.faTitle, it.year, it.country
+                )
+            }
+        }
+        if (cached != null) {
+            playbackHintCache[key] = cached
+            return cached
+        }
+        playbackHintCache[key]?.let { return it }
+        if (key in playbackHintMisses) return null
+        val hint = try {
+            val file = File(
+                context.filesDir,
+                if (type == "movie") "movie_$contentId.json"
+                else "series_$contentId.json"
+            )
+            val text = readFileTextBounded(file, MAX_DETAILS_FILE_BYTES)
+            if (text == null) null
+            else if (type == "movie") {
+                savedJson.decodeFromString<Movie>(text).let {
+                    PlaybackMetadataHint(
+                        type, contentId, it.faTitle, it.year, it.country
+                    )
+                }
+            } else {
+                savedJson.decodeFromString<Series>(text).let {
+                    PlaybackMetadataHint(
+                        type, contentId, it.faTitle, it.year, it.country
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (hint == null) playbackHintMisses += key
+        else playbackHintCache[key] = hint
+        return hint
     }
 
     /**
-     * Round 94 (item 2) — fill each record's missing Persian title
-     * from any record of the same title (type + contentId, so a
-     * series' episodes and a movie's trailer share it) or from the
-     * same title's favourite. A record's own faTitle always wins;
-     * nothing is invented for a title with no known Persian name.
+     * Persist catalogue-found [hints] into the stored history
+     * (the Continue Watching year backfill for titles known
+     * nowhere locally). Only missing faTitle/year/countries
+     * fill in; position, duration, order and updatedAt are
+     * exactly as stored, so healing never moves a card or
+     * looks like a replay. Returns true when a record changed.
+     */
+    @Synchronized
+    fun applyPlaybackMetadataHints(
+        context: Context,
+        hints: List<PlaybackMetadataHint>
+    ): Boolean {
+        if (hints.isEmpty()) return false
+        for (hint in hints) {
+            playbackHintCache[hint.type to hint.contentId] = hint
+            playbackHintMisses.remove(hint.type to hint.contentId)
+        }
+        val current = loadPlaybackHistory(context)
+        val healed = backfillPlaybackMetadata(current, hints)
+        if (healed == current) return false
+        writePlaybackHistory(context, healed)
+        return true
+    }
+
+    /**
+     * Fill each record's missing faTitle/year/countries from
+     * any sibling record of the same title (type + contentId,
+     * so a series' episodes and a movie's trailer share them)
+     * or from [hints], in order. A record's own values always
+     * win; nothing is invented for a title known nowhere.
      * Pure, so the rule is unit-tested without a Context.
      */
+    internal fun backfillPlaybackMetadata(
+        records: List<PlaybackRecord>,
+        hints: List<PlaybackMetadataHint>
+    ): List<PlaybackRecord> {
+        if (records.none { it.needsMetadataBackfill() }) {
+            return records.toList()
+        }
+        val knownFaTitles = HashMap<Pair<String, Int>, String>()
+        val knownYears = HashMap<Pair<String, Int>, Int>()
+        val knownCountries =
+            HashMap<Pair<String, Int>, List<Country>>()
+        fun learn(
+            type: String, contentId: Int, faTitle: String?,
+            year: Int, countries: List<Country>
+        ) {
+            val key = type to contentId
+            if (faTitle != null && key !in knownFaTitles) {
+                knownFaTitles[key] = faTitle
+            }
+            if (year > 0 && key !in knownYears) knownYears[key] = year
+            if (countries.isNotEmpty() && key !in knownCountries) {
+                knownCountries[key] = countries
+            }
+        }
+        for (record in records) {
+            learn(
+                record.type, record.contentId, record.faTitle,
+                record.year, record.countries
+            )
+        }
+        for (hint in hints) {
+            learn(
+                hint.type, hint.contentId, hint.faTitle,
+                hint.year, hint.countries
+            )
+        }
+        return records.map { record ->
+            val key = record.type to record.contentId
+            record.copy(
+                faTitle = record.faTitle ?: knownFaTitles[key],
+                year = record.year.takeIf { it > 0 }
+                    ?: knownYears[key] ?: 0,
+                countries = record.countries.ifEmpty {
+                    knownCountries[key] ?: emptyList()
+                }
+            )
+        }
+    }
+
+    /** Bookmark-hint form of [backfillPlaybackMetadata]. */
     internal fun backfillPlaybackFaTitles(
         records: List<PlaybackRecord>,
         favorites: List<FavoriteItem>
-    ): List<PlaybackRecord> {
-        if (records.none { it.faTitle == null }) return records.toList()
-        val known = HashMap<Pair<String, Int>, String>()
-        for (record in records) {
-            record.faTitle?.let { known.putIfAbsent(record.type to record.contentId, it) }
+    ): List<PlaybackRecord> = backfillPlaybackMetadata(
+        records,
+        favorites.map { favorite ->
+            PlaybackMetadataHint(
+                type = if (favorite.type == "movie") "movie" else "series",
+                contentId = favorite.id,
+                faTitle = favorite.faTitle,
+                year = favorite.year,
+                countries = favorite.country
+            )
         }
-        for (favorite in favorites) {
-            // Favourite types are "movie"/"series"; a series
-            // favourite may be stored as "serie" from search.
-            val type = if (favorite.type == "movie") "movie" else "series"
-            favorite.faTitle?.let { known.putIfAbsent(type to favorite.id, it) }
-        }
-        if (known.isEmpty()) return records.toList()
-        return records.map { record ->
-            if (record.faTitle != null) record
-            else known[record.type to record.contentId]
-                ?.let { record.copy(faTitle = it) } ?: record
-        }
-    }
+    )
 
     fun playbackFor(context: Context, key: PlaybackKey): PlaybackRecord? =
         loadPlaybackHistory(context).firstOrNull { it.key == key }
@@ -1692,7 +2070,22 @@ object StorageUtils {
                     .firstOrNull {
                         it.type == entry.type && it.contentId == entry.contentId &&
                             it.faTitle != null
-                    }?.faTitle
+                    }?.faTitle,
+                // A launch that carried no year/countries (old
+                // record, history resume) must not erase the
+                // ones already known for this title.
+                year = entry.year.takeIf { it > 0 } ?: existing
+                    .firstOrNull {
+                        it.type == entry.type &&
+                            it.contentId == entry.contentId && it.year > 0
+                    }?.year ?: 0,
+                countries = entry.countries.ifEmpty {
+                    existing.firstOrNull {
+                        it.type == entry.type &&
+                            it.contentId == entry.contentId &&
+                            it.countries.isNotEmpty()
+                    }?.countries ?: emptyList()
+                }
             )
             val records = existing.filterNot { it.key == entry.key }
             writePlaybackHistory(context, (listOf(updated) + records).sortedByDescending { it.updatedAt })
@@ -1791,7 +2184,9 @@ object StorageUtils {
         try {
             writePlaybackHistory(
                 context,
-                backfillPlaybackFaTitles(records, loadAllFavorites(context))
+                backfillPlaybackMetadata(
+                    records, localPlaybackMetadataHints(context, records)
+                )
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error saving playback history", e)
@@ -1920,6 +2315,7 @@ object StorageUtils {
             // history; the salvaged list is cached so the next
             // save builds on it instead of wiping the marks.
             val loaded = decodeStoreFileSalvaging<WatchedEpisode>(file)
+                .distinctBy { Triple(it.seriesId, it.seasonId, it.episodeId) }
             watchedEpisodesCache = loaded
             loaded.toList()
         } catch (e: Exception) {

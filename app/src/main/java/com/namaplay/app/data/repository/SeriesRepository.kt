@@ -295,7 +295,6 @@ class SeriesRepository(context: Context) : BaseRepository(context) {
             } catch (e: Exception) {
                 emptyList()
             },
-            votes = parseVotes(seriesObj),
             faTitle = parseFaTitle(seriesObj.optString("description", ""))
         )
     }

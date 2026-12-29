@@ -2,12 +2,18 @@ package com.namaplay.app.components
 
 import com.namaplay.app.utils.cachedRegex
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -21,16 +27,22 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import android.content.Context
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.CircleShape
@@ -53,30 +65,44 @@ import com.namaplay.app.data.repository.qualityNumberOf
 import com.namaplay.app.data.repository.normalizeQualityToken
 import com.namaplay.app.data.repository.parseDescriptionQualitySizePairs
 import com.namaplay.app.data.repository.parseDescriptionQualitySizesCached
-import com.namaplay.app.data.repository.qualityNumberOf
 import com.namaplay.app.data.repository.qualityVariantRank
+import com.namaplay.app.navigation.CreditKind
 import com.namaplay.app.navigation.tvFocusItem
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.res.stringResource
-import com.namaplay.app.ui.theme.GlassCard as Card
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.namaplay.app.ui.theme.LocalVisualStyle
-import com.namaplay.app.ui.theme.PillShape
 import com.namaplay.app.ui.theme.SmallCardShape
 import com.namaplay.app.ui.theme.VisualStyle
 import com.namaplay.app.ui.theme.glassCardColor
 import com.namaplay.app.utils.CacheUtils
+import com.namaplay.app.utils.formatMovieLinkSizeText
 import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.data.model.formatDurationMinutes
+import com.namaplay.app.data.model.isTrailerQuality
+import com.namaplay.app.utils.formatDurationText
 import com.namaplay.app.utils.formatRatingOutOf10
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 
 /**
  * Round 51 (item 7) — the ONE Show more / Show less button, shared by
@@ -134,7 +160,9 @@ private fun ShowMoreLessButton(
     focusKey: String,
     /** True when the button sits on a GlassCard (plot/about card). */
     onCard: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    moreLabelRes: Int = R.string.description_show_more,
+    lessLabelRes: Int = R.string.description_show_less
 ) {
     val scheme = MaterialTheme.colorScheme
     val containerColor = when {
@@ -154,51 +182,65 @@ private fun ShowMoreLessButton(
         shape = SmallCardShape,
         colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
+        // Clear text stays (an icon alone would not say whether
+        // it opens the summary or the descriptions); a small
+        // chevron beside it shows the direction. Slightly
+        // shorter than the old 10dp-vertical button.
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                // Round 94: same card padding as every
-                // description card (12dp sides, 10dp top/bottom).
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Text(
                 text = stringResource(
-                    if (expanded) R.string.description_show_less
-                    else R.string.description_show_more
+                    if (expanded) lessLabelRes else moreLabelRes
                 ),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = scheme.primary
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = if (expanded) {
+                    Icons.Default.KeyboardArrowUp
+                } else {
+                    Icons.Default.KeyboardArrowDown
+                },
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
 }
 
 /**
- * Round 53 (item 5) — duration of the ONE height animation a
- * Show more / Show less toggle gets. Round 26 animated the plot
- * card's own Column AND the whole description section's Column,
- * both 250ms: the plot text sits inside the section, so the outer
- * animateContentSize saw a new target height on every frame of the
- * inner animation and restarted its 250ms tween each time, trailing
- * the inner one — the expansion crawled for roughly twice the
- * intended duration and barely moved on the first frames, which
- * Jason reported as a delay on tapping «نمایش بیشتر» in the plot.
- * Now exactly one animateContentSize owns each toggle (the section
- * Column for the plot/about cards and the section toggle; the
- * ExpandableText Column only for the standalone unparsed fallback,
- * which has no section around it), and it runs 180ms — expansion
- * starts on the tap frame and settles quickly, while the content
- * below still glides instead of snapping (round 26's point).
+ * Duration of the description section's extra-rows height
+ * animation (Claude's expand/collapse fix). There is NO
+ * animateContentSize anywhere in this file any more: on the
+ * summary text it laid the full text out at its final height
+ * inside a still-animating clipped box, so the toggle and
+ * the sections below jumped/overlapped mid-animation. The
+ * summary text now expands/collapses in one layout pass
+ * (siblings move with it, nothing draws over them), and the
+ * description's extra rows + quality animate through
+ * AnimatedVisibility (expandVertically/shrinkVertically),
+ * which reports its animated height to the parent every
+ * frame so everything below glides with it. On collapse,
+ * both toggles bring themselves back into view (see
+ * [ExpandableText] and the section toggle), so the reader
+ * is never left stranded past the collapsed block.
  */
 private const val EXPAND_ANIMATION_MS = 180
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ExpandableText(
     text: String,
     modifier: Modifier = Modifier,
-    collapsedMaxLines: Int = 2,
+    collapsedMaxLines: Int = 3,
     /** False renders the text + Show more/less only (the caller owns copying). */
     showCopyButton: Boolean = true,
     /**
@@ -220,16 +262,6 @@ fun ExpandableText(
      */
     toggleOnCard: Boolean = false,
     /**
-     * Round 53 (item 5): false when an ancestor already animates
-     * this text's height change (the plot/about cards live inside
-     * [DescriptionDetailsSection]'s animated Column). Nesting two
-     * animateContentSize modifiers made the outer one restart its
-     * tween on every frame of the inner one, so tapping Show more
-     * felt delayed. The standalone fallback keeps the default true:
-     * nothing above it animates.
-     */
-    animateSize: Boolean = true,
-    /**
      * Round 58 (item 7): the item title as shown in the header,
      * prepended to the copied text. The copy button copies the
      * displayed text cleaned (see [cleanUnparsedDescriptionCopyText]),
@@ -239,6 +271,11 @@ fun ExpandableText(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var showReadMore by remember { mutableStateOf(false) }
+    // Collapse brings the toggle back into view: collapsing a
+    // long summary from its bottom would otherwise leave the
+    // viewport stranded on whatever followed it.
+    val toggleBringIntoView = remember { BringIntoViewRequester() }
+    val toggleScope = rememberCoroutineScope()
     val context = LocalContext.current
     val language = LanguageUtils.getSavedLanguage(context)
     // Round 53 (item 5): localising digits rescans the whole text
@@ -248,21 +285,12 @@ fun ExpandableText(
     val displayText = remember(text, language) {
         text.localizeDigitsPreservingCodeTokens(language)
     }
+    val copyDescriptionLabel = stringResource(R.string.copy_description)
 
-    // Round 26 (bug 1): the maxLines flip below used to change this
-    // Column's height in a single frame, so the "Similar titles"
-    // section underneath snapped up (and the scroll state clamped to
-    // the new smaller max in the same frame). Animating the height
-    // lets the section below glide instead. Same toggle, same
-    // states and labels — only the height change is animated.
-    // Round 53 (item 5): only when [animateSize] — see above.
-    Column(
-        modifier = if (animateSize) {
-            modifier.animateContentSize(
-                animationSpec = tween(durationMillis = EXPAND_ANIMATION_MS)
-            )
-        } else modifier
-    ) {
+    // No animateContentSize on the text (see EXPAND_ANIMATION_MS):
+    // the height change lands in one layout pass, so the toggle
+    // and every sibling below move with the text — no overlap.
+    Column(modifier = modifier) {
         // The copy button is pinned to the TOP of this Row, not centred:
         // the Row's height is the description text's height, which grows
         // from 2 lines to the full text when expanded. With
@@ -290,11 +318,21 @@ fun ExpandableText(
                 maxLines = if (!showToggle || expanded) Int.MAX_VALUE else collapsedMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { textLayoutResult ->
-                    // Check if text is truncated (more lines than maxLines)
-                    showReadMore = textLayoutResult.hasVisualOverflow
+                    // Only the COLLAPSED layout may set this:
+                    // expanded, maxLines is unbounded so
+                    // hasVisualOverflow is always false and
+                    // would clear the flag (the toggle then
+                    // depended on `|| expanded` and could
+                    // vanish/reappear across the collapse
+                    // frame). Collapsed-only keeps the flag
+                    // stable through expand and collapse.
+                    if (!expanded) {
+                        showReadMore =
+                            textLayoutResult.hasVisualOverflow
+                    }
                 }
             )
-            
+        
             // Copy icon
             if (showCopyButton) {
                 IconButton(
@@ -311,26 +349,53 @@ fun ExpandableText(
                     },
                     modifier = Modifier.tvFocusItem("description-copy")
                         .padding(start = 8.dp).tvFocusBorder(CircleShape)
+                        // The button itself carries the label
+                        // (the icon is decorative), so TalkBack
+                        // announces one «کپی توضیحات» button,
+                        // not an unlabelled button + image.
+                        .semantics {
+                            contentDescription =
+                                copyDescriptionLabel
+                        }
                 ) {
                     Icon(
                         imageVector = Icons.Default.ContentCopy,
-                        contentDescription = stringResource(R.string.copy_description),
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
             }
         }
-        
-        if (showToggle && (showReadMore || expanded)) {
+
+        if (showToggle && showReadMore) {
             // The shared Show more/less button (round 51, item 7) —
             // same component as the section toggle, so the two can
             // never render at different darkness again.
             ShowMoreLessButton(
                 expanded = expanded,
-                onClick = { expanded = !expanded },
+                onClick = {
+                    val collapsing = expanded
+                    expanded = !expanded
+                    if (collapsing) {
+                        // After the collapsed layout lands (two
+                        // frames), scroll the toggle back into
+                        // view if the collapse left it above
+                        // the viewport; a no-op when visible.
+                        toggleScope.launch {
+                            withFrameNanos { }
+                            withFrameNanos { }
+                            if (!expanded) try {
+                                toggleBringIntoView.bringIntoView()
+                            } catch (_: IllegalStateException) {
+                                // Detached mid-scroll (item left).
+                            }
+                        }
+                    }
+                },
                 focusKey = "description-toggle",
                 onCard = toggleOnCard,
                 modifier = Modifier.padding(top = 8.dp)
+                    .bringIntoViewRequester(toggleBringIntoView)
             )
         }
     }
@@ -546,6 +611,77 @@ private fun canonicalDescriptionLabel(raw: String): String = when (raw) {
     "نام پارسی مینی سریال" -> "نام پارسی"
     "نام اصلی مینی سریال" -> "نام اصلی"
     "محصول شبکه" -> "شبکه"
+    // Slice B census: English credit labels (the Game of
+    // Thrones shape — Creator/Cast/Director lines beside the
+    // Persian fields) canonicalise onto the same Persian
+    // fields, so an English and a Persian credit line for the
+    // same people merge/dedupe instead of gluing onto the
+    // previous card or the plot. Matching is case-insensitive
+    // (see DESCRIPTION_LABEL_REGEX); these keys are the
+    // Title-Case def spellings.
+    "Cast", "Starring", "Actor", "Actors", "Actress", "Actresses",
+    "Main Cast", "Lead Cast", "Cast Members", "Guest Star",
+    "Guest Stars" -> "بازیگران"
+    "Supporting Cast" -> "سایر بازیگران"
+    "Voice Cast", "Voice Actor", "Voice Actors", "Voice Actress",
+    "Voice Actresses", "Voices" -> "صداپیشگان"
+    "Director", "Directors", "Directed by" -> "کارگردان"
+    "Creator", "Creators", "Created by", "Showrunner",
+    "Showrunners", "Developed by" -> "سازندگان سریال"
+    "Writer", "Writers", "Screenwriter", "Screenwriters",
+    "Screenplay", "Screenplay by", "Story by",
+    "Written by" -> "نویسنده"
+    "Producer", "Producers", "Produced by", "Executive Producer",
+    "Executive Producers", "Co-Producer",
+    "Co-Producers" -> "تهیه کننده"
+    "Composer", "Composers", "Music", "Music by",
+    "Original Music", "Music Composer" -> "موسیقی"
+    "Editor", "Editors", "Edited by", "Film Editor",
+    "Film Editors" -> "تدوین"
+    "Translator", "Translators" -> "مترجم"
+    "Dubbing Director", "Dubbing Directors" -> "مدیر دوبلاژ"
+    "Narrator", "Narrators" -> "راوی"
+    "Cast & Crew", "Cast and Crew" -> "عوامل"
+    "Writer & Director", "Director & Writer",
+    "Writer and Director", "Director and Writer",
+    "Written and Directed by",
+    "Directed and Written by" -> "نویسنده و کارگردان"
+    "Producer & Director", "Director & Producer",
+    "Producer and Director",
+    "Director and Producer" -> "تهیه کننده و کارگردان"
+    "Writer & Producer", "Producer & Writer",
+    "Writer and Producer",
+    "Producer and Writer" -> "نویسنده و تهیه کننده"
+    "Creator & Writer", "Writer & Creator",
+    "Creator and Writer",
+    "Writer and Creator" -> "سازندگان و نویسنده"
+    // Persian credit variants the census was missing:
+    // singulars, هنرپیشه/با بازی shapes, role-noun forms
+    // (کارگردانی/نویسندگی), per-kind suffixes, mixed labels
+    // and Arabic-script spellings (ي/ك).
+    "بازیگر", "بازیگر اصلی", "هنرپیشه", "هنرپیشگان", "با بازی",
+    "با هنرنمایی", "هنرنمایی", "نقش آفرینان", "بازیگران سریال",
+    "بازیگران نقش اصلی", "بازيگران" -> "بازیگران"
+    "ستاره", "ستارگان فیلم", "ستارگان سریال" -> "ستارگان"
+    "صداپیشه", "دوبلور", "دوبلورها", "صداپيشگان" -> "صداپیشگان"
+    "گوینده" -> "عوامل دوبلاژ"
+    "کارگردانی", "کارگردان فیلم", "کارگردان سریال",
+    "كارگردان" -> "کارگردان"
+    "خالق", "خالقان", "خالق سریال", "سازنده سریال",
+    "سازندگان سريال" -> "سازندگان سریال"
+    "نویسندگی", "نویسنده فیلم", "نویسنده سریال",
+    "نويسنده" -> "نویسنده"
+    "تهیه کنندگی", "تهیه کننده فیلم", "تهیه کننده سریال",
+    "تهيه كننده" -> "تهیه کننده"
+    "آهنگساز", "آهنگسازان" -> "موسیقی"
+    "تدوینگران" -> "تدوین"
+    "مترجمان" -> "مترجم"
+    "مدیران دوبلاژ" -> "مدیر دوبلاژ"
+    "عوامل فیلم", "عوامل سریال", "عوامل اصلی" -> "عوامل"
+    "کارگردان و نویسنده" -> "نویسنده و کارگردان"
+    "کارگردان و تهیه کننده" -> "تهیه کننده و کارگردان"
+    "تهیه کننده و نویسنده" -> "نویسنده و تهیه کننده"
+    "نویسنده و سازندگان" -> "سازندگان و نویسنده"
     else -> raw
 }
 
@@ -620,6 +756,61 @@ private val DESCRIPTION_LABEL_DEFS: List<DescriptionLabelDef> = listOf(
     "عوامل ساخت و تولید",
     "شرکت ناشر فیلم", "تولید", "بودجه ساخت", "بودجه برای ساخت",
     "محصول کمپانی", "محصولی از کمپانی", "شرکت تولید کننده",
+    // Slice B census: English credit labels + the Persian
+    // variants above (canonicalDescriptionLabel folds both
+    // onto the existing Persian credit fields). Longest-first
+    // ordering is applied at runtime, so "Executive Producer"
+    // wins over "Producer" and "Voice Cast" over "Cast".
+    "Cast", "Starring", "Actor", "Actors", "Actress", "Actresses",
+    "Main Cast", "Lead Cast", "Supporting Cast", "Cast Members",
+    "Guest Star", "Guest Stars",
+    "Voice Cast", "Voice Actor", "Voice Actors", "Voice Actress",
+    "Voice Actresses", "Voices",
+    "Director", "Directors", "Directed by",
+    "Creator", "Creators", "Created by", "Showrunner",
+    "Showrunners", "Developed by",
+    "Writer", "Writers", "Screenwriter", "Screenwriters",
+    "Screenplay", "Screenplay by", "Story by", "Written by",
+    "Producer", "Producers", "Produced by", "Executive Producer",
+    "Executive Producers", "Co-Producer", "Co-Producers",
+    "Composer", "Composers", "Music", "Music by",
+    "Original Music", "Music Composer",
+    "Editor", "Editors", "Edited by", "Film Editor",
+    "Film Editors",
+    "Translator", "Translators",
+    "Dubbing Director", "Dubbing Directors",
+    "Narrator", "Narrators",
+    "Cast & Crew", "Cast and Crew",
+    "Writer & Director", "Director & Writer",
+    "Writer and Director", "Director and Writer",
+    "Written and Directed by", "Directed and Written by",
+    "Producer & Director", "Director & Producer",
+    "Producer and Director", "Director and Producer",
+    "Writer & Producer", "Producer & Writer",
+    "Writer and Producer", "Producer and Writer",
+    "Creator & Writer", "Writer & Creator",
+    "Creator and Writer", "Writer and Creator",
+    "بازیگر", "بازیگر اصلی", "هنرپیشه", "هنرپیشگان", "با بازی",
+    "با هنرنمایی", "هنرنمایی", "نقش آفرینان", "بازیگران سریال",
+    "بازیگران نقش اصلی", "بازيگران",
+    "ستاره", "ستارگان فیلم", "ستارگان سریال",
+    "صداپیشه", "دوبلور", "دوبلورها", "صداپيشگان", "گوینده",
+    "کارگردانی", "کارگردان فیلم", "کارگردان سریال", "كارگردان",
+    "خالق", "خالقان", "خالق سریال", "سازنده سریال",
+    "سازندگان سريال",
+    "نویسندگی", "نویسنده فیلم", "نویسنده سریال", "نويسنده",
+    "تهیه کنندگی", "تهیه کننده فیلم", "تهیه کننده سریال",
+    "تهيه كننده",
+    "آهنگساز", "آهنگسازان", "تدوینگران", "مترجمان",
+    "مدیران دوبلاژ",
+    "عوامل فیلم", "عوامل سریال", "عوامل اصلی",
+    // Mixed Persian credit labels: every role named is kept
+    // (personRolesForLabel), the canonical label is the
+    // label itself.
+    "نویسنده و کارگردان", "کارگردان و نویسنده",
+    "تهیه کننده و کارگردان", "کارگردان و تهیه کننده",
+    "نویسنده و تهیه کننده", "تهیه کننده و نویسنده",
+    "سازندگان و نویسنده", "نویسنده و سازندگان",
     // duration / quality / format
     "مدت زمان", "مدت زمان هر قسمت", "مدت زمان تقریبی هر قسمت",
     "مدت زمان فیلم", "مدت زمان سریال", "مدت فیلم", "مدت فیل",
@@ -663,8 +854,22 @@ private val DESCRIPTION_LABEL_DEFS: List<DescriptionLabelDef> = listOf(
  * "تهیه کننده", "روزهای پخش" vs "روز های پخش"). */
 private const val LABEL_WORD_JOIN = """[\s‌ٔ]*"""
 
-private fun labelPattern(words: List<String>): String =
-    words.joinToString(LABEL_WORD_JOIN) { Regex.escape(it) }
+private fun labelPattern(words: List<String>): String {
+    val joined = words.joinToString(LABEL_WORD_JOIN) { Regex.escape(it) }
+    // Slice B: a Latin label may not start mid-word inside a
+    // Latin word — "Broadcast:" must not split at "cast:",
+    // "Superstars:" not at "stars:". A hyphen/space/quote
+    // before it ("Co-Director:", "… (characters) Stars:…")
+    // still matches. Persian labels keep the Persian-letter
+    // lookbehind on DESCRIPTION_LABEL_REGEX (a Persian label
+    // glued to a Latin title still splits).
+    val first = words.firstOrNull()?.firstOrNull()
+    return if (first != null && (first in 'A'..'Z' || first in 'a'..'z')) {
+        "(?<![A-Za-z0-9])$joined"
+    } else {
+        joined
+    }
+}
 
 /** Labels in the order they may appear at a line start, longest
  * first so "نام اصلی" wins over "نام" and "سال ساخت" over "سال". */
@@ -676,7 +881,8 @@ private val DESCRIPTION_LABEL_DEFS_BY_LENGTH =
  * pre-filter in `trailingLabelOf`. */
 private val DESCRIPTION_LABEL_DEFS_SQUASHED: List<Pair<DescriptionLabelDef, String>> =
     DESCRIPTION_LABEL_DEFS_BY_LENGTH.map { def ->
-        def to def.matchWords.joinToString("").replace(Regex("""[\s‌ٔ]"""), "")
+        def to def.matchWords.joinToString("")
+            .replace(Regex("""[\s‌ٔ]"""), "").lowercase()
     }
 
 /** "label:" or "label :" — the colon is a fullwidth/Unicode colon
@@ -707,17 +913,24 @@ private val DESCRIPTION_LABEL_REGEX =
         """(?<![\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF])""" +
             "(" + DESCRIPTION_LABEL_DEFS_BY_LENGTH.joinToString("|") {
                 labelPattern(it.matchWords)
-            } + ")" + """[\s‌]*/?[\s‌]*[:：﹕∶»]"""
+            } + ")" + """[\s‌]*/?[\s‌]*[:：﹕∶»]""",
+        // Slice B: English credit labels arrive in any case
+        // ("cast:", "CAST:", "Directed By:"); Persian has no
+        // case, so this only widens the Latin labels.
+        RegexOption.IGNORE_CASE
     )
 
 private val CANONICAL_LABEL_BY_NORMALIZED: Map<String, String> =
     DESCRIPTION_LABEL_DEFS.associate { def ->
-        def.matchWords.joinToString(" ") to def.canonical
+        // Lowercased keys: a case-insensitive Latin match
+        // ("cast") must find its Title-Case def ("Cast").
+        def.matchWords.joinToString(" ").lowercase() to def.canonical
     }
 
 private fun canonicalLabelForMatch(matched: String): String {
     val normalized = stripTatweel(matched).replace('‌', ' ').replace('ٔ', ' ')
-        .split(cachedRegex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        .split(cachedRegex("\\s+")).filter { it.isNotEmpty() }
+        .joinToString(" ").lowercase()
     CANONICAL_LABEL_BY_NORMALIZED[normalized]?.let { return it }
     // The label pattern allows words to join with no separator at
     // all ("روزهای پخش", "سالهای پخش"), so the matched text may be
@@ -725,6 +938,7 @@ private fun canonicalLabelForMatch(matched: String): String {
     // all separators removed, or the same label lands in two
     // different cards and the status dedupe never sees the pair.
     val squashed = stripTatweel(matched).replace(cachedRegex("""[\s‌ٔ]"""), "")
+        .lowercase()
     // Round 65 (item 4): precomputed map instead of a linear scan
     // over ~350 defs (each re-joining its words) per label match.
     // Built first-wins in def order, exactly like the old
@@ -735,7 +949,8 @@ private fun canonicalLabelForMatch(matched: String): String {
 
 private val CANONICAL_LABEL_BY_SQUASHED: Map<String, String> = buildMap {
     for (def in DESCRIPTION_LABEL_DEFS) {
-        putIfAbsent(def.matchWords.joinToString(""), def.canonical)
+        val key = def.matchWords.joinToString("").lowercase()
+        if (!containsKey(key)) put(key, def.canonical)
     }
 }
 
@@ -745,15 +960,60 @@ private val CANONICAL_LABEL_BY_SQUASHED: Map<String, String> = buildMap {
  * is unsafe — a plot sentence can start with one of these words. */
 private val COLONLESS_LABEL_DEFS: List<DescriptionLabelDef> = listOf(
     "کارگردان", "تهیه کننده", "نویسنده", "بازیگران", "صداپیشگان",
-    "موسیقی", "تدوین", "توزیع کننده", "هزینه فیلم", "فروش گیشه", "شرکت تولید"
+    "موسیقی", "تدوین", "توزیع کننده", "هزینه فیلم", "فروش گیشه", "شرکت تولید",
+    // Slice B: the same tab-infobox shape in English and in
+    // the Persian variants ("Director\tThomas Vinterberg",
+    // "خالق\tDavid Benioff").
+    "Cast", "Starring", "Stars", "Director", "Directors",
+    "Creator", "Creators", "Writer", "Writers", "Screenwriter",
+    "Producer", "Producers", "Executive Producer", "Composer",
+    "Music", "Editor", "Translator", "Voice Cast",
+    "بازیگر", "هنرپیشگان", "ستارگان", "صداپیشه", "خالق",
+    "سازندگان سریال", "آهنگساز", "مدیر دوبلاژ", "مترجم"
 ).map { raw ->
     DescriptionLabelDef(raw.split(cachedRegex("""[\s‌]+""")), canonicalDescriptionLabel(raw))
 }.sortedByDescending { it.matchWords.sumOf { w -> w.length } }
 private val COLONLESS_LABEL_REGEX =
     cachedRegex(
         "^(" + COLONLESS_LABEL_DEFS.joinToString("|") { labelPattern(it.matchWords) } +
-            ")" + """\t+\s*(.+)$"""
+            ")" + """\t+\s*(.+)$""",
+        RegexOption.IGNORE_CASE
     )
+
+/**
+ * Slice B: space-separated colon-less CREDIT labels
+ * ("Director Thomas Vinterberg", "Cast Emilia Clarke, Kit
+ * Harington", "خالق David Benioff, D. B. Weiss"). The generic
+ * colon-less list below is Persian-only and capped at 50
+ * chars, so these lines glued onto the previous card. The
+ * split is guarded in [splitDescriptionLine]: the value must
+ * split cleanly into person names ([splitCreditNames]), so
+ * an English plot sentence starting "Cast away on…" or a
+ * Persian prose line starting «بازیگر فیلم در…» never splits.
+ */
+private val COLONLESS_CREDIT_LABELS = listOf(
+    "Executive Producers", "Executive Producer", "Supporting Cast",
+    "Voice Actors", "Voice Actor", "Voice Cast", "Main Cast",
+    "Lead Cast", "Cast Members", "Guest Stars", "Guest Star",
+    "Screenwriters", "Screenwriter", "Directors", "Director",
+    "Creators", "Creator", "Showrunners", "Showrunner",
+    "Producers", "Producer", "Composers", "Composer",
+    "Writers", "Writer", "Editors", "Editor", "Translators",
+    "Translator", "Actresses", "Actress", "Actors", "Actor",
+    "Starring", "Stars", "Cast", "Music",
+    "نویسنده و کارگردان", "تهیه کننده و کارگردان",
+    "نویسنده و تهیه کننده", "سازندگان و نویسنده",
+    "بازیگران نقش اصلی", "سازندگان سریال", "مدیر دوبلاژ",
+    "هنرپیشگان", "بازیگران", "صداپیشگان", "ستارگان",
+    "کارگردان", "نویسنده", "تهیه کننده", "آهنگساز",
+    "بازیگر", "صداپیشه", "خالق", "مترجم", "تدوین"
+).sortedByDescending { it.length }
+private val COLONLESS_CREDIT_REGEX = cachedRegex(
+    "^(" + COLONLESS_CREDIT_LABELS.joinToString("|") {
+        labelPattern(it.split(cachedRegex("""[\s‌]+""")))
+    } + """)(?:\s*»\s*|\s+)(.{1,160})$""",
+    RegexOption.IGNORE_CASE
+)
 
 /** Labels whose values are numeric ("سال انتشار1991", "مدت
  * زمان130 دقیقه" — the provider sometimes glues the value to the
@@ -785,14 +1045,15 @@ private fun trailingLabelOf(line: String): Pair<String, String>? {
     // (~50 ms/parse on the details first frame). The guard only
     // skips defs whose regex cannot match; semantics unchanged.
     val squashedLine = line.trimEnd(' ', '\t', ':', '：', '﹕', '∶')
-        .replace(cachedRegex("""[\s‌ٔ]"""), "")
+        .replace(cachedRegex("""[\s‌ٔ]"""), "").lowercase()
     for ((def, squashedLabel) in DESCRIPTION_LABEL_DEFS_SQUASHED) {
         if (!squashedLine.endsWith(squashedLabel)) continue
         // Round 42 (batch 2): same mid-word guard as
         // DESCRIPTION_LABEL_REGEX — a label word glued to a
         // Persian word ("آخرالزمان") is not a trailing label.
         val match = cachedRegex(
-            """^(.*?)\s*[:：﹕∶]?\s*(?<![\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF])(?:${labelPattern(def.matchWords)})\s*[:：﹕∶]?\s*$"""
+            """^(.*?)\s*[:：﹕∶]?\s*(?<![\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF])(?:${labelPattern(def.matchWords)})\s*[:：﹕∶]?\s*$""",
+            RegexOption.IGNORE_CASE
         ).find(line) ?: continue
         val before = match.groupValues[1].trim().trimEnd(':', '：', '﹕', '∶').trim()
         // The line IS the label ("خلاصه داستان فیلم : ", Siccin 9):
@@ -800,6 +1061,19 @@ private fun trailingLabelOf(line: String): Pair<String, String>? {
         // line. Without this the shorter nested label ("فیلم") wins
         // and the plot is swallowed into a فیلم field.
         if (before.isEmpty()) return def.canonical to ""
+        // Slice B: a bare title line ending in an English
+        // credit word ("The Hunt Cast", "Game of Thrones
+        // Director") is a title, not a reversed credit field.
+        // A reversed English credit carries its label colon
+        // ("… Cast:") or a name list before the label
+        // ("Emilia Clarke, Kit Harington Cast").
+        val latinLabel = def.matchWords.firstOrNull()
+            ?.firstOrNull()?.let { it in 'A'..'Z' || it in 'a'..'z' }
+            ?: false
+        if (latinLabel &&
+            line.trimEnd().lastOrNull() !in listOf(':', '：', '﹕', '∶') &&
+            ',' !in before && '،' !in before
+        ) continue
         if (before.length > 60) continue
         if (DESCRIPTION_LABEL_REGEX.containsMatchIn(before)) continue
         // Round 40: a normal "label: value" line whose VALUE happens
@@ -811,7 +1085,7 @@ private fun trailingLabelOf(line: String): Pair<String, String>? {
         // this the value's label word ("انیمیشن" -> نام, "شبکه")
         // swallows the line — the ژانر card vanishes, replaced by
         // a bogus [نام] = "ژانر", and [شبکه] = "پخش از شبکه".
-        if (normalizedLabelText(before) in CANONICAL_LABEL_BY_NORMALIZED) continue
+        if (normalizedLabelText(before).lowercase() in CANONICAL_LABEL_BY_NORMALIZED) continue
         // A sentence fragment ending with a label word ("جایزه اسکار
         // بهترین قطعه موسیقی در فیلم", Coco) is prose, not a
         // trailing label: a real title/rating prefix is short and
@@ -1577,6 +1851,351 @@ internal data class DescriptionField(val label: String, val value: String) {
         label.startsWith("سایر") || value.length > 60
 }
 
+/**
+ * Cast/crew credit chips (Jason's screenshot: بازیگران / نویسنده as
+ * a label over a horizontally scrollable row of name pills, the
+ * next pill peeking in from the edge). A credit field whose value
+ * splits cleanly into person names renders one tappable chip per
+ * name instead of the comma-joined text card; round 130,
+ * tapping a card opens the dedicated person-results screen
+ * (same filtered-grid screen type as a genre tap), not Explore.
+ * Anything that does not split
+ * cleanly — prose, companies, dubbing triples — keeps the exact
+ * old text card, so no information is ever lost or garbled.
+ *
+ * The parser already normalises the core people labels
+ * ([PEOPLE_LABELS]) to «، »-joined names; this splitter additionally
+ * covers label variants the parser leaves raw (بازیگران اصلی,
+ * تهیه کنندگان, تدوینگر …) and re-guards every part, because a
+ * chip row built from a prose value would be worse than the text.
+ */
+
+/** One credit chip: [display] as written (name, plus its role for
+ * صداپیشگان "Name — Role" parts), [searchName] the person alone —
+ * what the person-results name filter is applied with. Names
+ * stay in their original script, never transliterated. */
+internal data class CreditChip(val display: String, val searchName: String)
+
+/** Label spelling variants collapse for matching only: ZWNJ and
+ * Arabic-script letters («تهیه‌کننده», «نقش‌های اصلی», «صدا‌پیشگان»)
+ * must classify like their spaced forms. The displayed label is
+ * never touched. */
+internal fun normalizedCreditLabel(label: String): String =
+    label.replace('‌', ' ').replace('ي', 'ی').replace('ك', 'ک')
+        .replace(cachedRegex("""\s+"""), " ").trim().trimEnd(':', '：').trim()
+
+/**
+ * Which credit role [label] names, or null when the field is not a
+ * person-name list. Companies and studios (استودیو / شرکت / توزیع,
+ * Studio / Company / Network), the ambiguous عوامل دوبلاژ
+ * actor/role/dubber triples and هنرمندان are deliberately
+ * excluded — their values are not a clean list of people. The
+ * classification itself is [personRolesForLabel] (round 130: one
+ * fa/en classification for the card's role label and the tap's
+ * filter kind, mixed labels included): a single actor/voice role
+ * is ACTOR, a single director/creator role is DIRECTOR, anything
+ * else (crew roles, mixed labels whose names are not all one
+ * kind) is CREW.
+ */
+internal fun creditKindForLabel(label: String): CreditKind? {
+    val normalized = normalizedCreditLabel(label)
+    val compact = normalized.replace(" ", "")
+    val lower = normalized.lowercase()
+    fun startsWithAny(vararg prefixes: String): Boolean =
+        prefixes.any {
+            normalized.startsWith(it) ||
+                compact.startsWith(it.replace(" ", "")) ||
+                lower.startsWith(it)
+        }
+    if (startsWithAny(
+            "عوامل", "استودیو", "شرکت", "توزیع", "هنرمندان",
+            "studio", "company", "network", "distributor"
+        )
+    ) return null
+    val roles = personRolesForLabel(label)
+    return when {
+        roles.isEmpty() -> null
+        roles.all {
+            it == PersonRole.ACTOR || it == PersonRole.VOICE_ACTOR
+        } -> CreditKind.ACTOR
+        roles.all {
+            it == PersonRole.DIRECTOR || it == PersonRole.CREATOR
+        } -> CreditKind.DIRECTOR
+        else -> CreditKind.CREW
+    }
+}
+
+/** Company/studio words: a تهیه کننده value naming one is a
+ * company list, not people («Walt Disney Pictures», «Sky Films /
+ * Emre Oskay») — the whole field falls back to text rather than
+ * chipping the company or dropping it. */
+private val CREDIT_COMPANY_TOKENS = setOf(
+    "pictures", "picture", "studio", "studios", "films", "film",
+    "entertainment", "productions", "production", "company",
+    "network", "television", "media", "records", "group",
+    "استودیو", "شرکت", "شبکه", "موسسه", "مؤسسه", "گروه"
+)
+
+/** Persian prose markers: a part carrying one is a sentence
+ * fragment, not a name («دوبله شده توسط …», «در این فیلم …»).
+ * «در نقش» is stripped before this check — there it joins a name
+ * to its role and is kept on the chip. */
+private val CREDIT_PROSE_TOKENS = setOf(
+    "است", "بود", "هستند", "شود", "شده", "دارد", "دارند", "توسط",
+    "درباره", "داستان", "روایت", "ماجرای", "زندگی", "فیلم",
+    "سریال", "انیمیشن", "قسمت", "فصل", "دوبله", "زیرنویس", "پخش",
+    "منتشر", "ساخته", "کارگردانی", "بازی", "ایفای", "نقش", "حضور",
+    "همراه", "نیز", "همچنین", "اما", "ولی", "که", "را", "برای",
+    "این", "آن", "یک"
+)
+
+private val CREDIT_LATIN_PROSE_TOKENS = setOf(
+    "of", "as", "plays", "played", "starring",
+    "directed", "written", "produced", "with", "from", "story",
+    "film", "series", "season", "episode", "voice", "dubbed"
+)
+
+/**
+ * True when [part] reads as one person (optionally "Name — Role" /
+ * «Name در نقش Role»), false for prose, companies and run-together
+ * lists. The token cap is what keeps an unsegmented cast
+ * («Helena Bonham Carter Matthew Goode Paul Kaye», 7 tokens) a
+ * text card instead of one giant chip.
+ */
+private fun isCreditNamePart(part: String): Boolean {
+    val trimmed = part.trim()
+    // Round 132 census: a parenthetical alternate-script name
+    // («محمد رضا گلزار (Mohammad Reza Golzar)») and its
+    // parenthesis-free twin («محمد رضا گلزار Mohammad Reza
+    // Golzar») are ONE person written twice — the plain
+    // length/token caps rejected both, losing the chip, the
+    // cast card and the photo. The mixed form only counts as
+    // one person when the scripts form a single run each with
+    // the same token count; alternating scripts are a
+    // run-together list and stay a text card.
+    val hasParenthetical = '(' in trimmed && trimmed.endsWith(")")
+    val scriptTokens = trimmed.split(cachedRegex("""\s+"""))
+        .filter { it.isNotEmpty() }
+    val persianTokens = scriptTokens.filter { token ->
+        token.any { it in '\u0600'..'\u06FF' }
+    }
+    val latinScriptTokens = scriptTokens.filter { token ->
+        token.any { it in 'A'..'Z' || it in 'a'..'z' }
+    }
+    val scriptRuns = scriptTokens.mapNotNull { token ->
+        when {
+            token.any { it in '\u0600'..'\u06FF' } -> 1
+            token.any { it in 'A'..'Z' || it in 'a'..'z' } -> 2
+            else -> null
+        }
+    }
+    val mixedAlternateScript = persianTokens.isNotEmpty() &&
+        latinScriptTokens.isNotEmpty() &&
+        persianTokens.size == latinScriptTokens.size &&
+        scriptRuns.zipWithNext().count { (a, b) -> a != b } <= 1
+    val lengthCap = if (hasParenthetical || mixedAlternateScript) {
+        84
+    } else {
+        56
+    }
+    if (trimmed.length !in 2..lengthCap) return false
+    if (trimmed.any { it in ":：!?؟\n" }) return false
+    // A spaced sentence dot («… . …» the parser could not split);
+    // an initial's dot («Michael C. Hall») has no space before it.
+    if (cachedRegex("""\s\.\s""").containsMatchIn(trimmed)) return false
+    if (trimmed == "…" || trimmed == "...") return false
+    val withoutRoleJoiner = trimmed
+        .replace("در نقش", " ").replace("—", " ").replace("–", " ")
+    val tokens = withoutRoleJoiner.split(cachedRegex("""\s+"""))
+        .filter { it.isNotEmpty() }
+    val hasRole = "در نقش" in trimmed || " — " in trimmed || " – " in trimmed
+    val tokenCap = if (hasRole || hasParenthetical ||
+        mixedAlternateScript
+    ) {
+        9
+    } else {
+        5
+    }
+    if (tokens.isEmpty() || tokens.size > tokenCap) return false
+    // Round 132 census: digits are prose (a year, a count)
+    // EXCEPT a stage name that starts with them («50 Cent»,
+    // «2Pac», «Blink-182») — one such token, first, short.
+    val digitTokens = tokens.filter { token ->
+        token.any { it.isDigit() }
+    }
+    if (digitTokens.isNotEmpty()) {
+        val stageShape = cachedRegex(
+            """\d{1,3}[A-Za-zÀ-ÿ]*|[A-Za-zÀ-ÿ]+-?\d{1,3}"""
+        )
+        val first = tokens.first().trim('(', ')', '"', '«', '»')
+        // A short pure-digit first token is a stage name only
+        // with a name after it («50 Cent», «3 Doors Down»); a
+        // lone or 3–4 digit number is a year/count, not a person.
+        val digitStageName = first.all { it.isDigit() } &&
+            first.length <= 2 && tokens.size >= 2
+        if (digitTokens.size != 1 || tokens.size > 3 ||
+            (first.all { it.isDigit() } && !digitStageName) ||
+            !stageShape.matches(first)
+        ) return false
+    }
+    val bareTokens = tokens.map {
+        it.trim('.', '،', ',', '(', ')', '"', '«', '»').lowercase()
+    }
+    if (bareTokens.any { it in CREDIT_COMPANY_TOKENS }) return false
+    // Round 132 census: an "and others" tail («etc.»,
+    // «دیگران») is not a person — left in, it chipped as one
+    // and got a cast card/photo lookup; rejecting the part
+    // keeps the whole field as text, nothing dropped.
+    if (bareTokens.any {
+            it in setOf(
+                "etc", "others", "دیگران", "سایرین", "بقیه"
+            )
+        }
+    ) return false
+    if (bareTokens.any { it in CREDIT_PROSE_TOKENS }) return false
+    if (bareTokens.any { it in CREDIT_LATIN_PROSE_TOKENS }) return false
+    // Persian verb shapes («می‌شود», «نمی‌کند») are prose, never a name.
+    if (tokens.any { it.startsWith("می‌") || it.startsWith("نمی‌") }) return false
+    // An all-lowercase Latin run of 3+ tokens is a sentence
+    // fragment; names are capitalised (a 2-token lowercase stage
+    // name still chips).
+    val latinTokens = tokens.filter { token ->
+        token.any { it in 'A'..'Z' || it in 'a'..'z' }
+    }
+    if (latinTokens.size >= 3 &&
+        latinTokens.all { token -> token.none { it.isUpperCase() } }
+    ) return false
+    return true
+}
+
+/** The person alone, for the results filter: the role side of a
+ * "Name — Role" / «Name در نقش Role» / "Name (Role)" part is
+ * display-only, and a mixed «تام کروز Tom Cruise» part searches by
+ * its Latin run (the description's cast lines are Latin, so that
+ * is the spelling that matches the filmography). Round 130: the
+ * Latin run is also recovered from a parenthetical —
+ * «تام کروز (Tom Cruise)» used to search (and photo-match) by the
+ * Persian side alone — and the result is [cleanPersonName]d. */
+private fun creditSearchName(display: String): String {
+    val parenthetical = if (display.trimEnd().endsWith(")") &&
+        " (" in display
+    ) {
+        display.substringAfterLast(" (").removeSuffix(")").trim()
+    } else {
+        ""
+    }
+    val base = display
+        .substringBefore(" — ").substringBefore(" – ")
+        .substringBefore(" در نقش").substringBefore(" (")
+        .trim().trimEnd(',', '،', ';', '؛')
+    fun latinRun(text: String): String {
+        val tokens = text.split(cachedRegex("\\s+"))
+            .filter { it.isNotEmpty() }
+        val latinTokens = tokens.filter { token ->
+            token.any { it in 'A'..'Z' || it in 'a'..'z' }
+        }
+        val hasPersian = text.any { it in '\u0600'..'\u06FF' }
+        return if (hasPersian && latinTokens.size >= 2) {
+            latinTokens.joinToString(" ")
+        } else {
+            text
+        }
+    }
+    val fromBase = latinRun(base)
+    val baseHasLatin = fromBase.any {
+        it in 'A'..'Z' || it in 'a'..'z'
+    }
+    val parentheticalLatin = latinRun(parenthetical)
+    val chosen = if (!baseHasLatin &&
+        parentheticalLatin.any { it in 'A'..'Z' || it in 'a'..'z' } &&
+        parentheticalLatin.split(' ').size >= 2
+    ) {
+        parentheticalLatin
+    } else {
+        fromBase
+    }
+    return cleanPersonName(chosen)
+}
+
+/**
+ * Split a credit field's [value] into chips, or null when the
+ * field must keep its text card: not a credit label, or any part
+ * fails [isCreditNamePart] (one bad part poisons the whole field —
+ * chipping the rest would drop or garble it). Separators are the
+ * safe list ones (comma, ،, ؛, ;, /, |, +, newline, bullet);
+ * «و» / "&" / "and" / "ve" split only when every side is itself
+ * a clean name part, mirroring the parser's conjunction rule.
+ * A single clean name still chips (the نویسنده «Clyde Phillips»
+ * pill in Jason's screenshot); a single long/prose value does
+ * not. Round 132 census: newline/bullet lists, numbered or
+ * bulleted entries («1- Ann Actor», «- Bob Actor») and an
+ * unspaced "&" used to poison the whole field; a trailing
+ * «etc.»/«…» still does (dropping it would lose information),
+ * and a dash still joins name to role, never two people.
+ */
+internal fun splitCreditNames(label: String, value: String): List<CreditChip>? {
+    if (creditKindForLabel(label) == null) return null
+    val trimmed = value.trim()
+    if (trimmed.isEmpty()) return null
+    val conjunction = cachedRegex(
+        """\s*&\s*|\s+(?:و|(?i:and)|ve)\s+"""
+    )
+    // One entry's list furniture is not part of the name:
+    // leading numbering/bullet («1- », «۲. », «- », «• ») and a
+    // surrounding quote pair (««Tom Cruise»»).
+    fun cleanPart(raw: String): String {
+        var part = raw.trim().trim('‌').trim()
+        repeat(2) {
+            part = part.replace(
+                cachedRegex(
+                    """^(?:\(?[0-9۰-۹]{1,3}\s*[-.)]\s+|[-—–•·*]\s*)"""
+                ),
+                ""
+            ).trim()
+        }
+        val quotePairs = listOf('«' to '»', '"' to '"', '“' to '”')
+        for ((open, close) in quotePairs) {
+            if (part.length > 2 && part.first() == open &&
+                part.last() == close
+            ) {
+                part = part.substring(1, part.length - 1).trim()
+            }
+        }
+        return part
+    }
+    val parts = mutableListOf<String>()
+    for (rawPart in trimmed.split(
+        cachedRegex("""[،,؛;/|+\n•]|\s·\s""")
+    )) {
+        val part = cleanPart(rawPart)
+        if (part.isEmpty()) continue
+        if (conjunction.containsMatchIn(part)) {
+            val sides = part.split(conjunction).map { cleanPart(it) }
+                .filter { it.isNotEmpty() }
+            if (sides.size >= 2 && sides.all { isCreditNamePart(it) }) {
+                parts += sides
+                continue
+            }
+            // An unsplittable conjunction is prose or a company
+            // pair, not a name list.
+            return null
+        }
+        parts += part
+    }
+    if (parts.isEmpty() || parts.any { !isCreditNamePart(it) }) return null
+    // Round 130 census: dedupe on the normalised person, not the
+    // exact part text — "Tom Cruise، tom cruise، Tom  Cruise" is
+    // one person, and "Name — Role" repeated with a second role
+    // keeps the first credit (mergeCastCrew dedupes across
+    // fields the same way).
+    return parts.map { part ->
+        val display = part.replace(cachedRegex("""\s+"""), " ")
+        CreditChip(display = display, searchName = creditSearchName(display))
+    }.distinctBy {
+        com.namaplay.app.data.repository.normalizePersonName(it.searchName)
+    }
+}
+
 internal data class ParsedDescription(
     val fields: List<DescriptionField>,
     val plot: String,
@@ -1598,7 +2217,11 @@ private val LIST_LABELS = setOf(
     "تهیه کننده", "موسیقی", "تدوین", "عوامل دوبلاژ", "مترجم",
     "مدیر دوبلاژ", "سازندگان سریال", "نقش های اصلی", "سایر بازیگران",
     "هانگول", "استودیو سازنده", "شرکت تولید", "توزیع کننده",
-    "کشور", "محصول کشور", "محصول", "زبان", "ژانر", "موضوع", "سایر عناوین"
+    "کشور", "محصول کشور", "محصول", "زبان", "ژانر", "موضوع", "سایر عناوین",
+    // Slice B mixed credit labels + Cast & Crew: repeated
+    // occurrences union their people like any credit list.
+    "نویسنده و کارگردان", "تهیه کننده و کارگردان",
+    "نویسنده و تهیه کننده", "سازندگان و نویسنده", "عوامل", "راوی"
 )
 
 /** Round 47 (Jason's screenshot): people-list values whose names
@@ -1626,7 +2249,11 @@ private val PEOPLE_LABELS = setOf(
     "ستارگان", "بازیگران", "بازیگران فیلم", "صداپیشگان",
     "کارگردان", "کارگردانان", "نویسنده", "نویسندگان",
     "تهیه کننده", "موسیقی", "تدوین", "عوامل دوبلاژ", "مترجم",
-    "مدیر دوبلاژ", "سازندگان سریال", "نقش های اصلی", "سایر بازیگران"
+    "مدیر دوبلاژ", "سازندگان سریال", "نقش های اصلی", "سایر بازیگران",
+    // Slice B mixed credit labels: their values are people
+    // lists and normalise/segment like the single-role ones.
+    "نویسنده و کارگردان", "تهیه کننده و کارگردان",
+    "نویسنده و تهیه کننده", "سازندگان و نویسنده"
 )
 
 /** Labels whose space-separated Latin values are segmented into
@@ -2515,7 +3142,8 @@ private fun splitDescriptionLine(rawLine: String): List<DescriptionSegment> {
     if (parenLabel != null) {
         val labelText = parenLabel.groupValues[1].trim()
         val def = DESCRIPTION_LABEL_DEFS_BY_LENGTH.firstOrNull { def ->
-            def.matchWords.joinToString(" ") == normalizedLabelText(labelText)
+            def.matchWords.joinToString(" ").lowercase() ==
+                normalizedLabelText(labelText).lowercase()
         }
         if (def != null) {
             val segments = mutableListOf<DescriptionSegment>()
@@ -2579,6 +3207,17 @@ private fun splitDescriptionLine(rawLine: String): List<DescriptionSegment> {
         val networkValue = networkLine?.groupValues?.get(1)?.trim().orEmpty()
         if (networkValue.isNotEmpty() && networkValue.first().isLetter()) {
             return listOf(DescriptionSegment("شبکه", networkValue))
+        }
+        // Slice B: colon-less credit label ("Director Thomas
+        // Vinterberg") — only when the value is a clean person
+        // list, so prose starting with a credit word stays
+        // prose (see COLONLESS_CREDIT_REGEX).
+        COLONLESS_CREDIT_REGEX.find(line.trim())?.let { m ->
+            val canonical = canonicalLabelForMatch(m.groupValues[1])
+            val value = m.groupValues[2].trim()
+            if (splitCreditNames(canonical, value) != null) {
+                return listOf(DescriptionSegment(canonical, value))
+            }
         }
         val colonless = cachedRegex(
             """^(نویسنده، تهیه کننده و کارگردانی|تعداد قسمت های دوبله فارسی|تعداد قسمت های دوبله پارسی|فیلمبرداری و تصویر برداری|میانگین مدت زمان هر قسمت|اسامی بازیگران به فارسی|تعداد قسمت های سریال|خلاصه داستان انیمیشن|عنوان های دیگر سریال|نام پارسی مینی سریال|تعداد قسمت های ترکی|مدت زمان نمایش فیلم|اطلاعات بیشتر سریال|نام اصلی مینی سریال|گویندگان دوبله دوم|شبکه های پخش کننده|شبکه پخش دوبله|شبکه پخش کننده|شبکه پخش|عوامل ساخت و تولید|متوسط زمان هر قسمت|بازیگران به فارسی|بازیگران به پارسی|موسیقی و آهنگسازی|نام پارسی انیمیشن|نام انگلیسی سریال|سایر عناوین سریال|تاریخ دقیق اکران|بازیگران انیمیشن|تعداد قسمت دوبله|عنوان اصلی برنامه|عنوان پارسی برنامه|عنوان فارسی برنامه|نام اصلی برنامه|عنوان اصلی|عنوان برنامه|نام پارسی برنامه|نام پارسی کارتون|نام دیگر انیمیشن|شرکت تولید کننده|محصولی از کمپانی|محصول مشترک کشور|سایر عناوین فیلم|سایر عماوین فیلم|اثری از کارگردان|اثری از سازندگان|کانال پخش کننده|نام دیگر مسابقه|نام دیگر برنامه|بودجه برای ساخت|نام پارسی سریال|نام فارسی سریال|مدت زمان سریال|سال های انتشار|بازیگران مهمان|سازندگان سریال|استودیو سازنده|نام فارسی فیلم|شرکت ناشر فیلم|محصولی از کشور|درباره مسابقات|دیگر نام سریال|دوبله شده توسط|دوبله شده در|دوبله شده توسز|دوبله اول توسط|دوبله دوم توسط|دوبله توسط|دوبله|مدت زمان نمایش|نام مینی سریال|نام اصلی سریال|مدت زمان فیلم|امتیاز مسابقه|بازیگران فیلم|بازیگران اصلی|سازندگان فیلم|نقش های کوتاه|سایر بازیگران|خالق اثر اصلی|تعداد قسمت ها|نام پاسی فیلم|رزولوشن تصویر|امتیاز مجموعه|زیرنویس پارسی|زیرنویس|درباره برنامه|درباره کارتون|جوایز کسب‌شده|نام اسپانیایی|نام ترکی سریال|عنوان انگلیسی|لیست بازیگران|قوانین مسابقه|دستیار دوبلاژ|پخش از شبکه ی|پخش از شبکه|تهیه و پخش از|اطلاعات بیشتر|اطلاعات سریال|نام اصلی فیلم|فرمت ویدئویی|فرمت انیمیشن|زمان هر قسمت|مدت زمان پخش|زمان انیمیشن|تاریخ انتشار|امتیاز مستند|امتیاز فیلم|امتیاز سریال|امتیاز انیمه|امتیاز IMDb|امتیاز imdb|امتیاز IMDB|عوامل دوبلاژ|عوامل دوبله|نقش های اصلی|سال شروع پخش|داستان سریال|ژانر انیمیشن|محصول کمپانی|خلاصه برنامه|خلاصه مسابقه|عنوان کره ای|به کارگردانی|فروش در گیشه|اطلاعات فیلم|زبان کارتون|مدت هر قسمت|مدت انیمیشن|تاریخ تولید|اولین اکران|وضعیت سریال|وضعیت مستند|نام ستارگان|توزیع کننده|مدیر دوبلاژ|داستان فیلم|کیفیت ویدئو|کیفیت ویدیو|کیفیت تصویر|شرکت سازنده|محصول مشترک|محصول سرویس|محصول کانال|خلاصه مستند|خلاصصه فیلم|نام تایلندی|عنوان فارسی|عنوان پارسی|عنوان سریال|حجم هر قسمت دوبله|حجم هر قسمت|حجم هر پارت|نام انیمیشن|محصول سال|محصول کشور|فرمت ویدئو|فرمت تصویر|زمان سریال|سال انتشار|امتیاز فیم|تهیه کننده|تعداد پارت|روزهای پخش|محصول شبکه|ژانر سریال|ژانر موضوع|زبان سریال|نام مجموعه|نام کارتون|نام پپارسی|کیفیت فیلم|کیفیت|خلاصه فیلن|سایرعناوین|عنوان بومی|فروش جهانی|بودجه ساخت|مشاور هنری|حجم کارتون|زبان فیلم|فرمت فیلم|فرمت فایل|سال تولید|سال اکران|تاریخ پخش|اولین پخش|صداپیشگان|نویسندگان|نقش کوتاه|شامل زبان|نام مستند|نام لاتین|نام ژاپنی|باکس آفیس|حجم ویدئو|نام های انگلیسی|نام های فارسی|نام پارسی|نام فارسی|نام سریال|نام انیمه|مدت زمان|مدت فیلم|زمان پخش|کارگردان|ستاره ها|بازیگران|گویندگان|هنرمندان|نقش اصلی|نقش مکمل|شروع پخش|نام عربی|نام جینی|نام پاسی|نام اصلي|نوع فیلم|نام چینی|صداگذاری|صداپرداز|حجم فیلم|حجم فایل|نلم فیلم|نام اصلی|نام فیلم|نام دیگر|مدت پخش|امتنیاز|رده سنی|ستارگان|نویسنده|تدوینگر|قسمت ها|روز پخش|نام فلم|روز پحش|از شبکه|نام اثر|امتیار|امتیاز|سازنده|هانگول|موسیقی|ژانرها|کیفیتت|عناوین|محصول|وضعیت|تدوین|مترجم|ترجمه|کانال|تولید|کشور|زبان|ژانر|فرمت|شبکه|کفیت|راوی|منبع|حجم)(?:\s*»\s*|\s+)(.{1,50})$"""
@@ -2822,6 +3461,32 @@ private val PERSIAN_NAME_LABELS = listOf(
 private val ORIGINAL_NAME_LABELS = listOf(
     "نام اصلی سریال", "نام اصلی", "نام اصلی فیلم"
 )
+
+/**
+ * Round 129 — candidate titles for the exact IMDb match (see
+ * Imdb.kt): the description's «نام اصلی» original title first
+ * (its «، »-joined alternatives split back apart), the
+ * catalogue title last. The Persian title is never a
+ * candidate. Call off the main thread (description parse).
+ */
+internal fun imdbTitleCandidates(
+    description: String,
+    catalogueTitle: String
+): List<String> {
+    val originals = parseDescriptionSectionsCached(description).fields
+        .filter { it.label in ORIGINAL_NAME_LABELS }
+        .flatMap { field ->
+            // Split only on the Persian comma the collapse
+            // joins alternatives with — a Latin comma can be
+            // part of the title itself («The Good, the Bad…»).
+            field.value.split('،')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }
+    return (originals + catalogueTitle.trim())
+        .filter { it.isNotEmpty() }
+        .distinct()
+}
 
 /**
  * Round 96 — duplicate name fields collapse to one card. The
@@ -5388,9 +6053,12 @@ internal fun parseDescriptionSections(description: String): ParsedDescription {
     // at a line edge or between spaces — "‌\nرویداد…", "… داره. ‌
     // شو …") go; in-word ZWNJ ("می‌کند") stays (see
     // stripStrayZeroWidth).
+    val repairedPlot = repairFilmTitleFields(
+        fields, (plotHeadLines + cleanPlotLines).joinToString("\n")
+    )
     return ParsedDescription(
         fields = fields.filter { it.value.isNotBlank() }.sortedBy { it.order },
-        plot = stripStrayZeroWidth((plotHeadLines + cleanPlotLines).joinToString("\n").trim()),
+        plot = stripStrayZeroWidth(repairedPlot.trim()),
         about = stripStrayZeroWidth(aboutLines.joinToString("\n").trim())
     )
 }
@@ -5754,7 +6422,10 @@ private fun hasPersianScript(text: String): Boolean =
  * Turkish/Azeri names at every diacritic ("Gülseren" -> "Gü" +
  * "lseren", Camdaki Kiz). */
 private fun hasLatinScript(text: String): Boolean =
-    text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN }
+    text.any {
+        it.code in 0x0041..0x005A || it.code in 0x0061..0x007A ||
+            it.code in 0x00C0..0x024F || it.code in 0x1E00..0x1EFF
+    }
 
 /** Sentence markers: a verb ending or a sentence terminator that
  * says "this is prose, not a title". Round 43: more Persian verb
@@ -6419,6 +7090,32 @@ private fun normalizedLabelText(text: String): String =
     stripTatweel(text).replace('‌', ' ').replace('ٔ', ' ')
         .replace(cachedRegex("\\s+"), " ").trim()
 
+/**
+ * Round 128 (item 9): is [label] a fact the details header
+ * already shows, so its info row would only duplicate it?
+ * «تاریخ انتشار» (full release date) is NOT a duplicate of the
+ * header year and stays; only the bare year labels drop.
+ */
+internal fun isHeaderDuplicateField(
+    label: String,
+    headerShowsCountry: Boolean,
+    headerShowsYear: Boolean,
+    headerShowsDuration: Boolean,
+    headerRating: Double?
+): Boolean = when {
+    headerShowsCountry && (label == "محصول کشور" || label == "کشور") -> true
+    headerShowsYear && (label == "سال انتشار" || label == "سال تولید") -> true
+    headerShowsDuration && label == "مدت زمان" -> true
+    headerRating != null && headerRating > 0 && label in setOf(
+        "امتیاز", "امتیاز فیلم", "امتیاز سریال", "امتیاز انیمیشن", "امتیاز انیمه"
+    ) -> true
+    else -> false
+}
+
+/** Round 128 (item 9): collapsed summary line count. */
+internal const val SUMMARY_COLLAPSED_LINES = 3
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DescriptionDetailsSection(
     description: String,
@@ -6451,6 +7148,16 @@ internal fun DescriptionDetailsSection(
      */
     sourceQualities: List<String> = emptyList(),
     /**
+     * Exact probed (token, size) pairs already known for the
+     * item's movie sources (SourceSizeProbe's cached peek,
+     * wired by the movie screen — no new probe starts for
+     * the chips). An exact size outranks the description's
+     * stated size on its chip. Series passes none: its chip
+     * states the per-episode size, which one episode's
+     * exact bytes must not replace.
+     */
+    exactPairs: List<QualitySizePair> = emptyList(),
+    /**
      * The `imdb` field the header shows (round 19, §7-26): the
      * description's parsed rating disagrees with it on 3.8% of
      * items (125/3,300), so the app showed two different numbers
@@ -6470,7 +7177,38 @@ internal fun DescriptionDetailsSection(
      * header; it heads the copied description text. Null copies the
      * fields/plot only.
      */
-    copyTitle: String? = null
+    copyTitle: String? = null,
+    /**
+     * Cast & Crew card tap: (person search name, credit kind).
+     * Round 130: the details screens navigate to the dedicated
+     * person-results screen (genre-results screen type), where
+     * the name filters both tabs. Null renders the cards
+     * non-tappable (no caller today — both details screens
+     * pass it).
+     */
+    onCreditClick: ((String, CreditKind) -> Unit)? = null,
+    /**
+     * Round 128 (item 9): facts the details header already shows
+     * (country / year / duration) are not repeated as info rows
+     * below it; the main rating row likewise drops when
+     * [headerRating] is shown in the header. Copy text is
+     * unchanged — it still carries every field.
+     */
+    headerShowsCountry: Boolean = false,
+    headerShowsYear: Boolean = false,
+    headerShowsDuration: Boolean = false,
+    /**
+     * Computed average episode duration in minutes (series
+     * only, passed by the series screen from the probed
+     * episode durations). Rendered as one توضیحات fact —
+     * «مدت میانگین هر قسمت» / "Average episode duration" —
+     * right after the episode count, in the collapsed card
+     * and in the copy text. Null (unknown / movie) shows
+     * nothing; a provider مدت زمان row is relabelled to
+     * this fact instead of duplicating it (see
+     * [withAverageEpisodeDuration]).
+     */
+    averageDurationMinutes: Int? = null
 ) {
     val context = LocalContext.current
     val language = LanguageUtils.getSavedLanguage(context)
@@ -6512,19 +7250,43 @@ internal fun DescriptionDetailsSection(
     // Format fallback: inject the caller's format as a parsed field
     // (same order as a real "فرمت" line) only when the description
     // has none of its own.
-    val fields = remember(parsed, fallbackFormat) {
-        if (fallbackFormat.isNullOrBlank() ||
+    val averageDurationLabel =
+        stringResource(R.string.average_episode_duration)
+    val fields = remember(
+        parsed, fallbackFormat, averageDurationMinutes,
+        averageDurationLabel, language
+    ) {
+        val withFormat = if (fallbackFormat.isNullOrBlank() ||
             parsed.fields.any { it.label.startsWith("فرمت") }) {
             parsed.fields
         } else {
             (parsed.fields + DescriptionField("فرمت", fallbackFormat))
                 .sortedBy { it.order }
         }
+        // The average fact joins the field list itself, so
+        // the info card and the copy text show it in the
+        // same position (after the episode count). The
+        // value goes through the shared duration formatter
+        // («۵۴ دقیقه», «۱ ساعت و … دقیقه» in fa) exactly
+        // like every other duration in the app.
+        withAverageEpisodeDuration(
+            fields = withFormat,
+            averageDurationMinutes = averageDurationMinutes,
+            label = averageDurationLabel,
+            formattedValue = averageDurationMinutes?.let {
+                formatDurationText(formatDurationMinutes(it), language)
+            }.orEmpty()
+        )
     }
     // The whole section expands/collapses like the old description
     // text did (round 16): collapsed it shows the first few fields +
     // the plot, expanded everything. Reset per item.
     var sectionExpanded by remember(description) { mutableStateOf(false) }
+    // Collapse brings the section toggle back into view (same
+    // rule as the summary toggle in ExpandableText).
+    val sectionToggleBringIntoView =
+        remember { BringIntoViewRequester() }
+    val sectionToggleScope = rememberCoroutineScope()
 
     // Nothing parsed: keep the old plain rendering so no information
     // is ever lost to a parser miss.
@@ -6555,9 +7317,8 @@ internal fun DescriptionDetailsSection(
         // line ("حجم آن 2.48 گیگابایت است", Road Runner) has no
         // حجم line in the raw description, so the matcher sees no
         // sizes at all — re-run it on the parsed حجم field value
-        // so the size still lands on its quality pill (or, when
-        // no quality claims it, in the حجم card per round 41)
-        // instead of vanishing.
+        // so the size still lands on its quality pill instead
+        // of vanishing with the حجم aggregate row.
         if (base.pairs.isEmpty() && base.sharedRange == null &&
             base.unmatchedSizes.isEmpty() && base.mismatchTokens.isEmpty()
         ) {
@@ -6580,7 +7341,11 @@ internal fun DescriptionDetailsSection(
         ) {
             qualitySizes.pairs
         } else {
+            // A teaser's number is not a film quality the item
+            // has a source for: it must not keep a mismatch
+            // token (and its size) alive for the chips.
             val sourceNumbers = sourceQualities
+                .filter { !isTrailerQuality(it) }
                 .mapNotNull { qualityNumberOf(it) }.toSet()
             val restricted = qualitySizes.mismatchTokens
                 .filter { qualityNumberOf(it) in sourceNumbers }
@@ -6600,52 +7365,111 @@ internal fun DescriptionDetailsSection(
             } else qualitySizes.pairs
         }
     }
-    // Sizes the description matched: the حجم line is folded into
-    // the quality card, never shown as its own card. Round 20: a
-    // shared per-episode range folds too (the old check forgot
-    // it, so Attack on Titan's "140---180 مگابایت" stayed a
-    // separate حجم card). Round 41: sizes NO quality claimed
-    // (unmatchedSizes — Clear and Present Danger: 2 qualities,
-    // 4 sizes, one sub + one dub track per quality) do NOT fold:
-    // they cannot be attributed to a pill, so they route to the
-    // حجم card instead (see the field.isVolume branch below) —
-    // never as bare-size pills in the کیفیت card.
+    // There is no separate حجم aggregate row, movie or
+    // series: matched sizes fold into the quality chips,
+    // and sizes no quality claimed (unmatchedSizes — Clear
+    // and Present Danger: 2 qualities, 4 sizes, one sub +
+    // one dub track per quality) are not listed anywhere —
+    // each chip shows its exact size when one is known
+    // (probed, description, or a single compatible source
+    // size) and the quality alone when none is. A حجم value
+    // that is prose rather than a size list keeps its
+    // یادداشت row below.
     val hasFoldedSizes = qualitySizePairs.isNotEmpty() ||
         qualitySizes.sharedRange != null
 
-    // Round 26 (bug 1): the section toggle used to add/remove the
-    // hidden field cards in one frame, snapping the "Similar
-    // titles" section below. Animating the section height makes
-    // the collapse/expand glide instead.
-    // Round 53 (item 5): this Column is now the ONLY height
-    // animation for everything inside the section — the section
-    // toggle and the plot/about toggles alike (their ExpandableText
-    // passes animateSize = false). Two nested animateContentSize
-    // modifiers restarted the outer tween every frame and made
-    // tapping «نمایش بیشتر» in the plot feel delayed; one 180ms
-    // animation starts on the tap frame.
+    // This Column does NOT animate, and neither does any
+    // animateContentSize (removed — see EXPAND_ANIMATION_MS):
+    // the summary text changes height in one layout pass and
+    // the info card's extra rows + quality animate through
+    // AnimatedVisibility, so siblings glide/move with the
+    // expanding block instead of jumping or overlapping.
+    // Round 128 (item 9): 24dp between sections, 8dp inside
+    // each. Slice A order: summary, info («توضیحات»), cast &
+    // crew below it, about — cast sat above the info card
+    // before, Jason moved it below «توضیحات».
+    // The header meta above stays frameless (Jason's standing
+    // rule); the description field boxes that already existed
+    // merge into ONE info card of label:value rows with subtle
+    // dividers. Round 130: the quality chips live INSIDE that
+    // «توضیحات» / Description info card; round 132: at its
+    // very END, shown ONLY after «نمایش کامل توضیحات» expands it.
+    // Summary/cast/about are frameless.
     Column(
-        modifier = modifier.animateContentSize(
-            animationSpec = tween(durationMillis = EXPAND_ANIMATION_MS)
-        ),
-        // Round 94: one gap everywhere in the section — 10dp
-        // between rows, matching the 10dp grid gap below (was
-        // 12dp here against 8dp in the grid).
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        // Header with the copy button pinned at the top: it copies
-        // the FULL description as clean ordered text exactly as
-        // displayed (round 58, item 7) — title, fields in display
-        // order, plot under its heading — never the raw block.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SectionHeading(
-                text = stringResource(R.string.description_label),
-                icon = Icons.Default.Description
+        val renderFields = fields.filter {
+            !it.isGenre && !isHeaderDuplicateField(
+                it.label, headerShowsCountry, headerShowsYear,
+                headerShowsDuration, headerRating
             )
+        }
+        // Cast/crew fields that split cleanly into person names
+        // merge into the ONE «دست‌اندرکاران» / Cast & Crew photo
+        // section below (round 129 addition, CastCrewSection.kt);
+        // fields that do not split keep their info-card text row.
+        val creditChipsByField = remember(renderFields) {
+            renderFields.associateWith { splitCreditNames(it.label, it.value) }
+        }
+        val creditFields = renderFields.filter { creditChipsByField[it] != null }
+        // No quality section in the description any more
+        // (Jason's request): the کیفیت field and the
+        // quality/size chips do not render here. The copy
+        // text below still includes quality.
+        // Info rows: everything else. A حجم size list never
+        // renders as its own aggregate row — matched,
+        // unmatched, or unparseable as pairs — while a
+        // size-less حجم prose line stays a یادداشت row
+        // (round 20).
+        val infoFields = renderFields.filter {
+            creditChipsByField[it] == null && !it.isQuality &&
+                // موضوع and فرمت do not display in the
+                // description (Jason's request); the copy
+                // text still carries them.
+                !it.label.trim().startsWith("موضوع") &&
+                !it.label.trim().startsWith("فرمت") &&
+                !(it.isVolume && (hasFoldedSizes ||
+                    qualitySizes.unmatchedSizes.isNotEmpty() ||
+                    isVolumeSizeList(it.value)))
+        }.map {
+            if (it.isVolume) it.copy(label = NOTE_LABEL) else it
+        }.let { orderDescriptionInfoFields(it) }
+        // Collapsed: at most four priority facts for the
+        // type (series episode|average, network|status;
+        // movie duration|date, language|age), filled from
+        // the next priorities when one is missing; names,
+        // format, rank, awards, subtitle/dub and other
+        // titles are expanded-only (see
+        // splitDescriptionInfoFields). The font scale
+        // feeds the full-width threshold so large fonts
+        // pair fewer values.
+        val infoFontScale = LocalDensity.current.fontScale
+        // Always-composed head rows; the rest (+ quality) live
+        // in AnimatedVisibility below, so expanding animates
+        // only the extra block's height and the head rows
+        // never move.
+        val (collapsedInfoFields, extraInfoFields) =
+            splitDescriptionInfoFields(
+                infoFields, isSeries, infoFontScale
+            )
+
+        // Copy button: copies the FULL description as clean
+        // ordered text exactly as displayed (round 58, item 7),
+        // never the raw block, and confirms with the
+        // «توضیحات کپی شد» toast. Small (40dp button, 18dp
+        // icon) and seated immediately beside the
+        // «توضیحات» / Description heading — it copies the
+        // descriptions, so it no longer sits on the summary
+        // heading (Jason's screenshot); only when there is no
+        // info card at all does it stay beside the summary
+        // (or the lone description heading), so the copy
+        // action is never lost. The button carries the
+        // «کپی توضیحات» semantics label itself; the icon is
+        // decorative.
+        val copyLabel = stringResource(R.string.copy_description)
+        @Composable
+        fun CopyButton() {
             IconButton(
                 onClick = {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
@@ -6658,8 +7482,6 @@ internal fun DescriptionDetailsSection(
                                 fields = fields,
                                 plot = parsed.plot,
                                 about = parsed.about,
-                                // Same heading the plot card shows
-                                // (round 58, item 8).
                                 plotHeading = context.getString(
                                     if (isSeries) R.string.plot_summary_series_label
                                     else R.string.plot_summary_movie_label
@@ -6667,9 +7489,9 @@ internal fun DescriptionDetailsSection(
                                 language = language,
                                 qualityPairs = qualitySizePairs,
                                 fallbackPairs = fallbackPairs,
-                                sharedRange = qualitySharedRange,
-                                hasUnmatchedSizes =
-                                    qualitySizes.unmatchedSizes.isNotEmpty()
+                                exactPairs = exactPairs,
+                                sourceQualities = sourceQualities,
+                                sharedRange = qualitySharedRange
                             )
                         )
                     )
@@ -6678,221 +7500,426 @@ internal fun DescriptionDetailsSection(
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
                 },
-                modifier = Modifier.tvFocusItem("description-copy")
+                modifier = Modifier.size(40.dp)
+                    .tvFocusItem("description-copy")
                     .tvFocusBorder(CircleShape)
+                    .semantics {
+                        contentDescription = copyLabel
+                    }
             ) {
                 Icon(
                     imageVector = Icons.Default.ContentCopy,
-                    contentDescription = stringResource(R.string.copy_description),
-                    tint = MaterialTheme.colorScheme.primary
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
 
-        // Field cards, in importance order (see parseDescriptionSections).
-        // Round 15 layout: short fields share a compact 2-column grid
-        // whose rows are equal height (IntrinsicSize.Min + fillMaxHeight
-        // — a 1-line neighbour no longer towers over a 5-line card or
-        // vice versa); long values (cast, quality+sizes) get a
-        // full-width card of their own, in source order between the grid
-        // rows. The quality card renders one pill per quality with its
-        // size merged into the pill (round-13 sizes + round 16), never
-        // the raw "108-----720-----480" run, and the حجم line is folded
-        // into it, so it is not shown twice. The ژانر field is NOT
-        // rendered here at all (round 16): a Genres section already sits
-        // above this one, so it was redundant. A lone card in the last
-        // grid row spans the full width (round 16): the old trailing
-        // Spacer left an empty cell opposite e.g. the age-rating card.
-        // Collapsed, only the first few fields show (see the toggle
-        // below); the quality card counts as visible only when its
-        // کیفیت/حجم field is among them.
-        val renderFields = fields.filter { !it.isGenre }
-        val collapsedFieldCount = 4
-        val visibleFields =
-            if (sectionExpanded || renderFields.size <= collapsedFieldCount) {
-                renderFields
-            } else {
-                renderFields.take(collapsedFieldCount)
-            }
-        val qualityField = visibleFields.firstOrNull { it.isQuality }
-        val showQualityCard = qualityField != null ||
-            (hasFoldedSizes && visibleFields.any { it.isVolume })
-        var qualityCardShown = false
-        val pendingGrid = mutableListOf<DescriptionField>()
-        @Composable
-        fun flushGridRow() {
-            if (pendingGrid.isEmpty()) return
-            val rowFields = pendingGrid.toList()
-            pendingGrid.clear()
-            Row(
-                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowFields.forEach { field ->
-                    DescriptionFieldCard(
-                        field = field,
-                        language = language,
-                        modifier = Modifier.weight(1f).fillMaxHeight()
+        // The card exists whenever any info field does —
+        // an item whose fields are all expanded-only
+        // (names/format/…) has an empty collapsed head and
+        // the card itself waits behind the toggle, like
+        // the quality-only shape.
+        val hasInfoCard = infoFields.isNotEmpty()
+        // Summary first, frameless, 3 lines collapsed with
+        // Show more / Show less (round 128, item 9; was a card
+        // after the fields, collapsed to 2 lines).
+        if (parsed.plot.isNotBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SectionHeading(
+                        text = stringResource(
+                            if (isSeries) R.string.plot_summary_series_label
+                            else R.string.plot_summary_movie_label
+                        ),
+                        icon = Icons.Default.Description
                     )
+                    // Copy lives on the «توضیحات» heading
+                    // below; here only as the fallback when
+                    // there is no info card to carry it.
+                    if (!hasInfoCard) CopyButton()
                 }
-            }
-        }
-        @Composable
-        fun showQualityCardOnce() {
-            if (showQualityCard && !qualityCardShown) {
-                qualityCardShown = true
-                DescriptionQualityCard(
-                    qualityField = qualityField,
-                    pairs = qualitySizePairs,
-                    fallbackPairs = fallbackPairs,
-                    sharedRange = qualitySharedRange,
-                    language = language,
+                ExpandableText(
+                    text = parsed.plot,
+                    collapsedMaxLines = SUMMARY_COLLAPSED_LINES,
+                    showCopyButton = false,
+                    toggleOnCard = false,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeading(
+                    text = stringResource(R.string.description_label),
+                    icon = Icons.Default.Description
+                )
+                CopyButton()
+            }
         }
-        visibleFields.forEach { field ->
-            when {
-                field.isQuality -> {
-                    // Quality (+ its sizes) has its own card, in place.
-                    flushGridRow()
-                    showQualityCardOnce()
-                }
-                field.isVolume && hasFoldedSizes -> {
-                    // Sizes parsed (or left over): the حجم line is
-                    // folded into the quality card, so it is not
-                    // shown twice.
-                    flushGridRow()
-                    showQualityCardOnce()
-                }
-                field.isVolume -> {
-                    // Round 41: sizes no quality claimed are real
-                    // data that belongs in a حجم card (Clear and
-                    // Present Danger's 4 sizes for 2 qualities) —
-                    // never as bare-size pills in the کیفیت card.
-                    // Only a حجم line nothing could be parsed from
-                    // is prose with no sizes at all ("برخی از فصل
-                    // ها کیفیت 480 و برخی از فصل ها کیفیت 720 هست",
-                    // Archer) — it is still shown, as a یادداشت,
-                    // never as a separate حجم card: a card labelled
-                    // حجم with no size in it is the defect round 20
-                    // removes.
-                    flushGridRow()
-                    showQualityCardOnce()
-                    DescriptionFieldCard(
-                        field = if (qualitySizes.unmatchedSizes.isNotEmpty()) field
-                        else field.copy(label = NOTE_LABEL),
-                        language = language,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                field.isFullWidth -> {
-                    flushGridRow()
-                    DescriptionFieldCard(
+
+        // Info («توضیحات» / Description): ONE card, label:value
+        // rows, subtle dividers. The quality chips (کیفیت
+        // فیلم/سریال with their sizes) sit at the very END of
+        // this card and appear ONLY after the «نمایش کامل
+        // توضیحات» toggle expands it — never while collapsed,
+        // never as a standalone section. The toggle therefore
+        // also shows when quality is the only hidden row
+        // (few/no info rows), so the chips stay reachable.
+        // Chips are smaller, flat informational tags
+        // (32dp, no fill, not tappable) with their size
+        // merged in, flowing from the card's start side
+        // in ascending quality order.
+        //
+        // Expand/collapse (Claude's fix): the head rows are
+        // always composed; the EXTRA rows + quality live in
+        // AnimatedVisibility (expand/shrinkVertically + fade),
+        // whose animated height the parent sees every frame —
+        // the toggle and everything below glide with it, no
+        // jump, no overlap (the old animateContentSize card
+        // box laid children out at final positions instantly).
+        // Collapsing brings the toggle back into view.
+        @Composable
+        fun InfoDivider() {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+                    .copy(alpha = 0.5f)
+            )
+        }
+        // One fact cell: small muted label above, stronger
+        // value below (the old side-by-side label column
+        // wasted half the card width and made every fact a
+        // tall row). Short facts pair two-to-a-row; names,
+        // rank/awards, subtitle/dub, other titles, notes and
+        // long values take the full width (see
+        // DescriptionInfoLayout.kt for the rules).
+        @Composable
+        fun InfoFieldCell(
+            field: DescriptionField,
+            modifier: Modifier = Modifier
+        ) {
+            Column(
+                modifier = modifier.padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = field.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                // Value block pinned to the start edge under
+                // its label: a Latin value (original name,
+                // "54m", mkv) renders in an LTR paragraph
+                // inside DescriptionFieldValue, which would
+                // otherwise hug the far edge of the cell.
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopStart
+                ) {
+                    DescriptionFieldValue(
                         field = field,
                         language = language,
-                        modifier = Modifier.fillMaxWidth()
+                        maxLines = Int.MAX_VALUE,
+                        fontWeight = if (
+                            isDescriptionNameField(field)
+                        ) {
+                            FontWeight.SemiBold
+                        } else {
+                            FontWeight.Medium
+                        }
                     )
-                }
-                else -> {
-                    pendingGrid += field
-                    if (pendingGrid.size == 2) flushGridRow()
                 }
             }
         }
-        flushGridRow()
-        // Sizes parsed but no کیفیت/حجم field is visible (collapsed
-        // past it, or should-not-happen): the card stays hidden until
-        // the section is expanded.
-        showQualityCardOnce()
+        @Composable
+        fun InfoRow(row: List<DescriptionField>) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                verticalAlignment = Alignment.Top
+            ) {
+                row.forEachIndexed { index, field ->
+                    if (index > 0) {
+                        Box(
+                            modifier = Modifier.width(1.dp)
+                                .fillMaxHeight()
+                                .padding(vertical = 8.dp)
+                                .background(
+                                    MaterialTheme.colorScheme
+                                        .outlineVariant
+                                        .copy(alpha = 0.5f)
+                                )
+                        )
+                    }
+                    InfoFieldCell(
+                        field = field,
+                        modifier = Modifier.weight(1f).padding(
+                            start = if (index == 0) 12.dp else 8.dp,
+                            end = if (index == row.lastIndex &&
+                                row.size > 1
+                            ) {
+                                12.dp
+                            } else if (row.size == 1 &&
+                                descriptionInfoFieldIsFullWidth(
+                                    field, infoFontScale
+                                )
+                            ) {
+                                12.dp
+                            } else {
+                                8.dp
+                            }
+                        )
+                    )
+                }
+                // A lone short fact (its pair partner is in
+                // the extra block or does not exist) keeps
+                // its half width instead of stretching.
+                if (row.size == 1 &&
+                    !descriptionInfoFieldIsFullWidth(
+                        row[0], infoFontScale
+                    )
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        @Composable
+        fun InfoRows(
+            fields: List<DescriptionField>,
+            leadingDivider: Boolean = false
+        ) {
+            descriptionInfoRows(fields, infoFontScale)
+                .forEachIndexed { index, row ->
+                    if (index > 0 || leadingDivider) InfoDivider()
+                    InfoRow(row)
+                }
+        }
+        // An extra block of at most two rows needs no
+        // «نمایش کامل توضیحات» toggle: it simply shows.
+        val extraRowCount = remember(
+            extraInfoFields, infoFontScale
+        ) {
+            descriptionInfoRows(extraInfoFields, infoFontScale).size
+        }
+        val showExtraAlways = extraRowCount <= 2
+        val hasExtraInfo = extraInfoFields.isNotEmpty() &&
+            !showExtraAlways
+        val showInfoToggle = hasExtraInfo
+        if (hasInfoCard) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (parsed.plot.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionHeading(
+                            text = stringResource(R.string.description_label),
+                            icon = Icons.Default.Description
+                        )
+                        CopyButton()
+                    }
+                }
+                // Outer AnimatedVisibility only bites in the
+                // quality-only shape (no head rows): collapsed
+                // there is no empty card frame, expanding
+                // animates the whole card in. With head rows
+                // it is always visible and the inner
+                // AnimatedVisibility animates the extra block.
+                AnimatedVisibility(
+                    visible = collapsedInfoFields.isNotEmpty() ||
+                        sectionExpanded || showExtraAlways,
+                    enter = expandVertically(
+                        animationSpec = tween(
+                            durationMillis = EXPAND_ANIMATION_MS
+                        )
+                    ) + fadeIn(
+                        animationSpec = tween(
+                            durationMillis = EXPAND_ANIMATION_MS
+                        )
+                    ),
+                    exit = shrinkVertically(
+                        animationSpec = tween(
+                            durationMillis = EXPAND_ANIMATION_MS
+                        )
+                    ) + fadeOut(
+                        animationSpec = tween(
+                            durationMillis = EXPAND_ANIMATION_MS
+                        )
+                    )
+                ) {
+                    Card(
+                        shape = SmallCardShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            InfoRows(collapsedInfoFields)
+                            AnimatedVisibility(
+                                // Quality-only: the outer
+                                // AnimatedVisibility already
+                                // animates, so the extra block
+                                // stays composed inside it
+                                // (one animation, not two).
+                                visible = sectionExpanded ||
+                                    showExtraAlways ||
+                                    collapsedInfoFields.isEmpty(),
+                                enter = expandVertically(
+                                    animationSpec = tween(
+                                        durationMillis =
+                                            EXPAND_ANIMATION_MS
+                                    )
+                                ) + fadeIn(
+                                    animationSpec = tween(
+                                        durationMillis =
+                                            EXPAND_ANIMATION_MS
+                                    )
+                                ),
+                                exit = shrinkVertically(
+                                    animationSpec = tween(
+                                        durationMillis =
+                                            EXPAND_ANIMATION_MS
+                                    )
+                                ) + fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis =
+                                            EXPAND_ANIMATION_MS
+                                    )
+                                )
+                            ) {
+                                Column {
+                                    InfoRows(
+                                        extraInfoFields,
+                                        leadingDivider =
+                                            collapsedInfoFields
+                                                .isNotEmpty() &&
+                                                extraInfoFields
+                                                    .isNotEmpty()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (showInfoToggle) {
+                    ShowMoreLessButton(
+                        expanded = sectionExpanded,
+                        onClick = {
+                            val collapsing = sectionExpanded
+                            sectionExpanded = !sectionExpanded
+                            if (collapsing) {
+                                // Once the shrink animation has
+                                // landed, scroll the toggle back
+                                // into view if the collapse left
+                                // it above the viewport; a no-op
+                                // when it is already visible.
+                                sectionToggleScope.launch {
+                                    delay(
+                                        EXPAND_ANIMATION_MS.toLong() + 32
+                                    )
+                                    if (!sectionExpanded) {
+                                        try {
+                                            sectionToggleBringIntoView
+                                                .bringIntoView()
+                                        } catch (
+                                            _: IllegalStateException
+                                        ) {
+                                            // Detached mid-scroll.
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        focusKey = "description-section-toggle",
+                        onCard = false,
+                        moreLabelRes =
+                            R.string.description_info_show_more,
+                        lessLabelRes =
+                            R.string.description_info_show_less,
+                        modifier = Modifier.bringIntoViewRequester(
+                            sectionToggleBringIntoView
+                        )
+                    )
+                }
+            }
+        }
 
-        // Section Show more / Show less (round 16): the whole
-        // description expands and collapses like the old text did.
-        // Round 51 (item 7): the shared ShowMoreLessButton, on the
-        // page backdrop (onCard = false) — the plot/about toggles use
-        // the same component with onCard = true, so all of them
-        // composite to the same colour (see ShowMoreLessButton).
-        if (renderFields.size > collapsedFieldCount) {
-            ShowMoreLessButton(
-                expanded = sectionExpanded,
-                onClick = { sectionExpanded = !sectionExpanded },
-                focusKey = "description-section-toggle",
-                onCard = false
+        // «دست‌اندرکاران» / Cast & Crew (round 129 addition;
+        // slice A: BELOW the «توضیحات» info card above, on
+        // movie and series alike — this one shared section):
+        // every credit field merged into one horizontal
+        // photo-card row, frameless like the sliders it replaces
+        // (the 24dp section gap and 8dp inner gap only). A
+        // person in several fields is one card with combined
+        // roles; tapping opens that person's results screen.
+        val castCrewPeople = remember(creditFields, creditChipsByField) {
+            mergeCastCrew(
+                creditFields.map { it.label to creditChipsByField[it]!! }
+            )
+        }
+        if (castCrewPeople.isNotEmpty()) {
+            CastCrewSection(
+                people = castCrewPeople,
+                onCreditClick = onCreditClick,
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
-        // Plot summary in its own card, with Show more / Show less.
-        // Round 43: the plot card carries its own «خلاصه» heading
-        // above the plot text (same DescriptionFieldLabel style as
-        // the field cards and the درباره card below) — the section
-        // header above says توضیحات, but the plot box itself had no
-        // title. Round 58, item 8: the heading names the type
-        // («خلاصه فیلم» / «خلاصه سریال») via [isSeries].
-        // Round 21 (L): the plot/about cards keep their OWN toggles
-        // in both section states. The old suppressCardToggles
-        // (round 20) forced the plot fully open whenever the section
-        // was expanded — expanding the section to see the hidden
-        // field cards also expanded the plot with no way to collapse
-        // it. The section toggle now reveals/hides ONLY the hidden
-        // field cards; the plot stays in whatever state the user
-        // left it (collapsed by default).
-        if (parsed.plot.isNotBlank()) {
-            Card(
-                shape = SmallCardShape,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    DescriptionFieldLabel(stringResource(
-                        if (isSeries) R.string.plot_summary_series_label
-                        else R.string.plot_summary_movie_label
-                    ))
-                    ExpandableText(
-                        text = parsed.plot,
-                        showCopyButton = false,
-                        toggleOnCard = true,
-                        // Round 53 (item 5): the section Column above
-                        // animates this height change; a second
-                        // animateContentSize here delayed the tap.
-                        animateSize = false,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-
         // A second prose block (Wikipedia-style intro, "درباره …:"
-        // blocks): its own card after the plot, labelled درباره —
-        // never swallowed into a field card or into the plot.
+        // blocks): frameless after the cast section, labelled
+        // درباره — never swallowed into a field or the plot.
         if (parsed.about.isNotBlank()) {
-            Card(
-                shape = SmallCardShape,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    DescriptionFieldLabel("درباره")
-                    ExpandableText(
-                        text = parsed.about,
-                        showCopyButton = false,
-                        toggleOnCard = true,
-                        // Round 53 (item 5): same as the plot card —
-                        // one height animation, owned by the section.
-                        animateSize = false,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DescriptionFieldLabel("درباره")
+                ExpandableText(
+                    text = parsed.about,
+                    collapsedMaxLines = SUMMARY_COLLAPSED_LINES,
+                    showCopyButton = false,
+                    toggleOnCard = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DescriptionFieldLabel(label: String) {
+private fun DescriptionFieldLabel(
+    label: String,
+    /** Inside the info card the label matches the fact
+     * cells: small and muted above the value. */
+    muted: Boolean = false
+) {
     if (label.isNotBlank()) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
+            style = if (muted) {
+                MaterialTheme.typography.labelMedium
+            } else {
+                MaterialTheme.typography.bodySmall
+            },
+            fontWeight = if (muted) {
+                FontWeight.SemiBold
+            } else {
+                FontWeight.Bold
+            },
+            color = if (muted) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
             modifier = Modifier.padding(bottom = 2.dp)
         )
     }
@@ -6922,95 +7949,139 @@ private fun DescriptionFieldCard(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             DescriptionFieldLabel(field.label)
-            // Round 20: country values come from the Persian
-            // description text ("آمریکا، انگلستان"), so in EN locale
-            // translate each country token — same CountryNames helper
-            // as the filters and the Search flag row. Unknown tokens
-            // pass through unchanged.
-            // Round 53 (item 5): remembered — toggling the section
-            // recomposes every field card, and the country lookup +
-            // digit localisation are regex scans that should not
-            // rerun on the tap frame.
-            val displayValue = remember(field, language) {
-                val raw = when {
-                    language != "fa" &&
-                        (field.label == "محصول کشور" || field.label == "کشور") ->
-                        CountryNames.displayCountryList(field.value, language)
-                    // Round 59 item 14 + round 60 item 7: network
-                    // names Persian + English together in the fa
-                    // UI («شبکه: نتفلیکس · Netflix»); en keeps the
-                    // original. Unknown networks pass through
-                    // unchanged — display only, matching/filtering
-                    // stays on the original names.
-                    language == "fa" && field.label == "شبکه" ->
-                        StreamingPlatforms.displayNetworkList(field.value, language)
-                    else -> field.value
-                }
-                raw.localizeDigitsPreservingCodeTokens(language)
-            }
-            // Ratings ("8.1/10") render in an LTR block: under the
-            // RTL section the bidi algorithm reorders "8.1 / 10"
-            // into "10 / 8.1".
-            // Round 59 item 14: judged on the DISPLAY value, so a
-            // fa network card stays RTL while an en / unknown Latin
-            // network name keeps the LTR block. Round 60 item 7:
-            // the fa display is mixed («نتفلیکس · Netflix») and must
-            // stay an RTL paragraph (Persian first, at the start
-            // edge, Latin embedded) — only a value with NO Persian
-            // letters at all gets the LTR block.
-            // Round 67, item 2: the رتبه card follows the same rule.
-            // It was forced LTR, which rendered the number-first
-            // no-rank value «۲۵۰ سریال برتر دنیا» as «سریال برتر
-            // دنیا ۲۵۰» (Jason's screenshot) — in an LTR paragraph
-            // the leading number lands at the far end of the RTL
-            // run. A Persian ranking value is an RTL paragraph
-            // («رتبه ۸۵ از ۲۵۰ فیلم برتر IMDB» renders identically
-            // either way; the number-first shape only reads
-            // correctly RTL). Only a ranking value with no Persian
-            // letters keeps the LTR block.
-            val latinLetters = displayValue.count { it in 'A'..'Z' || it in 'a'..'z' }
-            val persianLetters = displayValue.count { it in '\u0600'..'\u06FF' && !it.isDigit() }
-            val isLtrValue = latinLetters > persianLetters ||
-                field.label.startsWith("امتیاز") ||
-                (field.label == RANKING_LABEL &&
-                    displayValue.none { it in '\u0600'..'\u06FF' }) ||
-                (field.label == "شبکه" &&
-                    displayValue.any { it in 'A'..'Z' || it in 'a'..'z' } &&
-                    displayValue.none { it in '\u0600'..'\u06FF' })
-            val valueText = @Composable {
-                Text(
-                    text = displayValue,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    // A grid value is capped so one long value cannot tower
-                    // over its row neighbour; full-width cards wrap in full.
-                    maxLines = if (field.isFullWidth) Int.MAX_VALUE else 4,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (isLtrValue) {
-                CompositionLocalProvider(
-                    LocalLayoutDirection provides LayoutDirection.Ltr
-                ) { valueText() }
-            } else {
-                valueText()
-            }
+            DescriptionFieldValue(
+                field = field,
+                language = language,
+                maxLines = if (field.isFullWidth) Int.MAX_VALUE else 4
+            )
         }
     }
 }
 
+/**
+ * Round 128 (item 9): a field's displayed value, shared by the
+ * legacy field card and the one-card info rows so country/network
+ * translation, digit localisation and the LTR-block rules cannot
+ * drift between them.
+ */
+@Composable
+private fun DescriptionFieldValue(
+    field: DescriptionField,
+    language: String,
+    maxLines: Int,
+    fontWeight: FontWeight = FontWeight.Normal
+) {
+        // Round 20: country values come from the Persian
+        // description text ("آمریکا، انگلستان"), so in EN locale
+        // translate each country token — same CountryNames helper
+        // as the filters and the Search flag row. Unknown tokens
+        // pass through unchanged.
+        // Round 53 (item 5): remembered — toggling the section
+        // recomposes every field card, and the country lookup +
+        // digit localisation are regex scans that should not
+        // rerun on the tap frame.
+        val displayValue = remember(field, language) {
+            val raw = when {
+                language != "fa" &&
+                    (field.label == "محصول کشور" || field.label == "کشور") ->
+                    CountryNames.displayCountryList(field.value, language)
+                // Round 59 item 14 + round 60 item 7: network
+                // names Persian + English together in the fa
+                // UI («شبکه: نتفلیکس · Netflix»); en keeps the
+                // original. Unknown networks pass through
+                // unchanged — display only, matching/filtering
+                // stays on the original names.
+                language == "fa" && field.label == "شبکه" ->
+                    StreamingPlatforms.displayNetworkList(field.value, language)
+                else -> field.value
+            }
+            val localised = localizeDescriptionFieldValue(
+                field.label, raw, language
+            )
+            // «زیرنویس چسبیده پارسی + دوبله پارسی» must not
+            // orphan the last «پارسی» on its own line.
+            if (field.label.startsWith("زیرنویس") ||
+                field.label.startsWith("دوبله")
+            ) {
+                subtitleDubBreakGuard(localised)
+            } else {
+                localised
+            }
+        }
+        // Ratings ("8.1/10") render in an LTR block: under the
+        // RTL section the bidi algorithm reorders "8.1 / 10"
+        // into "10 / 8.1".
+        // Round 59 item 14: judged on the DISPLAY value, so a
+        // fa network card stays RTL while an en / unknown Latin
+        // network name keeps the LTR block. Round 60 item 7:
+        // the fa display is mixed («نتفلیکس · Netflix») and must
+        // stay an RTL paragraph (Persian first, at the start
+        // edge, Latin embedded) — only a value with NO Persian
+        // letters at all gets the LTR block.
+        // Round 67, item 2: the رتبه card follows the same rule.
+        // It was forced LTR, which rendered the number-first
+        // no-rank value «۲۵۰ سریال برتر دنیا» as «سریال برتر
+        // دنیا ۲۵۰» (Jason's screenshot) — in an LTR paragraph
+        // the leading number lands at the far end of the RTL
+        // run. A Persian ranking value is an RTL paragraph
+        // («رتبه ۸۵ از ۲۵۰ فیلم برتر IMDB» renders identically
+        // either way; the number-first shape only reads
+        // correctly RTL). Only a ranking value with no Persian
+        // letters keeps the LTR block.
+        val latinLetters = displayValue.count { it in 'A'..'Z' || it in 'a'..'z' }
+        val persianLetters = displayValue.count { it in '\u0600'..'\u06FF' && !it.isDigit() }
+        val isLtrValue = latinLetters > persianLetters ||
+            field.label.startsWith("امتیاز") ||
+            (field.label == RANKING_LABEL &&
+                displayValue.none { it in '\u0600'..'\u06FF' }) ||
+            (field.label == "شبکه" &&
+                displayValue.any { it in 'A'..'Z' || it in 'a'..'z' } &&
+                displayValue.none { it in '\u0600'..'\u06FF' })
+        val valueText = @Composable {
+            Text(
+                text = displayValue,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = fontWeight,
+                color = MaterialTheme.colorScheme.onSurface,
+                // A grid value is capped so one long value cannot tower
+                // over its row neighbour; full-width cards wrap in full.
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (isLtrValue) {
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr
+            ) { valueText() }
+        } else {
+            valueText()
+        }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DescriptionQualityCard(
     qualityField: DescriptionField?,
     pairs: List<QualitySizePair>,
     fallbackPairs: List<QualitySizePair> = emptyList(),
+    exactPairs: List<QualitySizePair> = emptyList(),
+    sourceQualities: List<String> = emptyList(),
     sharedRange: QualitySize? = null,
     language: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * Round 130: true when rendered as a row inside the
+     * «توضیحات» info card — the unparseable raw fallback
+     * then draws label + value frameless (a field card inside
+     * the info card would be a frame in a frame). The chips
+     * themselves are identical either way.
+     */
+    inInfoCard: Boolean = false
 ) {
     // One pill per quality, with its size merged INTO the pill
-    // ("1080 · 2 GB", "720 · 996 MB" — round 16): the separate size
-    // rows below the chips are gone, so the card is half as tall.
+    // («۱۰۸۰ · ۲ گیگابایت» / "1080 · 2 GB" — round 16, unit
+    // localised with the digits): no separate حجم aggregate
+    // row anywhere, so the card is half as tall.
     // Pills come from the matched pairs (round 17: token-keyed, so
     // "720 x265" and "720" hold different sizes); a quality the
     // matcher could not size (count mismatch) still gets its pill
@@ -7024,100 +8095,122 @@ private fun DescriptionQualityCard(
     // compatible by number AND variant — an x265 fallback never
     // sizes a plain token and vice versa. A fallback pair for a
     // token the description never listed renders as an extra pill.
-    // Round 41: sizes no token claimed (the round-20 size-only
-    // pills) are GONE from this card — a bare size standing as if
-    // it were a quality (Clear and Present Danger's "۵۵۰ MB" pills
-    // next to bare "۴۸۰"/"۷۲۰") misreads; those sizes route to the
-    // حجم card instead (see the field.isVolume branch), where the
-    // provider's own size list is shown in full.
+    // Sizes no token claimed never render — not as bare-size
+    // pills (Clear and Present Danger's "۵۵۰ مگابایت" pills
+    // next to bare "۴۸۰"/"۷۲۰" misread) and not as a حجم
+    // aggregate row. An exact probed size outranks the
+    // description's stated size on its pill; a quality with
+    // no known size shows the quality alone.
     // Round 58 (item 7): the pill computation itself lives in
     // [descriptionQualityPills] (DescriptionCopyText.kt) so the
     // copied کیفیت line is built from the identical list; the
     // rules it implements are the ones summarised above.
-    val pills = descriptionQualityPills(qualityField, pairs, fallbackPairs)
+    val pills = descriptionQualityPills(
+        qualityField, pairs, fallbackPairs, exactPairs,
+        sourceQualities
+    )
     if (pills.isEmpty() && sharedRange == null) {
         // Nothing parseable: keep the raw value as plain text rather
         // than dropping the information.
         if (qualityField != null) {
-            DescriptionFieldCard(
-                field = qualityField,
-                language = language,
-                modifier = modifier
-            )
+            if (inInfoCard) {
+                Column(
+                    modifier = modifier,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    DescriptionFieldLabel(qualityField.label, muted = true)
+                    DescriptionFieldValue(
+                        field = qualityField,
+                        language = language,
+                        maxLines = Int.MAX_VALUE
+                    )
+                }
+            } else {
+                DescriptionFieldCard(
+                    field = qualityField,
+                    language = language,
+                    modifier = modifier
+                )
+            }
         }
         return
     }
-    Card(
-        shape = SmallCardShape,
-        modifier = modifier
+    // Label above, chips below, same start edge and
+    // spacing as every other info-cell in the card
+    // (muted label, 2dp under it, value at the start
+    // side). The chips are flat informational tags —
+    // smaller (32dp), no fill, no click/ripple — never
+    // tappable-looking buttons; they carry no handler.
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        DescriptionFieldLabel(
+            qualityField?.label ?: "کیفیت", muted = true
+        )
+        // Chips, one per quality, ascending from the
+        // start side (descriptionQualityPills sorts
+        // ascending; the FlowRow follows the card's own
+        // layout direction — right in Persian, left in
+        // English, under the label), wrapping cleanly to
+        // the next line, never clipped at the card edge.
+        // No forced LTR: that put the chips on the
+        // opposite side from the label and bidi-reordered
+        // the Persian chip text unit-first («گیگابایت
+        // ۱٫۴ · ۷۲۰»). In the card's direction the logical
+        // text reads quality-first in both languages
+        // («۷۲۰ · ۱٫۴ گیگابایت» / "720 · 1.4 GB").
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Round 94: no column spacing here — the label's own
-            // 4dp bottom padding is the label-to-content gap,
-            // exactly as on the field cards (the old 8dp column
-            // spacing stacked on it for a 12dp gap).
-            DescriptionFieldLabel(qualityField?.label ?: "کیفیت")
-            // Full-width pills, one per quality, in ascending order —
-            // an explicit Column, not a FlowRow: the old FlowRow's
-            // fillMaxSize inner Box stretched every chip to the row
-            // width by accident, and the pills are meant to be rows
-            // anyway. LTR so "1080 · 2 GB" never reorders under the
-            // RTL section.
-            CompositionLocalProvider(
-                LocalLayoutDirection provides LayoutDirection.Ltr
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pills.forEach { (token, size) ->
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer
-                            ),
-                            shape = PillShape,
-                            modifier = Modifier.fillMaxWidth().height(40.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.fillMaxSize()
-                                    .padding(horizontal = 12.dp)
-                            ) {
-                                Text(
-                                    // Shared with the copy text
-                                    // (round 58, item 7).
-                                    text = qualityPillText(token, size, language),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+            pills.forEach { (token, size) ->
+                DetailsChipSurface(
+                    informational = true,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Text(
+                            // Shared with the copy text
+                            // (round 58, item 7).
+                            text = qualityPillText(token, size, language),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
-            // A single per-episode size range with no per-quality
-            // split ("119 تا 285 مگابایت", House MD) belongs to the
-            // quality card as a range, not to a separate حجم card
-            // and not to any one pill.
-            if (sharedRange != null) {
-                Text(
-                    modifier = Modifier.padding(top = 8.dp),
-                    text = CacheUtils.formatSizeRange(
+        }
+        // A single per-episode size range with no per-quality
+        // split ("119 تا 285 مگابایت", House MD) belongs to the
+        // quality card as a range, not to a separate حجم
+        // row and not to any one pill. Persian digits and
+        // unit in FA, like the pills.
+        if (sharedRange != null) {
+            Text(
+                text = formatMovieLinkSizeText(
+                    CacheUtils.formatSizeRange(
                         sharedRange.bytes,
                         sharedRange.maxBytes ?: sharedRange.bytes,
                         language
                     ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            // Round 41: no bare-size pills here any more (see the
-            // header comment) — unclaimed sizes route to the حجم
-            // card, where the provider's size list is shown whole.
+                    language
+                ) ?: "", 
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        // No bare-size pills and no حجم aggregate row (see
+        // the header comment).
     }
 }

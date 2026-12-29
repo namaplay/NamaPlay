@@ -139,10 +139,11 @@ import com.namaplay.app.components.SettingsSubSectionLabel
 import com.namaplay.app.components.SettingsToggleCard
 import com.namaplay.app.components.SettingsToggleRow
 import com.namaplay.app.components.DragEdgeAutoScroll
-import com.namaplay.app.components.LocalLanguageControl
+import com.namaplay.app.components.LanguageIconButton
 import com.namaplay.app.components.VerticalInsetRoundedShape
 import com.namaplay.app.components.pinScrollPositionForReorder
 import com.namaplay.app.components.ThemeModeIconButton
+import com.namaplay.app.components.headerDiscBacking
 import com.namaplay.app.components.headerIconButtonSpacing
 import com.namaplay.app.components.tvBringIntoViewOnFocus
 import com.namaplay.app.components.settingsFocusBorder
@@ -269,6 +270,10 @@ fun SettingsScreen(
 
     // Search history is opt-in storage; the toggle below reads/writes it directly.
     var searchHistoryEnabled by remember { mutableStateOf(StorageUtils.isSearchHistoryEnabled(context)) }
+
+    // Instant search («جستجوی هم‌زمان»): default ON, the behaviour
+    // Search always had; off = Enter/search-button submit only.
+    var instantSearchEnabled by remember { mutableStateOf(StorageUtils.isInstantSearchEnabled(context)) }
 
     // Title language: Persian titles come from the API data itself.
     var persianTitlesEnabled by remember { mutableStateOf(StorageUtils.isPersianTitlesEnabled(context)) }
@@ -527,6 +532,7 @@ fun SettingsScreen(
         // persisted value, so re-read them after a restore or they show
         // the pre-import choice until the screen is re-entered.
         searchHistoryEnabled = StorageUtils.isSearchHistoryEnabled(context)
+        instantSearchEnabled = StorageUtils.isInstantSearchEnabled(context)
         persianTitlesEnabled = StorageUtils.isPersianTitlesEnabled(context)
         hideBottomBarOnScrollEnabled = StorageUtils.isHideBottomBarOnScrollEnabled(context)
         hideHeaderOnScrollEnabled = StorageUtils.isHideHeaderOnScrollEnabled(context)
@@ -1303,68 +1309,37 @@ fun SettingsScreen(
                     modifier = Modifier.weight(1f)
                 )
 
-                // Language toggle (English <-> Farsi) — Translate icon
-                // (round 14), same glyph as the header LanguageIconButton.
-                // Round 84, item 2: switch IN PLACE through
-                // LocalLanguageControl, exactly like the header
-                // button since round 60. This button still did
-                // toggle + Activity.recreate(): the teardown reset
-                // the nav route transiently (splash/null on
-                // restore), flipping showBottomBar false->true so
-                // the bottom pill's AnimatedVisibility re-ran its
-                // slide-in enter — the bar jumping up/down once,
-                // only from Settings. In place, nothing recreates:
-                // route, bar, insets, scroll and collapsible state
-                // all survive, and the language flips fa<->en in
-                // the same composition with no blank frame. The
-                // recreate fallback remains only with no live
-                // control (previews), mirroring LanguageIconButton.
-                val languageControl = LocalLanguageControl.current
-                val langInteraction = remember { MutableInteractionSource() }
-                val isLangFocused by langInteraction.collectIsFocusedAsState()
-                IconButton(
-                    onClick = {
-                        if (languageControl != null) {
-                            languageControl.toggle()
-                        } else {
-                            LanguageUtils.toggleLanguage(context)
-                            (context as? android.app.Activity)?.recreate()
-                        }
-                    },
-                    interactionSource = langInteraction,
+                // Language + theme: the exact same pair as every
+                // other section header (MainSectionHeader) — same
+                // components, 40dp phone / 48dp TV discs, shared
+                // headerDiscBacking() fill/border, glyph tint,
+                // press/morph and focus ring, in fa/en and
+                // Default/Glass/Neon, light/dark. The old
+                // Settings-only pair (48dp chromePillColor discs,
+                // onSurfaceVariant glyphs, a Material ripple on
+                // the language button, no glyph morph) read
+                // larger and flatter than the other sections.
+                // Logical order language -> theme with the shared
+                // 8dp gap, so the theme button sits at the end
+                // edge in both languages (mirrored in RTL); theme
+                // beside language in Settings only, and no heart
+                // button in any header. This header is not part
+                // of the main-header drag reorder
+                // (HeaderOrderLogic), which is untouched. The
+                // language switch happens in place through
+                // LocalLanguageControl inside LanguageIconButton,
+                // so route, bar, insets and scroll all survive.
+                val discBacking = headerDiscBacking()
+                LanguageIconButton(
                     modifier = Modifier.tvFocusItem("settings-language")
-                        .size(48.dp).tvBringIntoViewOnFocus().tvFocusBorder(CircleShape)
-                        .clip(CircleShape).background(chromePillColor())
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Translate,
-                        contentDescription = stringResource(R.string.change_language),
-                        tint = if (isLangFocused)
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Round 83, item 1: theme-cycle button beside the
-                // language button in the Settings header only
-                // (Jason explicit: no other button changed or
-                // removed anywhere, no heart in any header, and
-                // the theme buttons in the Home / Explore /
-                // Favourites headers stay exactly as they are).
-                // Same ThemeModeIconButton — cycle logic, icons,
-                // morph, focus ring — with the Settings disc
-                // variant so it matches the 48dp language disc
-                // beside it. Logical order language → theme, like
-                // the main headers, so the theme button sits at
-                // the end edge in both languages. This header is
-                // not part of the main-header drag reorder
-                // (HeaderOrderLogic), which is untouched.
+                        .tvBringIntoViewOnFocus(),
+                    discBacking = discBacking
+                )
                 Spacer(modifier = Modifier.width(headerIconButtonSpacing))
                 ThemeModeIconButton(
                     modifier = Modifier.tvFocusItem("settings-theme-cycle")
                         .tvBringIntoViewOnFocus(),
-                    settingsDisc = true
+                    discBacking = discBacking
                 )
             }
         }
@@ -2576,10 +2551,22 @@ fun SettingsScreen(
                 }
             }
 
-            // ---------- Search history ----------
+            // ---------- Search: instant search + history ----------
             "search-history" -> settingsSection(
                 SettingsSectionGroup.ADVANCED, sectionId
             ) {
+                SettingsToggleCard(
+                    icon = Icons.Default.Search,
+                    title = stringResource(R.string.instant_search),
+                    summary = stringResource(R.string.instant_search_hint),
+                    checked = instantSearchEnabled,
+                    focusKey = "settings-instant-search",
+                    onToggle = {
+                    instantSearchEnabled = !instantSearchEnabled
+                    StorageUtils.setInstantSearchEnabled(context, instantSearchEnabled)
+                    }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 SettingsToggleCard(
                     icon = Icons.Default.History,
                     title = stringResource(R.string.search_history),

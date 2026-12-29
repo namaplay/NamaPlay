@@ -54,7 +54,7 @@ data class CustomBackgroundValues(
     val blurEnabled: Boolean = true
 )
 
-/** Pure custom-background logic (CustomBackgroundRound75Test). */
+/** Pure custom-background logic (CustomBackgroundSettingsTest). */
 object CustomBackgroundLogic {
     /** Dim range: 0 = image as-is, 80 = mostly the theme background. */
     const val MIN_DIM_PERCENT = 0
@@ -136,7 +136,7 @@ object CustomBackgroundLogic {
     // some HEIC/animated WebP). The import now copies the pick to
     // a temp file with ONE open, then tries decoders in order
     // against that local file. The pure pieces live here so they
-    // are unit-tested (CustomBackgroundRound76Test).
+    // are unit-tested (CustomBackgroundImportTest).
 
     /** Refuse absurd picks instead of filling the cache. */
     const val MAX_IMPORT_BYTES = 64L * 1024 * 1024
@@ -563,12 +563,13 @@ object CustomBackgroundSettings {
         // it (rotation and mirroring) so a portrait photo does
         // not land sideways. Any EXIF failure keeps the decode.
         try {
-            val orientation = FileInputStream(file).use { input ->
-                ExifInterface(input).getAttributeInt(
+            // Filename ctor (API 5+): the InputStream ctor is
+            // API 24+, and this file is on disk either way.
+            val orientation = ExifInterface(file.absolutePath)
+                .getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
                 )
-            }
             val (rotation, flip) = CustomBackgroundLogic.exifTransform(orientation)
             if (rotation != 0f || flip) {
                 val matrix = Matrix().apply {

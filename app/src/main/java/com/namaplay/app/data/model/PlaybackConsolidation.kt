@@ -181,9 +181,22 @@ fun preselectedDeleteKeys(
     .map { it.key }
     .toSet()
 
-/** Round 94 (item 2): fill a record's missing Persian title from
- * any sibling record of the same title; never overwrite its own. */
+/**
+ * Fill a record's missing Persian title, year and countries
+ * from any sibling record of the same title; never overwrite
+ * its own. The representative episode may predate year
+ * capture while a later episode of the same series carries
+ * it — the year belongs to the series, not the episode
+ * record, and the card must show it beside the country
+ * without replaying the representative.
+ */
 internal fun PlaybackRecord.withGroupFaTitle(group: List<PlaybackRecord>): PlaybackRecord =
-    if (faTitle != null) this
-    else group.firstNotNullOfOrNull { it.faTitle }
-        ?.let { copy(faTitle = it) } ?: this
+    copy(
+        faTitle = faTitle ?: group.firstNotNullOfOrNull { it.faTitle },
+        year = year.takeIf { it > 0 }
+            ?: group.firstOrNull { it.year > 0 }?.year ?: 0,
+        countries = countries.ifEmpty {
+            group.firstOrNull { it.countries.isNotEmpty() }
+                ?.countries ?: emptyList()
+        }
+    )

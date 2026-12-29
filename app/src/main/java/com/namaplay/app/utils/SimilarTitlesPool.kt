@@ -97,7 +97,7 @@ object SimilarTitlesPool {
         fun merge(batch: List<T>) {
             for (item in batch) {
                 val id = idOf(item)
-                if (id != sourceId) pool.putIfAbsent(id, item)
+                if (id != sourceId && !pool.containsKey(id)) pool[id] = item
             }
         }
 

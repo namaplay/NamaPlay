@@ -11,10 +11,10 @@ Persian:
 
 | Family | Weights included |
 | --- | --- |
-| Vazirmatn | Thin, ExtraLight, Light, Regular, Medium, SemiBold, Bold, ExtraBold, Black |
-| Sahel | Light, Regular, SemiBold, Bold |
+| Vazirmatn | Regular, Medium, SemiBold, Bold |
+| Sahel | Regular, SemiBold, Bold |
 | Samim | Regular, Medium, Bold |
-| Shabnam | Light, Regular, Medium, Bold |
+| Shabnam | Regular, Medium, Bold |
 | Gandom | Regular |
 
 English:

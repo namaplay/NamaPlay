@@ -3,6 +3,7 @@ package com.namaplay.app.utils
 import com.namaplay.app.data.model.Episode
 import com.namaplay.app.data.model.Season
 import com.namaplay.app.data.model.Source
+import com.namaplay.app.data.model.VideoPlayerSettings
 
 /**
  * Round 112 — pure decisions behind the in-player panel
@@ -113,12 +114,46 @@ fun qualityNameForHeight(height: Int): String? = when {
     else -> "${height}p"
 }
 
-/** "2.5 Mbps" / "800 kbps" from a bitrate, null when unknown. */
-fun bitrateLabel(bitrateBps: Int): String? = when {
+/**
+ * Bitrate from bits/second, null when unknown: EN "2.5 Mbps" /
+ * "800 kbps"; FA fully Persian («۲٫۵ مگابیت بر ثانیه» /
+ * «۸۰۰ کیلوبیت بر ثانیه», Jason's hybrid-unit rule).
+ */
+fun bitrateLabel(
+    bitrateBps: Int,
+    language: String = "en"
+): String? = when {
     bitrateBps <= 0 -> null
-    bitrateBps >= 1_000_000 ->
-        "%.1f Mbps".format(bitrateBps / 1_000_000.0).replace(".0 ", " ")
-    else -> "${bitrateBps / 1_000} kbps"
+    bitrateBps >= 1_000_000 -> {
+        val value = "%.1f".format(bitrateBps / 1_000_000.0)
+            .removeSuffix(".0")
+        if (language == "fa") {
+            "${value.replace('.', '٫')} مگابیت بر ثانیه"
+                .localizeDigits(language)
+        } else {
+            "$value Mbps"
+        }
+    }
+    else -> if (language == "fa") {
+        "${bitrateBps / 1_000} کیلوبیت بر ثانیه"
+            .localizeDigits(language)
+    } else {
+        "${bitrateBps / 1_000} kbps"
+    }
+}
+
+/**
+ * Frame rate: EN "24 fps"; FA «۲۴ فریم بر ثانیه». Null when the
+ * rate is unknown, so callers omit the part entirely.
+ */
+fun frameRateLabel(
+    frameRate: Float,
+    language: String = "en"
+): String? = when {
+    frameRate <= 0f -> null
+    language == "fa" ->
+        "${frameRate.toInt()} فریم بر ثانیه".localizeDigits(language)
+    else -> "${frameRate.toInt()} fps"
 }
 
 /** Friendly codec name from a media3 mime type, else the mime tail. */
@@ -147,13 +182,14 @@ fun codecLabel(mimeType: String?): String? {
  */
 fun videoTrackLabel(
     width: Int, height: Int, bitrateBps: Int,
-    frameRate: Float, mimeType: String?, label: String?
+    frameRate: Float, mimeType: String?, label: String?,
+    language: String = "en"
 ): String {
     val parts = mutableListOf<String>()
     qualityNameForHeight(height)?.let { parts += it }
     resolutionLabel(width, height)?.let { if (it !in parts) parts += it }
-    bitrateLabel(bitrateBps)?.let { parts += it }
-    if (frameRate > 0f) parts += "${frameRate.toInt()} fps"
+    bitrateLabel(bitrateBps, language)?.let { parts += it }
+    frameRateLabel(frameRate, language)?.let { parts += it }
     codecLabel(mimeType)?.let { parts += it }
     if (parts.isEmpty()) return label?.takeIf { it.isNotBlank() } ?: "—"
     return parts.joinToString(" · ")
@@ -412,3 +448,157 @@ fun livePlayerVisibility(
         showSubtitleLockAndRise = false
     )
 }
+
+// ---------------------------------------------------------------------
+// Adaptive quality cap, audio delay, decoder preference, repeat one
+// ---------------------------------------------------------------------
+
+/** Adaptive quality-cap choices; 0 = Auto (no cap). */
+val QUALITY_CAP_OPTIONS: List<Int> = listOf(0, 480, 720, 1080, 2160)
+
+/**
+ * The maximum video height an adaptive stream may use for
+ * [capHeight], or null when there is no cap (Auto, 0) or the
+ * stored value is not one of [QUALITY_CAP_OPTIONS].
+ */
+fun qualityCapMaxHeight(capHeight: Int): Int? =
+    capHeight.takeIf { it != 0 && it in QUALITY_CAP_OPTIONS }
+
+/** Clamps an audio delay into the range the UI offers. */
+fun clampAudioDelayMs(valueMs: Int): Int = valueMs.coerceIn(
+    VideoPlayerSettings.AUDIO_DELAY_MIN_MS,
+    VideoPlayerSettings.AUDIO_DELAY_MAX_MS
+)
+
+/**
+ * Moves the audio delay by [steps] steps of
+ * [VideoPlayerSettings.AUDIO_DELAY_STEP_MS] ms (negative steps
+ * move it earlier), clamped to the offered range.
+ */
+fun stepAudioDelayMs(currentMs: Int, steps: Int): Int {
+    val moved = currentMs.toLong() +
+        steps.toLong() * VideoPlayerSettings.AUDIO_DELAY_STEP_MS
+    return moved.coerceIn(
+        VideoPlayerSettings.AUDIO_DELAY_MIN_MS.toLong(),
+        VideoPlayerSettings.AUDIO_DELAY_MAX_MS.toLong()
+    ).toInt()
+}
+
+/**
+ * Signed audio-delay seconds ("0", "+0.25", "-1.5") — the same
+ * format as [formatSubtitleDelaySeconds].
+ */
+fun formatAudioDelaySeconds(delayMs: Int): String =
+    formatSubtitleDelaySeconds(delayMs)
+
+/**
+ * Software decoders first, hardware after, keeping the original
+ * order inside each group (stable), so preferring software
+ * decoders never reshuffles equally-ranked decoders.
+ */
+fun <T> sortDecodersSoftwareFirst(
+    items: List<T>,
+    softwareOnly: (T) -> Boolean
+): List<T> = items.sortedBy { if (softwareOnly(it)) 0 else 1 }
+
+/**
+ * media3 repeat mode for the repeat-one setting:
+ * 1 = REPEAT_MODE_ONE, 0 = REPEAT_MODE_OFF.
+ */
+fun repeatModeFor(repeatOneEnabled: Boolean): Int =
+    if (repeatOneEnabled) 1 else 0
+
+// ---------------------------------------------------------------------
+// Round 128 — autoplay scope, adaptive-cap scope, buffering watchdog
+// ---------------------------------------------------------------------
+
+/**
+ * Round 128, item 1: autoplay-next-episode only exists for a
+ * series episode. A movie has no next episode and Live TV
+ * already hid it, so the in-player Playback tab shows the
+ * toggle only when [isSeriesEpisode] and not Live TV. The app
+ * Settings toggle is untouched (it is the stored preference
+ * series playback reads).
+ */
+fun showAutoplayNextEpisode(
+    isLiveTv: Boolean,
+    isSeriesEpisode: Boolean
+): Boolean = !isLiveTv && isSeriesEpisode
+
+/**
+ * Round 128, item 12: is this stream an adaptive (HLS/DASH)
+ * one, from the catalogue source type or the URL path? Query
+ * and fragment are ignored, so signed ".../master.m3u8?token="
+ * still counts, while a progressive ".../movie.mp4" (or an
+ * extensionless progressive file with no adaptive type) does
+ * not. A multi-rendition track group is separate evidence the
+ * caller may OR in once tracks are known.
+ */
+fun isAdaptiveStream(
+    url: String?,
+    sourceType: String?
+): Boolean {
+    when (sourceType?.trim()?.substringBefore(';')?.lowercase()) {
+        "hls", "m3u8", "application/x-mpegurl",
+        "application/vnd.apple.mpegurl",
+        "dash", "mpd", "application/dash+xml" -> return true
+    }
+    val path = url?.trim()
+        ?.substringBefore('?')
+        ?.substringBefore('#')
+        ?.lowercase()
+        ?: return false
+    return path.endsWith(".m3u8") || path.endsWith(".mpd")
+}
+
+/**
+ * Round 128, item 12: the adaptive quality cap only means
+ * something for a stream that can adapt. In the in-player
+ * Quality tab it shows for Live TV (unchanged) and for an
+ * adaptive VOD stream, and hides for a single-quality
+ * progressive movie/episode/download. App Settings keeps the
+ * cap always (it is the stored preference).
+ */
+fun showAdaptiveQualityCap(
+    isLiveTv: Boolean,
+    isAdaptiveStream: Boolean,
+    hasMultiRenditionVideoGroup: Boolean = false
+): Boolean = isLiveTv || isAdaptiveStream ||
+    hasMultiRenditionVideoGroup
+
+/**
+ * Round 128, item 4: the continuous-buffering watchdog
+ * (round 123) fired after a flat 30 s of STATE_BUFFERING for
+ * every kind of playback. A long/high-bitrate movie or
+ * episode on a slow connection can legitimately buffer for
+ * longer than that while data is still arriving; killing it
+ * discarded the buffer and the auto-retry started the
+ * download again, which reads as "buffering got worse". The
+ * watchdog is now progress-aware: it only expires when
+ * neither the buffered position nor the playback position
+ * has advanced for the whole timeout — a genuinely dead
+ * stream (the Live TV case it was built for) still expires.
+ */
+const val BUFFERING_WATCHDOG_TIMEOUT_MS: Long = 30_000L
+
+/** Same progress rule for the retry-in-flight watchdog. */
+const val RETRY_WATCHDOG_TIMEOUT_MS: Long = 45_000L
+
+/** Did buffering/playback make any forward progress? */
+fun bufferingProgressed(
+    previousBufferedMs: Long,
+    previousPositionMs: Long,
+    bufferedMs: Long,
+    positionMs: Long
+): Boolean = bufferedMs > previousBufferedMs ||
+    positionMs > previousPositionMs
+
+/**
+ * Has [timeoutMs] passed since the last observed progress?
+ * [lastProgressAtMs] and [nowMs] are elapsed-realtime stamps.
+ */
+fun bufferingWatchdogExpired(
+    lastProgressAtMs: Long,
+    nowMs: Long,
+    timeoutMs: Long
+): Boolean = nowMs - lastProgressAtMs >= timeoutMs

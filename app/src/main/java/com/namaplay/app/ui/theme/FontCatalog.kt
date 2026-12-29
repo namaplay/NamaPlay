@@ -9,8 +9,10 @@ import kotlin.math.abs
 /** Resource names, not R.font IDs: optional TTFs are only compiled when present. */
 internal fun fontResourceNames(type: FontType): Map<Int, String> = when (type) {
     FontType.DEFAULT -> emptyMap()
+    // Round 127: Light (300) files removed — the UI only requests
+    // 400..700, and closestFontWeights maps a 300 request to Regular.
     FontType.VAZIRMATN -> mapOf(
-        300 to "vazirmatn_light", 400 to "vazirmatn_regular",
+        400 to "vazirmatn_regular",
         500 to "vazirmatn_medium", 600 to "vazirmatn_semibold",
         700 to "vazirmatn_bold"
     )
@@ -18,11 +20,11 @@ internal fun fontResourceNames(type: FontType): Map<Int, String> = when (type) {
         400 to "samim_regular", 500 to "samim_medium", 700 to "samim_bold"
     )
     FontType.SHABNAM -> mapOf(
-        300 to "shabnam_light", 400 to "shabnam_regular",
+        400 to "shabnam_regular",
         500 to "shabnam_medium", 700 to "shabnam_bold"
     )
     FontType.SAHEL -> mapOf(
-        300 to "sahel_light", 400 to "sahel_regular",
+        400 to "sahel_regular",
         600 to "sahel_semibold", 700 to "sahel_bold"
     )
     FontType.GANDOM -> mapOf(400 to "gandom_regular")

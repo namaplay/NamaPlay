@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.namaplay.app.R
+import com.namaplay.app.data.model.Country
 import com.namaplay.app.data.model.FavoriteItem
 import com.namaplay.app.data.model.PlaybackRecord
 import com.namaplay.app.data.model.Poster
@@ -47,6 +48,11 @@ data class SeriesFollowTarget(
     val title: String,
     val faTitle: String? = null,
     val posterUrl: String = "",
+    /** Release year / countries when the surface knows them,
+     * stored on the followed record so Continue Watching can
+     * heal a pre-year-capture record without replay. */
+    val year: Int = 0,
+    val countries: List<Country> = emptyList(),
     /**
      * Full series to refresh the details cache file with on follow, when
      * the surface has it (poster grids, favourites). A notification tap
@@ -63,6 +69,8 @@ data class SeriesFollowTarget(
             title = series.title,
             faTitle = series.faTitle,
             posterUrl = series.image,
+            year = series.year,
+            countries = series.country,
             cacheSeries = { series }
         )
 
@@ -73,6 +81,8 @@ data class SeriesFollowTarget(
                 title = poster.title,
                 faTitle = poster.faTitle,
                 posterUrl = poster.image,
+                year = poster.year,
+                countries = poster.country,
                 cacheSeries = { poster.toSeries() }
             )
 
@@ -82,6 +92,8 @@ data class SeriesFollowTarget(
                 title = favorite.title,
                 faTitle = favorite.faTitle,
                 posterUrl = favorite.image,
+                year = favorite.year,
+                countries = favorite.country,
                 cacheSeries = { favorite.toSeries() }
             )
 
@@ -91,7 +103,9 @@ data class SeriesFollowTarget(
                 seriesId = entry.contentId,
                 title = entry.title,
                 faTitle = entry.faTitle,
-                posterUrl = entry.image
+                posterUrl = entry.image,
+                year = entry.year,
+                countries = entry.countries
             )
     }
 }
@@ -157,6 +171,8 @@ fun rememberSeriesFollowToggle(): SeriesFollowToggle {
                         title = target.title,
                         faTitle = target.faTitle,
                         posterUrl = target.posterUrl,
+                        year = target.year,
+                        countries = target.countries,
                         // Round 93 audit: an empty snapshot (total
                         // 0) is no baseline — storing it made the
                         // next check report every existing episode

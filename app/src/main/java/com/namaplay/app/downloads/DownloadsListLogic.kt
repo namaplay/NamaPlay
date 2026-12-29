@@ -65,6 +65,48 @@ fun downloadsTabCounts(items: List<DownloadItem>): Map<DownloadsTab, Int> =
         items.count { downloadMatchesTab(it, tab) }
     }
 
+/** Round 127: download-status filter options, in sheet order. */
+enum class DownloadStatusFilter {
+    ALL, DOWNLOADING, PAUSED, QUEUED, COMPLETED, FAILED;
+
+    /** Engine status this option keeps, or null for [ALL]. */
+    val status: DownloadStatus?
+        get() = when (this) {
+            ALL -> null
+            DOWNLOADING -> DownloadStatus.DOWNLOADING
+            PAUSED -> DownloadStatus.PAUSED
+            QUEUED -> DownloadStatus.QUEUED
+            COMPLETED -> DownloadStatus.COMPLETED
+            FAILED -> DownloadStatus.FAILED
+        }
+}
+
+/**
+ * Groups under [filter]: items inside a group are filtered too and
+ * groups left empty drop out. [DownloadStatusFilter.ALL] is identity.
+ */
+fun filterDownloadGroupsByStatus(
+    groups: List<DownloadGroup>,
+    filter: DownloadStatusFilter
+): List<DownloadGroup> {
+    val status = filter.status ?: return groups
+    return groups.mapNotNull { group ->
+        val kept = group.items.filter { it.status == status }
+        if (kept.isEmpty()) null else group.copy(items = kept)
+    }
+}
+
+/** Ids «مکث همه» acts on: actively downloading or queued. */
+fun downloadIdsToPause(items: List<DownloadItem>): List<String> =
+    items.filter {
+        it.status == DownloadStatus.DOWNLOADING ||
+            it.status == DownloadStatus.QUEUED
+    }.map { it.id }
+
+/** Ids «ادامهٔ همه» acts on: paused only (failed keeps its retry path). */
+fun downloadIdsToResume(items: List<DownloadItem>): List<String> =
+    items.filter { it.status == DownloadStatus.PAUSED }.map { it.id }
+
 // ---- Sorting ----
 
 /**
@@ -534,6 +576,28 @@ fun downloadQualityLabel(quality: String?): String? =
             !it.equals("Unknown", ignoreCase = true)
     }
 
+/**
+ * Display form of a stored download quality: the label, plus
+ * its numeric quality when the label names only a server
+ * track («(سرور سریع) · ۷۲۰») and the source URL reliably
+ * states one. Display only — the stored label and duplicate
+ * identity ([normalizeDownloadQuality]) are untouched. Null
+ * when the quality is unnamed, like [downloadQualityLabel].
+ */
+fun downloadQualityDisplayLabel(
+    quality: String?,
+    url: String?,
+    language: String
+): String? {
+    val label = downloadQualityLabel(quality) ?: return null
+    return com.namaplay.app.utils.formatSourceQualityLabel(
+        com.namaplay.app.data.model.Source(
+            id = 0, quality = label, type = "", url = url.orEmpty()
+        ),
+        language
+    ).takeIf { it.isNotBlank() }
+}
+
 /** Quality identity: "1080p" == " 1080P ", Persian digits folded.
  * An unnamed quality ("null" / "Unknown" / blank) is "" on both
  * sides, so it duplicates only another unnamed download. */
@@ -646,11 +710,11 @@ fun downloadQualityWithoutTrailerWord(quality: String?): String? {
 /**
  * One meta segment wrapped in a Unicode first-strong isolate
  * (FSI U+2068 … PDI U+2069). Joining a Persian count phrase
- * («۳ دانلود») after a Latin size ("1.3 GB") in one string let
+ * («۳ بارگیری») after a Latin size ("1.3 GB") in one string let
  * the bidi algorithm pull the count away from its word;
  * isolated, each segment keeps its internal order and the
  * segments keep theirs. First-strong (not LRI) so a Persian
- * segment («در حال دانلود · ۳۵٪») keeps an RTL base — under an
+ * segment («در حال بارگیری · ۳۵٪») keeps an RTL base — under an
  * LTR base the percent sign jumped to the wrong side of its
  * digits («٪۳۵», round 103) — while an English segment keeps
  * an LTR base.
@@ -666,19 +730,28 @@ fun joinDownloadMetaParts(parts: List<String>): String =
 
 /**
  * [text] in a Unicode LTR isolate (LRI U+2066 … PDI U+2069).
- * A size token mixes Persian digits with a Latin unit
- * («۵.۸ MB»); dropped bare into a Persian sentence or fact
- * value, the RTL paragraph reordered it («MB / ۱۶.۶ MB ۵.۸»
- * for «۵.۸ MB / ۱۶.۶ MB», Jason's round-103 screenshot).
- * LTR-isolated, the token always reads number-then-unit,
- * left to right, in fa and en alike; the Persian digits
- * themselves are untouched.
+ * A Latin size token dropped bare into a Persian sentence or
+ * fact value was reordered by the RTL paragraph (Jason's
+ * round-103 screenshot); LTR-isolated, it always reads
+ * number-then-unit, left to right.
  */
 fun ltrIsolate(text: String): String = "\u2066$text\u2069"
 
-/** One formatted size («۵.۸ MB» / "5.8 MB"), LTR-isolated. */
-fun isolatedDownloadSizeText(sizeText: String): String =
-    ltrIsolate(sizeText)
+/**
+ * Isolate for a size/speed token in [language]: the Persian
+ * token («۵٫۸ مگابایت») is first-strong isolated so it keeps an
+ * RTL base and reads number-then-unit in Persian order inside
+ * any surrounding line; the English token ("5.8 MB") keeps the
+ * LTR isolate above.
+ */
+private fun sizeTokenIsolate(text: String, language: String): String =
+    if (language == "fa") bidiIsolate(text) else ltrIsolate(text)
+
+/** One formatted size («۵٫۸ مگابایت» / "5.8 MB"), isolated. */
+fun isolatedDownloadSizeText(
+    sizeText: String,
+    language: String
+): String = sizeTokenIsolate(sizeText, language)
 
 /**
  * Round 113, item 3 — storage-card bar: used share of the volume,
@@ -699,25 +772,37 @@ fun storageUsedBytes(freeBytes: Long, totalBytes: Long): Long =
     else (totalBytes - freeBytes).coerceIn(0L, totalBytes)
 
 /**
- * Downloaded-of-total size («۵.۸ MB / ۱۶.۶ MB»), or the single
- * downloaded size when the total is unknown — the whole token
- * LTR-isolated so the slash and both units keep their places
- * inside a Persian line.
+ * Downloaded-of-total size («۵٫۸ مگابایت / ۱۶٫۶ مگابایت» /
+ * "5.8 MB / 16.6 MB"), or the single downloaded size when the
+ * total is unknown — the whole token isolated (see
+ * [sizeTokenIsolate]) so the slash and both units keep their
+ * places inside a Persian line.
  */
 fun downloadSizePairText(
     downloadedSizeText: String,
-    totalSizeText: String?
-): String = ltrIsolate(
+    totalSizeText: String?,
+    language: String
+): String = sizeTokenIsolate(
     if (totalSizeText.isNullOrBlank()) {
         downloadedSizeText
     } else {
         "$downloadedSizeText / $totalSizeText"
-    }
+    },
+    language
 )
 
-/** Download speed token («۱.۲ MB/s» / "1.2 MB/s"), LTR-isolated. */
-fun downloadSpeedText(sizeText: String): String =
-    ltrIsolate("$sizeText/s")
+/**
+ * Download speed token: FA «۱٫۲ مگابایت بر ثانیه» (never "/s"),
+ * EN "1.2 MB/s" — isolated like the size tokens above. Cards,
+ * the details sheet and notifications all share this.
+ */
+fun downloadSpeedText(
+    sizeText: String,
+    language: String
+): String = sizeTokenIsolate(
+    if (language == "fa") "$sizeText بر ثانیه" else "$sizeText/s",
+    language
+)
 
 /**
  * Percent in the app language's digits and sign («۳۵٪» /

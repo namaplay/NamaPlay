@@ -19,32 +19,6 @@ import org.json.JSONObject
  */
 
 /**
- * Vote count for a catalogue item.
- *
- * Verified against live responses on 2026-12-06: NO vote-count field exists
- * in any endpoint the app calls (/api/movie/by/filtres, /api/serie/by/filtres,
- * /api/poster/by/filtres, /api/search, /api/season/by/serie). Items carry
- * only `imdb` and `rating`; descriptions contain no vote text either, and
- * there is no single-item detail endpoint (probed patterns all 404). So
- * this returns 0 in practice. The common key spellings are accepted so a
- * future API field lights the count up without code changes. Never invent
- * a number: 0 means "unknown", and the UI hides it.
- */
-internal fun parseVotes(obj: JSONObject): Int {
-    if (obj.has("votes")) return obj.optInt("votes", 0)
-    if (obj.has("vote_count")) return obj.optInt("vote_count", 0)
-    if (obj.has("voteCount")) return obj.optInt("voteCount", 0)
-    if (obj.has("numVotes")) return obj.optInt("numVotes", 0)
-    if (obj.has("imdbVotes")) {
-        // imdbVotes may arrive as a grouped string ("1,234") or a plain number.
-        val raw = obj.optString("imdbVotes", "").replace(",", "").trim()
-        raw.toIntOrNull()?.let { return it }
-        return obj.optInt("imdbVotes", 0)
-    }
-    return 0
-}
-
-/**
  * Duration labels the provider uses in description text, longest
  * first so "مدت زمان نمایش فیلم" wins over "مدت زمان" over "مدت".
  * Mirrors the parser's canonical duration labels
@@ -339,7 +313,74 @@ internal fun parseFaTitle(description: String?): String? {
     parseFaTitleColonless(lines, rawLines)?.let { return it }
     parseFaTitleTrailingLabel(lines, rawLines)?.let { return it }
     parseFaTitleFromMarkers(lines, rawLines, FA_TITLE_OTHER_MARKER)?.let { return it }
+    parseFaTitleFromFilmList(lines)?.let { return it }
     return parseFaTitleBareYearLine(rawLines)
+}
+
+
+/**
+ * Trilogy shape: the Persian title sits inside a «فیلم:» list
+ * of the parts («؛ پیش از غروب ۲۰۰۴ Before Midnight؛ پیش از
+ * نیمه‌شب ۲۰۱۳؛ Before Sunrise 1995»). The entry whose year
+ * matches this film's own year (نام اصلی / سال / تاریخ line)
+ * is its Persian title; a sequel entry alone never is.
+ */
+private fun parseFaTitleFromFilmList(lines: List<String>): String? {
+    fun ascii(text: String): String = text.map { ch ->
+        when (ch) {
+            in '۰'..'۹' -> '0' + (ch - '۰')
+            in '٠'..'٩' -> '0' + (ch - '٠')
+            else -> ch
+        }
+    }.joinToString("")
+    fun yearOf(text: String): String? =
+        cachedRegex("""(19|20)[0-9]{2}""").find(ascii(text))?.value
+    val ownYear = lines.firstOrNull {
+        it.trim().startsWith("نام اصلی")
+    }?.let { yearOf(it) } ?: lines.firstOrNull {
+        val t = it.trim()
+        t.startsWith("تاریخ") || t.startsWith("سال")
+    }?.let { yearOf(it) }
+    val ownEnglish = lines.firstOrNull {
+        it.trim().startsWith("نام اصلی")
+    }?.substringAfter(':', "")?.let {
+        it.replace(cachedRegex("""(19|20)[0-9]{2}"""), "")
+            .trim().trim('،', ',', ':', ' ')
+    }?.takeIf { it.isNotEmpty() }
+    for (line in lines) {
+        val trimmed = line.trim()
+        if (!trimmed.startsWith("فیلم")) continue
+        val colon = trimmed.indexOfFirst { it == ':' || it == '：' }
+        if (colon < 0 || colon > 8) continue
+        val entries = trimmed.substring(colon + 1)
+            .split('؛', ';').map { it.trim() }
+            .filter { it.isNotEmpty() }
+        // No year anywhere in the description (the real Before
+        // trilogy shape): the list enumerates the parts, this
+        // film's own part is the first Persian entry and its
+        // English title is absent from the list.
+        val candidates = when {
+            ownYear != null -> entries.filter {
+                yearOf(it) == ownYear
+            }
+            entries.size >= 2 && ownEnglish != null &&
+                entries.none {
+                    it.contains(ownEnglish, ignoreCase = true)
+                } -> listOf(entries.first())
+            else -> emptyList()
+        }
+        for (entry in candidates) {
+            val entryYear = yearOf(entry) ?: continue
+            val head = entry.substring(
+                0, ascii(entry).indexOf(entryYear)
+            ).trim().trim('،', ',', ':', ' ')
+            if (head.isEmpty() || head.length > 60) continue
+            cleanFaTitleCandidate(
+                head, stripLeadingDescriptor = false
+            )?.let { return it }
+        }
+    }
+    return null
 }
 
 /** "نام دیگر" / "سایر عناوین" — alternative titles; last resort
@@ -421,6 +462,9 @@ private fun parseFaTitleBareYearLine(rawLines: List<String>): String? {
         // The plot has started; a year-suffixed line after it is
         // prose, not the title.
         if (firstWord in setOf("خلاصه", "داستان", "درباره", "توضیحات")) break
+        // A labelled line («فیلم: پیش از غروب ۲۰۰۴», a sequel
+        // entry) is a field, not a bare title line.
+        if (cachedRegex("""^[^:：]{1,20}[:：]""").containsMatchIn(line)) continue
         if (line.length > 60 || !hasPersianScript(line) || '،' in line) continue
         if (firstWord in NEXT_LINE_LABEL_WORDS ||
             firstWord in setOf("دوبله", "زیرنویس", "عنوان")
@@ -695,12 +739,16 @@ internal fun stripLeadingNameLabelPhrase(value: String): String {
 internal fun truncateNameAtOtherScript(value: String): String {
     fun isOtherScript(ch: Char): Boolean {
         if (!ch.isLetter()) return false
-        val script = runCatching { Character.UnicodeScript.of(ch.code) }.getOrNull()
-            ?: return false
-        return script != Character.UnicodeScript.ARABIC &&
-            script != Character.UnicodeScript.LATIN &&
-            script != Character.UnicodeScript.COMMON &&
-            script != Character.UnicodeScript.INHERITED
+        // API 23 has no Character.UnicodeScript; range checks
+        // cover Arabic (incl. presentation forms) and Latin
+        // (ASCII + Latin-1/extended letters) honestly.
+        val code = ch.code
+        val arabic = code in 0x0600..0x06FF || code in 0x0750..0x077F ||
+            code in 0x08A0..0x08FF || code in 0xFB50..0xFDFF ||
+            code in 0xFE70..0xFEFF
+        val latin = code in 0x0041..0x005A || code in 0x0061..0x007A ||
+            code in 0x00C0..0x024F || code in 0x1E00..0x1EFF
+        return !arabic && !latin
     }
     val at = value.indexOfFirst { isOtherScript(it) }
     if (at < 0) return value
@@ -878,7 +926,8 @@ private fun cleanFaTitleCandidate(raw: String, stripLeadingDescriptor: Boolean):
     cachedRegex("""\s*\([^()]*\)\s*$""").find(name)?.let { paren ->
         val head = name.substring(0, paren.range.first).trim()
         if (hasPersianScript(head) && head.any {
-                Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN
+                it.code in 0x0041..0x005A || it.code in 0x0061..0x007A ||
+                    it.code in 0x00C0..0x024F || it.code in 0x1E00..0x1EFF
             }
         ) {
             name = head
@@ -1185,7 +1234,11 @@ private fun parsePersianOrdinal(text: String): Int? {
             .filter { it.value in 1..9 }
             .firstOrNull { (word, _) ->
                 rest == word || rest.startsWith("$word ") ||
-                    rest.startsWith("$word،") || rest.startsWith("$word,")
+                    rest.startsWith("$word،") ||
+                    rest.startsWith("$word,") ||
+                    rest.startsWith("$word(") ||
+                    rest.startsWith("$word:") ||
+                    rest.startsWith("$word-")
             }?.value
         if (unit != null) return tens + unit
     }
@@ -1194,7 +1247,11 @@ private fun parsePersianOrdinal(text: String): Int? {
         .sortedByDescending { it.key.length }) {
         val key = word.replace('\u200C', ' ')
         if (normalized == key || normalized.startsWith("$key ") ||
-            normalized.startsWith("$key،") || normalized.startsWith("$key,")
+            normalized.startsWith("$key،") ||
+            normalized.startsWith("$key,") ||
+            normalized.startsWith("$key(") ||
+            normalized.startsWith("$key:") ||
+            normalized.startsWith("$key-")
         ) {
             return value
         }
@@ -1303,9 +1360,133 @@ internal fun parseEpisodeNumber(title: String): Int? {
         ?: cachedRegex(
             """(?i)(?:^|[\s._\-(\[])(?:episode|ep)\.?\s*[:#-]?[ ]*([0-9۰-۹٠-٩]+)"""
         ).find(title)?.groupValues?.get(1)
-        ?: return null
-    return digitsToInt(digits)
+    if (digits != null) return digitsToInt(digits)
+    // "1x12" season×episode form. The season part is small, so a
+    // picture dimension ("1280x720") can never pose as one.
+    cachedRegex("""(?<![0-9])([0-9]{1,2})x([0-9]{1,3})(?![0-9])""",
+        RegexOption.IGNORE_CASE).find(title)?.let { match ->
+        val season = match.groupValues[1].toIntOrNull()
+        val episode = match.groupValues[2].toIntOrNull()
+        if (season != null && season in 1..50 &&
+            episode != null && episode in 1..200
+        ) return episode
+    }
+    // Ordinal-word episode titles: «قسمت اول», «قسمت بیست و یکم»,
+    // "Episode One", "Episode Twenty First". A variant track
+    // that numbers its episodes with words while its twin uses
+    // digits (or another word form) is the same episode list —
+    // without this, the count fell back to raw titles and every
+    // variant suffix («زیرنویس» vs «دوبله») double-counted it
+    // (Breaking Bad showed 124 episodes for 62).
+    cachedRegex("""قسمت[\s\u200C]*[:#-]?[\s\u200C]+(.+)""")
+        .find(title)?.let { match ->
+            parsePersianOrdinal(match.groupValues[1])?.let { return it }
+            parsePersianCardinal(match.groupValues[1])?.let { return it }
+        }
+    cachedRegex(
+        """(?i)(?:^|[\s._\-(\[])(?:episode|ep)\.?\s*[:#-]?[\s\-]+(.+)"""
+    ).find(title)?.let { match ->
+        parseEnglishSeasonWord(match.groupValues[1])?.let { return it }
+    }
+    return null
 }
+
+/** Persian cardinal at the START of [text] («قسمت یک/دو/…»),
+ * single word or compound («بیست و یک» = 21). */
+private fun parsePersianCardinal(text: String): Int? {
+    val normalized = text.replace('\u200C', ' ').trim()
+    for ((tensWord, tens) in PERSIAN_TENS) {
+        if (!normalized.startsWith("$tensWord و ")) continue
+        val rest = normalized.removePrefix("$tensWord و ").trim()
+        val unit = PERSIAN_CARDINALS.entries
+            .filter { it.value in 1..9 }
+            .firstOrNull { (word, _) ->
+                rest == word || rest.startsWith("$word ") ||
+                    rest.startsWith("$word،") ||
+                    rest.startsWith("$word,") ||
+                    rest.startsWith("$word(") ||
+                    rest.startsWith("$word:") ||
+                    rest.startsWith("$word-")
+            }?.value
+        if (unit != null) return tens + unit
+    }
+    for ((word, value) in PERSIAN_CARDINALS.entries
+        .sortedByDescending { it.key.length }) {
+        if (normalized == word || normalized.startsWith("$word ") ||
+            normalized.startsWith("$word،") ||
+            normalized.startsWith("$word,")
+        ) return value
+    }
+    return null
+}
+
+private val PERSIAN_CARDINALS = mapOf(
+    "یک" to 1, "دو" to 2, "سه" to 3, "چهار" to 4, "پنج" to 5,
+    "شش" to 6, "هفت" to 7, "هشت" to 8, "نه" to 9, "ده" to 10,
+    "یازده" to 11, "دوازده" to 12, "سیزده" to 13, "چهارده" to 14,
+    "پانزده" to 15, "شانزده" to 16, "هفده" to 17, "هجده" to 18,
+    "نوزده" to 19, "بیست" to 20, "سی" to 30, "چهل" to 40,
+    "پنجاه" to 50, "شصت" to 60, "هفتاد" to 70, "هشتاد" to 80,
+    "نود" to 90, "صد" to 100
+)
+
+/**
+ * Episode number named by a source URL's path ("…S01E12…",
+ * "…1x12…", "…episode-12…", "…ep12…"), or null. The reliable
+ * witness when episode titles carry no number at all (bare
+ * names, one track Persian and its twin English). Query and
+ * host are never read; a picture dimension is not an episode.
+ */
+internal fun episodeNumberFromUrl(url: String?): Int? {
+    if (url.isNullOrBlank()) return null
+    val withoutQuery = url.substringBefore('?').substringBefore('#')
+    val path = if ("://" in withoutQuery) {
+        withoutQuery.substringAfter("://").substringAfter('/', "")
+    } else withoutQuery
+    cachedRegex("""(?i)(?:^|[^a-z0-9])s[0-9]{1,2}e([0-9]{1,3})(?![0-9])""")
+        .find(path)?.let { return it.groupValues[1].toIntOrNull() }
+    cachedRegex("""(?i)(?:^|[^a-z0-9])(?:episode|ep)[._\-]?([0-9]{1,3})(?![0-9])""")
+        .find(path)?.let { return it.groupValues[1].toIntOrNull() }
+    cachedRegex("""(?<![0-9])([0-9]{1,2})x([0-9]{1,3})(?![0-9])""",
+        RegexOption.IGNORE_CASE).find(path)?.let { match ->
+        val season = match.groupValues[1].toIntOrNull()
+        val episode = match.groupValues[2].toIntOrNull()
+        if (season != null && season in 1..50 &&
+            episode != null && episode in 1..200
+        ) return episode
+    }
+    return null
+}
+
+/** Words that name the TRACK, not the episode: two variant
+ * titles differing only by these are one episode. */
+private val EPISODE_TRACK_WORDS = setOf(
+    "زیرنویس", "دوبله", "پارسی", "فارسی", "سرور", "سریع", "دوم",
+    "عادی", "نیم", "بها", "کیفیت", "x264", "x265", "hevc",
+    "fullhd", "full", "hd", "sd", "bluray", "web", "dl", "webdl",
+    "hdtv", "480p", "540p", "576p", "720p", "1080p", "1440p",
+    "2160p", "480", "540", "576", "720", "1080", "1440", "2160"
+)
+
+/**
+ * An episode title reduced to its identity: letter forms and
+ * digit scripts folded, punctuation/ZWNJ flattened, and track
+ * words (quality, زیرنویس/دوبله, «سرور سریع»…) removed, so
+ * «قسمت اول زیرنویس 720» and «قسمت اول دوبله (سرور سریع)»
+ * are the same episode even before ordinal parsing.
+ */
+internal fun normalizedEpisodeTitle(title: String): String =
+    title.lowercase()
+        .replace('\u064A', '\u06CC').replace('\u0643', '\u06A9')
+        .replace('\u0629', '\u0647').replace('\u200C', ' ')
+        .map { c ->
+            val digit = Character.digit(c, 10)
+            if (digit in 0..9) '0' + digit else c
+        }.joinToString("")
+        .replace(cachedRegex("""[^\p{L}\p{N}]+"""), " ")
+        .split(' ')
+        .filter { it.isNotEmpty() && it !in EPISODE_TRACK_WORDS }
+        .joinToString(" ")
 
 /**
  * Logical season + episode counts for a series, from the raw seasons list.
@@ -1327,27 +1508,112 @@ internal fun parseEpisodeNumber(title: String): Int? {
  *
  * Rules: group raw seasons by logical season number (unparseable titles fall
  * back to their raw season id, so nothing is ever under-counted); within a
- * logical season, de-duplicate episodes by episode number (falling back to
- * the normalised title for unnumbered episodes); exclude teasers
- * ([isTeaserEpisode]); a logical season with no real episodes (e.g. a
- * teaser-only season) does not count as a season. The raw seasons list is
- * left untouched — it doubles as the season/track picker (720 vs 1080 are
- * separate selectable tracks), so only the *count* is de-duplicated.
+ * logical season, de-duplicate episodes across its variant tracks by
+ * episode identity — the number in the title (digits or ordinal words,
+ * [parseEpisodeNumber]), else the number a source URL names
+ * ([episodeNumberFromUrl]), else the track-word-stripped title
+ * ([normalizedEpisodeTitle]); exclude teasers ([isTeaserEpisode]); a
+ * logical season with no real episodes (e.g. a teaser-only season) does
+ * not count as a season. The raw seasons list is left untouched — it
+ * doubles as the season/track picker (720 vs 1080 are separate
+ * selectable tracks), so only the *count* is de-duplicated.
+ *
+ * Two variant shapes identity alone cannot merge, both seen as a
+ * doubled total (Breaking Bad: 5 seasons, 124 episodes for 62):
+ * tracks whose titles share nothing at all (one Persian names, one
+ * English, no numbers anywhere) and tracks numbered absolutely
+ * (season 5 as 47–62 beside its twin's 1–16). Variant season
+ * objects are the same season's tracks, each listing that season
+ * from its first episode, so when every variant is unnumbered the
+ * season holds the largest variant's count, and when fully
+ * numbered variants are equal-length consecutive ranges that are
+ * neither identical nor adjacent (adjacent ranges are genuinely
+ * complementary tracks and stay unioned) the season holds one
+ * range's count. A partial variant (a lagging 1080 track) still
+ * unions by identity and never shrinks the total.
+ *
+ * This is the ONE counting path: details header, followed-series
+ * baseline and new-episode detection all read it, and cards /
+ * search / bookmarks show only the catalogue's season string, so
+ * no surface can double-count on its own.
  *
  * Returns (logicalSeasonCount, distinctRealEpisodeCount).
  */
 internal fun countLogicalSeasonsAndEpisodes(seasons: List<Season>): Pair<Int, Int> {
-    val episodesBySeason = linkedMapOf<String, MutableSet<Any>>()
+    val variantsBySeason = linkedMapOf<String, MutableList<List<Episode>>>()
     for (season in seasons) {
         val key = parseLogicalSeasonNumber(season.title)?.let { "season-$it" }
             ?: "raw-${season.id}"
-        val seen = episodesBySeason.getOrPut(key) { mutableSetOf() }
-        for (episode in season.episodes) {
-            if (isTeaserEpisode(episode.title)) continue
-            val number = parseEpisodeNumber(episode.title)
-            seen.add(number ?: episode.title.trim().lowercase())
+        val real = season.episodes.filterNot { isTeaserEpisode(it.title) }
+        if (real.isNotEmpty()) {
+            variantsBySeason.getOrPut(key) { mutableListOf() }.add(real)
         }
     }
-    val realSeasons = episodesBySeason.values.filter { it.isNotEmpty() }
-    return realSeasons.size to realSeasons.sumOf { it.size }
+    return variantsBySeason.size to
+        variantsBySeason.values.sumOf { countSeasonVariants(it) }
+}
+
+/** Distinct real episodes in one logical season's variant tracks. */
+private fun countSeasonVariants(variants: List<List<Episode>>): Int {
+    fun numberOf(episode: Episode): Int? =
+        parseEpisodeNumber(episode.title)
+            ?: episode.sources.firstNotNullOfOrNull {
+                episodeNumberFromUrl(it.url)
+            }
+    val identitySets = variants.map { variant ->
+        variant.map { episode ->
+            numberOf(episode)?.let { "n:$it" }
+                ?: "t:${normalizedEpisodeTitle(episode.title)}"
+        }.toSet()
+    }
+    val union = identitySets.fold(emptySet<String>()) { acc, set -> acc + set }
+    if (variants.size < 2) return union.size
+    val numberedSets = variants.map { variant ->
+        variant.mapNotNull { numberOf(it) }.toSet()
+    }
+    val allUnnumbered = numberedSets.all { it.isEmpty() }
+    if (allUnnumbered) {
+        // Same season, tracks in different words/languages: the
+        // largest track is the season (see the counting doc).
+        return identitySets.maxOf { it.size }
+    }
+    val unnumberedVariants = variants.indices
+        .filter { numberedSets[it].isEmpty() }
+    if (unnumberedVariants.isNotEmpty()) {
+        // A wholly unnumbered track beside numbered ones is the
+        // same season in other words: it only adds episodes
+        // beyond what the numbered tracks already account for.
+        val base = variants.indices
+            .filter { it !in unnumberedVariants }
+            .fold(emptySet<String>()) { acc, index ->
+                acc + identitySets[index]
+            }
+        val excess = unnumberedVariants.maxOf {
+            (identitySets[it].size - base.size).coerceAtLeast(0)
+        }
+        return base.size + excess
+    }
+    val fullyNumbered = variants.indices.all { index ->
+        numberedSets[index].size == identitySets[index].size &&
+            variants[index].all { numberOf(it) != null }
+    }
+    if (fullyNumbered) {
+        val sizes = numberedSets.map { it.size }.toSet()
+        val ranges = numberedSets.map { set ->
+            val sorted = set.sorted()
+            sorted.first() to sorted.last()
+        }
+        val consecutive = numberedSets.all { set ->
+            set.size == (set.max() - set.min() + 1)
+        }
+        val adjacent = ranges.indices.any { i ->
+            ranges.indices.any { j ->
+                i != j && ranges[i].second + 1 == ranges[j].first
+            }
+        }
+        if (sizes.size == 1 && consecutive && !adjacent &&
+            union.size > sizes.single()
+        ) return sizes.single()
+    }
+    return union.size
 }

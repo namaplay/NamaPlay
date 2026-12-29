@@ -158,6 +158,43 @@ jobs:
           cp app/build/outputs/apk/release/app-universal-release.apk \
              release/NamaPlay-${TAG_NAME}-universal.apk
 
+      # The APK must be signed with NamaPlay's permanent release
+      # certificate — the same one every public release carries, so
+      # updates install in place. A different certificate (wrong
+      # keystore secret, debug fallback) FAILS the release before
+      # anything is published. The fingerprint below is public
+      # information (it is inside every published APK), not a secret.
+      # A .sha256 checksum file is attached beside the APK so anyone
+      # can verify their download byte for byte.
+      - name: Verify signing certificate and checksum
+        env:
+          EXPECTED_CERT_SHA256: 150e22960da05324e08768fe38d268b73d612588bd367202be52eb20a1c15e83
+        run: |
+          set -euo pipefail
+          apk="release/NamaPlay-${TAG_NAME}-universal.apk"
+          apksigner="$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/apksigner | sort -V | tail -1)"
+          echo "Using $apksigner"
+          certs="$("$apksigner" verify --print-certs "$apk")"
+          echo "$certs"
+          actual="$(printf '%s\n' "$certs" \
+            | grep -i 'certificate SHA-256 digest' \
+            | head -1 \
+            | sed -E 's/.*digest:[[:space:]]*//' \
+            | tr -d ':[:space:]' \
+            | tr 'A-F' 'a-f')"
+          if [ -z "$actual" ]; then
+            echo "::error::Could not read the APK signing certificate — refusing to publish."
+            exit 1
+          fi
+          if [ "$actual" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Signing certificate mismatch: got $actual, expected NamaPlay's permanent certificate $EXPECTED_CERT_SHA256 — refusing to publish."
+            exit 1
+          fi
+          echo "Signing certificate matches NamaPlay's permanent certificate."
+          (cd release && sha256sum "NamaPlay-${TAG_NAME}-universal.apk" \
+            > "NamaPlay-${TAG_NAME}-universal.apk.sha256")
+          cat "release/NamaPlay-${TAG_NAME}-universal.apk.sha256"
+
       # Source code zip/tar.gz: GitHub automatically attaches its own
       # "Source code (zip)" and "Source code (tar.gz)" archives to
       # every release/tag, so no custom archives are created/uploaded
@@ -190,4 +227,5 @@ jobs:
           prerelease: false
           files: |
             release/NamaPlay-${{ env.TAG_NAME }}-universal.apk
+            release/NamaPlay-${{ env.TAG_NAME }}-universal.apk.sha256
           body_path: release-body.md

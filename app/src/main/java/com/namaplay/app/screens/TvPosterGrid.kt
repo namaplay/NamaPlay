@@ -74,7 +74,7 @@ internal fun <T : Any> TvPosterGrid(
         modifier = Modifier.weight(1f).fillMaxSize().clipToBounds(), state = state,
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 32.dp, bottom = scrollSpace.bottomPadding()),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp) // Round 128, item 7: 16dp row gap
     ) {
         if (hasPinnedHeader && !TV_PIN_HEADER) item(key = "$screenKey-pinned-header", span = { GridItemSpan(maxLineSpan) }) { Box(headerKeys) { pinnedHeader() } }
         item(key = "$screenKey-header", span = { GridItemSpan(maxLineSpan) }) { Column(Modifier.tvResetGridRowOnFocus()) { header() } }

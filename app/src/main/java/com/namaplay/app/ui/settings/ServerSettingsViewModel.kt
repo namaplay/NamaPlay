@@ -89,9 +89,9 @@ class ServerSettingsViewModel(application: Application) : AndroidViewModel(appli
      */
     private fun probeServer(settings: ServerSettings, number: Int): ServerProbeResult {
         val url = "${settings.urlFor(number)}/api/genre/all/${ApiConfig.KEY}"
-        val request = Request.Builder().url(url).get().build()
         val startNanos = System.nanoTime()
         return try {
+            val request = Request.Builder().url(url).get().build()
             probeClient.newCall(request).execute().use { response ->
                 val healthy = response.isSuccessful &&
                     response.peekBody(64).string().trimStart().startsWith("[")

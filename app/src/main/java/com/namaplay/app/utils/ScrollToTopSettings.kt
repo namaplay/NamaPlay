@@ -25,7 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 
 /**
  * Pure scroll-to-top logic, free of Compose/Android types so it
- * is unit-testable (ScrollToTopRound77Test).
+ * is unit-testable (ScrollToTopVisibilityTest).
  */
 object ScrollToTopLogic {
 
@@ -86,7 +86,7 @@ object ScrollToTopLogic {
      * distance so a short hop is quick and a long one still
      * reads as a smooth sweep, but never past [MAX_DURATION_MS]
      * — deep grids fly back instead of trudging. Pure, so the
-     * curve is unit-tested (ScrollToTopRound78Test).
+     * curve is unit-tested (ScrollToTopGlideDurationTest).
      */
     fun durationMs(distanceDp: Float): Int {
         if (distanceDp <= 0f) return MIN_DURATION_MS

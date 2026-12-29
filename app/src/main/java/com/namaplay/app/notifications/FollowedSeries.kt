@@ -1,5 +1,6 @@
 package com.namaplay.app.notifications
 
+import com.namaplay.app.data.model.Country
 import kotlinx.serialization.Serializable
 
 /**
@@ -34,5 +35,17 @@ data class FollowedSeries(
     /** Episode number within [lastSeenSeason], when parseable. */
     val lastSeenEpisode: Int? = null,
     /** Epoch millis of the last successful check; 0 = never checked. */
-    val lastCheckedAt: Long = 0L
+    val lastCheckedAt: Long = 0L,
+    /**
+     * Release year / production countries, captured at follow
+     * time when the surface knows them. They let an existing
+     * Continue Watching record that predates year capture heal
+     * its year beside the country without replaying (see
+     * StorageUtils' playback metadata backfill). Records saved
+     * before these fields existed decode as 0 / empty and heal
+     * from the favourite or details cache instead — never a
+     * guess.
+     */
+    val year: Int = 0,
+    val countries: List<Country> = emptyList()
 )

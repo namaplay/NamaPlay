@@ -1,6 +1,8 @@
 package com.namaplay.app.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,8 +14,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -159,19 +164,37 @@ internal fun TvLastWatchedList(
         item(key = "history-header") { header(targetFocus) }
         if (records.isNotEmpty()) {
             item(key = "history-clear") {
-                // Round 74, item 4: same destructive pill as the
-                // phone tab; onClear and every focus modifier are
-                // exactly as before.
-                HistoryClearAllButton(onClick = onClear,
-                    modifier = Modifier.focusRequester(clearFocus)
-                        .focusProperties {
-                            up = tabFocus
-                            if (sidebar != null) {
-                                if (isRtl) right = sidebar else left = sidebar
+                // Small trash disc at the end of the row, like
+                // the phone tab — no big clear button/row. It
+                // only opens the confirmation dialog; onClear
+                // and every focus modifier are as before.
+                Box(Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd) {
+                    IconButton(onClick = onClear,
+                        modifier = Modifier.size(52.dp)
+                            .background(
+                                MaterialTheme.colorScheme.error
+                                    .copy(alpha = 0.10f),
+                                CircleShape
+                            )
+                            .focusRequester(clearFocus)
+                            .focusProperties {
+                                up = tabFocus
+                                if (sidebar != null) {
+                                    if (isRtl) right = sidebar
+                                    else left = sidebar
+                                }
                             }
-                        }
-                        .tvFocusItem("history-clear")
-                        .tvBringIntoViewOnFocus().tvFocusBorder(CircleShape))
+                            .tvFocusItem("history-clear")
+                            .tvBringIntoViewOnFocus()
+                            .tvFocusBorder(CircleShape)) {
+                        Icon(Icons.Default.Delete,
+                            contentDescription = stringResource(
+                                R.string.history_clear_all),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(24.dp))
+                    }
+                }
             }
         }
         item(key = "history-unfinished-header") {

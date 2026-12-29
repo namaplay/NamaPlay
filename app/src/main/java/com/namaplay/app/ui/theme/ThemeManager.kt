@@ -40,41 +40,51 @@ class ThemeManager(private val context: Context) {
     }
     
     fun loadThemeSettings(): ThemeSettings {
-        val themeModeStr = prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
-        val themeMode = try {
-            ThemeMode.valueOf(themeModeStr)
-        } catch (e: IllegalArgumentException) {
-            ThemeMode.SYSTEM
+        // Every value is read raw from the preference map,
+        // never through a typed getter: getString/getInt
+        // throw ClassCastException when an older/buggy writer
+        // stored the key under another type (the primary/
+        // secondary colours already had this guard for the
+        // old string-based selections; theme mode, style and
+        // the custom/background/surface colours did not, and
+        // this load runs in the first composition — a throw
+        // here is a crash loop no setting can fix). A
+        // wrong-typed or unknown value degrades to that
+        // field's default, per field, so one bad key never
+        // discards the rest of the saved theme.
+        val stored = try {
+            prefs.all
+        } catch (_: Exception) {
+            emptyMap<String, Any?>()
         }
-        
-        // getInt throws for older string-based selections. Read the raw values
-        // so both an old ARGB and an old color name can be normalized in place.
-        val stored = prefs.all
+        val themeMode = ThemeMode.entries.firstOrNull {
+            it.name == stored["theme_mode"]
+        } ?: ThemeMode.SYSTEM
         val (primary, secondary) = normalizeStoredThemeColors(
             stored["primary_color"], stored["secondary_color"]
         ) { primaryArgb, secondaryArgb ->
-            prefs.edit {
-                putInt("primary_color", primaryArgb)
-                putInt("secondary_color", secondaryArgb)
+            try {
+                prefs.edit {
+                    putInt("primary_color", primaryArgb)
+                    putInt("secondary_color", secondaryArgb)
+                }
+            } catch (_: Exception) {
+                // The normalized colours still apply this run.
             }
         }
         return ThemeSettings(
             themeMode = themeMode,
             primaryColor = primary,
             secondaryColor = secondary,
-            style = VisualStyle.fromStored(prefs.getString("visual_style", null)),
-            customPrimaryColor = storedCustomColor("custom_primary_color"),
-            customSecondaryColor = storedCustomColor("custom_secondary_color"),
-            backgroundColor = storedCustomColor("background_color"),
-            customBackgroundColor = storedCustomColor("custom_background_color"),
-            surfaceColor = storedCustomColor("surface_color"),
-            customSurfaceColor = storedCustomColor("custom_surface_color")
+            style = VisualStyle.fromStored(stored["visual_style"] as? String),
+            customPrimaryColor = storedOptionalThemeColor(stored["custom_primary_color"]),
+            customSecondaryColor = storedOptionalThemeColor(stored["custom_secondary_color"]),
+            backgroundColor = storedOptionalThemeColor(stored["background_color"]),
+            customBackgroundColor = storedOptionalThemeColor(stored["custom_background_color"]),
+            surfaceColor = storedOptionalThemeColor(stored["surface_color"]),
+            customSurfaceColor = storedOptionalThemeColor(stored["custom_surface_color"])
         )
     }
-
-    /** A custom picker colour is stored as a raw ARGB int; absent means "no custom colour". */
-    private fun storedCustomColor(key: String): Color? =
-        if (prefs.contains(key)) supportedThemeColor(Color(prefs.getInt(key, 0))) else null
 }
 
 @Composable

@@ -11,8 +11,12 @@ import kotlinx.serialization.encoding.Encoder
 @Serializable
 data class FontSettings(
     // Keep the original property so existing font_settings.json selections migrate intact.
-    val fontType: FontType = FontType.DEFAULT,
-    val englishFontType: EnglishFontType = EnglishFontType.DEFAULT,
+    // Fresh-install defaults: Vazirmatn (Persian) + Inter (English).
+    // A saved file/backup carrying an explicit choice — including
+    // DEFAULT (system font) — decodes exactly as saved; only an
+    // absent file (or absent field) lands on these defaults.
+    val fontType: FontType = FontType.VAZIRMATN,
+    val englishFontType: EnglishFontType = EnglishFontType.INTER,
     /**
      * Round 59, item 7 — user-picked app font (text) colour as an
      * opaque ARGB Int (e.g. 0xFFFFD700 stored as its signed Int), or

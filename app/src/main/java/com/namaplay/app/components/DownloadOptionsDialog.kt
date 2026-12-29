@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,12 +23,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.namaplay.app.R
 import com.namaplay.app.data.model.Source
+import com.namaplay.app.data.model.isTrailerQuality
 import com.namaplay.app.downloads.DownloadCatalogueRef
 import com.namaplay.app.downloads.DownloadItem
 import com.namaplay.app.downloads.DownloadManager
@@ -36,11 +42,21 @@ import com.namaplay.app.downloads.downloadQualityLabel
 import com.namaplay.app.downloads.refreshSourceBeforeDownload
 import kotlinx.coroutines.launch
 import com.namaplay.app.utils.CacheUtils
+import com.namaplay.app.utils.formatLocalizedSizeText
+import com.namaplay.app.utils.joinBidiMetadataSegments
 import com.namaplay.app.utils.DownloadUtils
+import com.namaplay.app.utils.ExternalDownloadManager
+import com.namaplay.app.utils.ExternalDownloadManagers
 import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.utils.appendSourceFormat
 import com.namaplay.app.utils.formatSourceQualityLabel
 import com.namaplay.app.utils.rememberExactSourceSize
 import com.namaplay.app.utils.shouldProbeExactSize
+import com.namaplay.app.utils.formatDurationText
+import com.namaplay.app.utils.localizeTitleDigits
+import com.namaplay.app.utils.formatProbedDurationMs
+import com.namaplay.app.utils.rememberSourceDurationMs
+import com.namaplay.app.utils.rememberTeaserVideoDimensions
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.ui.theme.DialogShape
 import com.namaplay.app.ui.theme.LocalVisualStyle
@@ -71,6 +87,11 @@ fun SourceDownloadOptions(
     // Round 122: true when [source] is one episode's link, so
     // its approximate per-quality size refines to exact here.
     episodeContext: Boolean = false,
+    // The duration already resolved by the caller (catalogue,
+    // history or probe — «1h 27m» shape), shown beside the
+    // size. Null probes this exact link's container instead;
+    // failure shows no duration.
+    knownDurationText: String? = null,
     title: String,
     posterUrl: String?,
     // Round 100 (addition): catalogue identity from the movie /
@@ -123,12 +144,16 @@ fun SourceDownloadOptions(
                     if (downloadQualityLabel(existing.quality) == null) {
                         stringResource(
                             R.string.downloads_duplicate_message_no_quality,
-                            existing.title, statusText
+                            existing.title.localizeTitleDigits(
+                                LanguageUtils.getSavedLanguage(context)
+                            ), statusText
                         )
                     } else {
                         stringResource(
                             R.string.downloads_duplicate_message,
-                            existing.title,
+                            existing.title.localizeTitleDigits(
+                                LanguageUtils.getSavedLanguage(context)
+                            ),
                             downloadQualityLabel(existing.quality) ?: "",
                             statusText
                         )
@@ -161,14 +186,45 @@ fun SourceDownloadOptions(
     // approximate per-quality size/range (≈, never hidden
     // while probing or on failure).
     val language = LanguageUtils.getSavedLanguage(context)
-    val exactSize = rememberExactSourceSize(
-        source, shouldProbeExactSize(source, episodeContext)
+    // Duration beside the size, like the link rows: the
+    // caller's resolved value when it has one, else this
+    // link's own probed container duration. Its Range answer
+    // also records the exact total, hence refreshKey below.
+    val probedDurationMs = rememberSourceDurationMs(
+        source, enabled = knownDurationText == null,
+        // A teaser's extensionless/signed link is sniffed
+        // like on its card, or the dialog shows no duration.
+        allowUnknownFormat = isTrailerQuality(source.quality)
     )
-    val sizeText = CacheUtils.formatSourceSize(source, language, exactSize)
-    val qualityText = formatSourceQualityLabel(source, language)
-        .takeIf { it.isNotBlank() }
-    val detailText = listOfNotNull(qualityText, sizeText)
-        .joinToString(" · ").takeIf { it.isNotBlank() }
+    val exactSize = rememberExactSourceSize(
+        source, shouldProbeExactSize(source, episodeContext),
+        refreshKey = probedDurationMs
+    )
+    // A numberless teaser's real quality from its file
+    // header (bounded/cached probe); null keeps the label
+    // exactly as before.
+    val teaserDimensions = rememberTeaserVideoDimensions(source)
+    val sizeText = formatLocalizedSizeText(
+        CacheUtils.formatSourceSize(source, language, exactSize),
+        language
+    )
+    val durationText = (knownDurationText
+        ?: formatProbedDurationMs(probedDurationMs))
+        ?.let { formatDurationText(it, language) }
+    // Quality/type plus the real container format
+    // («۷۲۰ · MKV · ۱ ساعت و ۵۵ دقیقه · ≈۶۲۷ مگابایت»); an unlabelled link
+    // names just its format beside the duration and size.
+    val qualityText = appendSourceFormat(
+        formatSourceQualityLabel(
+            source, language, teaserDimensions
+        ), source, language
+    ).takeIf { it.isNotBlank() }
+    // Bidi-isolated segments, as on the episode rows: the
+    // Latin format must not scramble quality/duration/size
+    // order in the FA dialog (or vice versa in EN).
+    val detailText = joinBidiMetadataSegments(
+        listOf(qualityText, durationText, sizeText)
+    ).takeIf { it.isNotBlank() }
     DownloadOptionsDialog(
         onDismiss = onDismiss,
         busy = refreshing,
@@ -238,6 +294,17 @@ fun SourceDownloadOptions(
                 DownloadUtils.openWithADM(context, fresh.url)
                 onDismiss()
             }
+        },
+        // Round 127, item 2: Gopeed / AB Download Manager beside
+        // ADM, always shown like ADM; tapping an absent one
+        // toasts app_not_installed (openWithDownloadManager).
+        onDownloadWithManager = { manager ->
+            withFreshSource { fresh ->
+                DownloadUtils.openWithDownloadManager(
+                    context, manager, fresh.url
+                )
+                onDismiss()
+            }
         }
     )
 }
@@ -252,6 +319,11 @@ fun DownloadOptionsDialog(
     onCopyLink: () -> Unit,
     onDownloadWithBrowser: () -> Unit,
     onDownloadWithADM: () -> Unit,
+    // Round 127, item 2: external managers beside ADM, always
+    // shown like ADM (absent tap = app_not_installed toast).
+    downloadManagers: List<ExternalDownloadManager> =
+        ExternalDownloadManagers.offered(),
+    onDownloadWithManager: (ExternalDownloadManager) -> Unit = {},
     // Round 106: true while the chosen link is being refreshed;
     // actions and dismissal wait so no tap can consume the stale
     // link or strand the refresh half-done.
@@ -277,38 +349,62 @@ fun DownloadOptionsDialog(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface)
                 }
+                Spacer(Modifier.height(4.dp))
+                // Actions scroll inside the text slot under
+                // the fixed header, cancel fixed below — a
+                // sane structure at any font scale. No
+                // section heading: it repeated the dialog
+                // title verbatim.
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DownloadAction(R.string.download_options_copy_link, onDismiss, onCopyLink,
+                        icon = Icons.Default.ContentCopy, enabled = !busy,
+                        dismissAfterAction = false)
+                    // Round 100: in-app download first, beside
+                    // the existing browser / ADM options (never
+                    // replacing them), and the dialog's
+                    // initial TV focus.
+                    DownloadAction(R.string.download_options_in_app, onDismiss,
+                        { if (onDownloadInApp()) onDismiss() },
+                        icon = Icons.Default.Download,
+                        modifier = Modifier.tvDialogInitialFocus(),
+                        enabled = !busy,
+                        dismissAfterAction = false)
+                    DownloadAction(R.string.download_options_browser, onDismiss, onDownloadWithBrowser,
+                        icon = Icons.Default.Public, enabled = !busy,
+                        dismissAfterAction = false)
+                    DownloadAction(R.string.download_options_adm, onDismiss, onDownloadWithADM,
+                        icon = Icons.Default.Download, enabled = !busy,
+                        dismissAfterAction = false)
+                    downloadManagers.forEach { manager ->
+                        DownloadAction(
+                            when (manager) {
+                                ExternalDownloadManager.GOPEED ->
+                                    R.string.download_options_gopeed
+                                ExternalDownloadManager.AB_DOWNLOAD_MANAGER ->
+                                    R.string.download_options_abdm
+                            },
+                            onDismiss,
+                            { onDownloadWithManager(manager) },
+                            icon = Icons.Default.Download,
+                            enabled = !busy,
+                            dismissAfterAction = false
+                        )
+                    }
+                }
             }
         },
+        // Cancel fixed below the scroll, always reachable.
         confirmButton = {
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DownloadAction(R.string.download_options_copy_link, onDismiss, onCopyLink,
-                    icon = Icons.Default.ContentCopy, enabled = !busy,
-                    dismissAfterAction = false)
-                SectionHeading(stringResource(R.string.movie_download_options),
-                    Icons.Default.Download)
-                // Round 100: in-app download first, beside the
-                // existing browser / ADM options (never replacing
-                // them), and the dialog's initial TV focus.
-                DownloadAction(R.string.download_options_in_app, onDismiss,
-                    { if (onDownloadInApp()) onDismiss() },
-                    icon = Icons.Default.Download,
-                    modifier = Modifier.tvDialogInitialFocus(),
-                    enabled = !busy,
-                    dismissAfterAction = false)
-                DownloadAction(R.string.download_options_browser, onDismiss, onDownloadWithBrowser,
-                    icon = Icons.Default.Public, enabled = !busy,
-                    dismissAfterAction = false)
-                DownloadAction(R.string.download_options_adm, onDismiss, onDownloadWithADM,
-                    icon = Icons.Default.Download, enabled = !busy,
-                    dismissAfterAction = false)
-                TextButton(onClick = onDismiss, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().tvFocusBorder(PillShape)) {
-                    Text(stringResource(R.string.cancel))
-                }
+            TextButton(onClick = onDismiss, enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .tvFocusBorder(PillShape)) {
+                Text(stringResource(R.string.cancel))
             }
         },
         // Round 48, item 2 — no explicit fill, exactly like the movie
@@ -338,11 +434,19 @@ private fun DownloadAction(label: Int, onDismiss: () -> Unit, onAction: () -> Un
     // exactly as before. (With a picked card colour, glassFill follows
     // the tinted surface — round 48 item 3.)
     val glass = LocalVisualStyle.current != VisualStyle.DEFAULT
+    // Every action exactly the same height, whatever its
+    // label length; the height grows with the font scale
+    // so a short label that never auto-fits down is not
+    // clipped by a fixed 52dp at large font scales.
+    val fontScale = LocalDensity.current.fontScale
+    val actionHeight = (36f * fontScale).dp
+        .coerceAtLeast(52.dp)
     Button(
         onClick = { onAction(); if (dismissAfterAction) onDismiss() },
         enabled = enabled,
         interactionSource = interaction,
-        modifier = modifier.fillMaxWidth().settingsFocusBorder(focused, LargeCardShape)
+        modifier = modifier.fillMaxWidth().height(actionHeight)
+            .settingsFocusBorder(focused, LargeCardShape)
             .glassBorder(LargeCardShape),
         shape = LargeCardShape,
         colors = ButtonDefaults.buttonColors(
@@ -362,6 +466,35 @@ private fun DownloadAction(label: Int, onDismiss: () -> Unit, onAction: () -> Un
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(stringResource(label))
+        // Single line, auto-fit: a long label («دانلود در
+        // AB Download Manager») shrinks instead of wrapping
+        // into a taller button. The fit resets whenever the
+        // label, its resolved text (language), the font
+        // scale or the available width changes — a size
+        // shrunk for one label/language/width never sticks
+        // to the next.
+        val labelText = stringResource(label)
+        val language = LanguageUtils.getSavedLanguage(
+            LocalContext.current
+        )
+        val screenWidthDp =
+            LocalConfiguration.current.screenWidthDp
+        var fontSize by remember(
+            label, labelText, language, fontScale, screenWidthDp
+        ) { mutableStateOf(16.sp) }
+        Text(
+            labelText,
+            fontSize = fontSize,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (result.hasVisualOverflow &&
+                    fontSize > 11.sp
+                ) {
+                    fontSize = (fontSize.value - 1f).sp
+                }
+            }
+        )
     }
 }

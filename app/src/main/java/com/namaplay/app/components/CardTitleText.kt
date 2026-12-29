@@ -2,7 +2,7 @@ package com.namaplay.app.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
@@ -51,11 +52,19 @@ import androidx.compose.ui.unit.sp
  * cursive script) and font padding is off so the reserved
  * two-line height is the real text height.
  *
- * Item 6: titles show up to two lines, then ellipsis. Callers with
- * a uniform info area wrap this in [CardTitleReserve], which keeps
- * the fixed two-line reserve (year/country stay pinned) while the
- * text itself measures unbounded, so the reserve can never squeeze
- * the title back to one line.
+ * Item 6: titles show up to [maxLines] lines, then ellipsis.
+ * Row-aligned callers (poster grid/Home/Similar/Bookmarks/
+ * search, Continue Watching, Live TV channel cards) pass
+ * [CARD_TITLE_LINES] — two lines again (Jason, round 130
+ * follow-up): year/country moved to a small line ABOVE the
+ * poster (his Similar Titles screenshot), so below the poster
+ * only the title remains and it gets its full two-line slot.
+ * Full-width list rows keep two lines (not row-aligned).
+ * Row callers wrap this in [CardTitleReserve], which keeps a
+ * fixed compact two-line slot
+ * (whatever follows stays pinned at the same Y in the row)
+ * while the text itself measures unbounded, so the slot can never
+ * squeeze the title back to one line.
  */
 
 /**
@@ -101,61 +110,63 @@ fun normalizeCardTitle(text: String): String = text
 
 
 /**
- * Compact card geometry (grid and list alike).
+ * Round 129/130 — compact uniform card slots (row-aligned
+ * surfaces).
  *
- * The typography lineHeight is the baseline-to-baseline distance
- * and stays exactly as designed (20sp on a 14sp bodyMedium) — it
- * is what makes the card read as a standard compact card. What
- * round 125 got wrong was inflating that distance itself to
- * 1.9 x fontSize on every line: the two title lines drifted far
- * apart, a one-line title left a huge empty second line, and the
- * year row grew too, so the whole info area ballooned.
- *
- * The actual large-font fault was narrower: the bundled fonts'
- * natural glyph line (ascent + descent) is taller than the
- * typography lineHeight — up to 1.611 x fontSize for Gandom,
- * 1.562 x for Vazirmatn/Sahel/Samim, 1.5 x for Poppins, less for
- * the other English families — so at large/extra-large font
- * sizes the first line's ascenders and the last line's
- * descenders drew past the measured two-line box and into the
- * row below. That overflow exists once per title, not once per
- * line: a two-line title needs first-line ascent + one
- * baseline distance + last-line descent, i.e.
- * lineHeight + max(lineHeight, 1.62 x fontSize). The 1.62 factor
- * is the tallest bundled family's natural line rounded up, the
- * same in fa and en, so every card keeps one uniform height at
- * any font scale and no glyph reaches the row below.
+ * Round 128 removed the reserved second title line, so a two-line
+ * title made its card taller and pushed the year/country (or the
+ * resume pill / category chip) below its neighbours' — Jason's
+ * grid/Home/Live TV screenshots. Every row-aligned card now
+ * reserves the same compact slot: exactly [CARD_TITLE_LINES]
+ * lines at the card's compact line height (at most 1.28 x
+ * fontSize since round 130, see compactCardLineHeightSp in
+ * CompactPosterCard.kt), no extra padding and no glyph
+ * allowance. That is what keeps this from recreating round 125,
+ * which stretched every line to 1.9 x fontSize (53.2sp title
+ * reserve at fontScale 1.0): the title slot is 2 x 17.92 =
+ * 35.84dp for the 14sp grid title, and
+ * the bundled fonts' glyph
+ * overflow past the measured line box (natural line up to
+ * ~1.61 x fontSize) is absorbed by the gaps around the slot.
+ * Same formula fa and en and at every font-size slider step,
+ * because the slot derives from the style's sp line height
+ * through LocalDensity.
  */
-internal const val CARD_GLYPH_LINE_FACTOR = 1.62f
 
-/** Two-line title reserve height, in the same unit as the inputs. */
-internal fun cardTitleReserveHeight(fontSize: Float, lineHeight: Float): Float =
-    lineHeight + maxOf(lineHeight, fontSize * CARD_GLYPH_LINE_FACTOR)
+/** Lines in the uniform title/name slot on row-aligned cards. */
+internal const val CARD_TITLE_LINES = 1
 
-/** One meta line (year/country) height: its natural glyph line. */
-internal fun cardMetaLineHeight(fontSize: Float, lineHeight: Float): Float =
-    maxOf(lineHeight, fontSize * CARD_GLYPH_LINE_FACTOR)
+/** Fallback line factor when a style carries no lineHeight. */
+internal const val CARD_SLOT_LINE_FACTOR = 1.28f
 
+/**
+ * Fixed slot height for [lines] lines at [lineHeight] (same unit
+ * in and out), plus [interLineGap] between stacked lines (the
+ * poster meta slot's 2dp year->country gap). Pure.
+ */
+internal fun cardTextSlotHeight(
+    lineHeight: Float,
+    lines: Int,
+    interLineGap: Float = 0f
+): Float = lineHeight * lines + interLineGap * (lines - 1).coerceAtLeast(0)
+
+/** [cardTextSlotHeight] for a style, in dp at the current font scale. */
 @Composable
-fun cardTitleReserveHeight(style: TextStyle): Dp {
+fun cardTextSlotHeight(
+    style: TextStyle,
+    lines: Int,
+    interLineGap: Dp = 0.dp
+): Dp {
     val density = LocalDensity.current
-    return with(density) {
-        cardTitleReserveHeight(
-            fontSize = style.fontSize.toDp().value,
-            lineHeight = style.lineHeight.toDp().value
-        ).dp
+    val lineHeightDp = with(density) {
+        when {
+            style.lineHeight.type == TextUnitType.Sp -> style.lineHeight.toDp()
+            style.fontSize.type == TextUnitType.Sp ->
+                (style.fontSize.value * CARD_SLOT_LINE_FACTOR).sp.toDp()
+            else -> 0.dp
+        }
     }
-}
-
-@Composable
-fun cardMetaLineHeight(style: TextStyle): Dp {
-    val density = LocalDensity.current
-    return with(density) {
-        cardMetaLineHeight(
-            fontSize = style.fontSize.toDp().value,
-            lineHeight = style.lineHeight.toDp().value
-        ).dp
-    }
+    return lineHeightDp * lines + interLineGap * (lines - 1).coerceAtLeast(0)
 }
 
 /**
@@ -176,10 +187,10 @@ fun CardTitleText(
     val display = normalizeCardTitle(text)
     val direction = titleScriptDirection(display)
     val titleStyle = style.copy(
-        // The typography lineHeight is kept as-is: compact,
+        // The caller's compact lineHeight is kept as-is:
         // standard baseline spacing. Glyph overflow past the
-        // measured box is absorbed once by the reserve height
-        // (see cardTitleReserveHeight), never by stretching
+        // measured box is absorbed by the gaps around the
+        // slot (see cardTextSlotHeight), never by stretching
         // every line.
         textAlign = TextAlign.Start,
         textDirection = when (direction) {
@@ -216,27 +227,48 @@ fun CardTitleText(
 }
 
 /**
- * The uniform two-line title reserve (round 11 geometry, round 78
- * item 6): the box reports the compact two-line reserve height
- * ([cardTitleReserveHeight]: two typography lines plus the
- * one-time glyph-overflow allowance) so every card in a row keeps
- * the same info-area height and the year/country line stays
- * pinned, while the title inside measures with an unbounded
- * height — an exact-height constraint on the Text itself is what
- * squeezed long titles back to one ellipsised line. The title is
- * top-aligned, so a one-line title sits at the top and only the
- * unused second line is empty, exactly as a standard card.
+ * Round 129/130 — a minimum-height text slot on a row-aligned
+ * card: the box reports at least [slotHeight]
+ * ([cardTextSlotHeight]: compact line height x lines, no extra
+ * padding) so every card in a row keeps the same info-area
+ * height and whatever follows (meta, resume pill, category
+ * chip) stays pinned at the same Y, while the content inside
+ * measures with an unbounded height — an exact-height
+ * constraint on the Text itself is what squeezed long titles
+ * back to one ellipsised line (round 78). Round 130: minimum,
+ * not exact, so content that legitimately needs more room
+ * (the meta's wrapped country line) grows its own card instead
+ * of painting over the next row, and no card reserves that
+ * second line unused. Content is top-aligned, so a one-line
+ * title sits at the top and only the unused second line is
+ * empty, exactly as a standard card. [contentAlignment]
+ * centres the Live TV category pill horizontally in its slot.
  */
+@Composable
+fun CardTextSlot(
+    slotHeight: Dp,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: @Composable (Modifier) -> Unit
+) {
+    Box(
+        modifier.fillMaxWidth().heightIn(min = slotHeight),
+        contentAlignment = contentAlignment
+    ) {
+        // Unbounded height only: width stays the content's own
+        // (titles fill it themselves; the category pill wraps).
+        content(
+            Modifier.wrapContentHeight(align = Alignment.Top, unbounded = true)
+        )
+    }
+}
+
+/** The uniform two-line title slot: [CardTextSlot] for titles. */
 @Composable
 fun CardTitleReserve(
     reserveHeight: Dp,
     modifier: Modifier = Modifier,
     title: @Composable (Modifier) -> Unit
 ) {
-    Box(modifier.fillMaxWidth().height(reserveHeight)) {
-        title(
-            Modifier.fillMaxWidth()
-                .wrapContentHeight(align = Alignment.Top, unbounded = true)
-        )
-    }
+    CardTextSlot(slotHeight = reserveHeight, modifier = modifier, content = title)
 }

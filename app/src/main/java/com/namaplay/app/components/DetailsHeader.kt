@@ -1,11 +1,13 @@
 package com.namaplay.app.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,9 +21,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -29,8 +40,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
+import coil.size.Scale
+import com.namaplay.app.ui.theme.NamaMotion
 import com.namaplay.app.ui.theme.chromePillColor
+import com.namaplay.app.ui.theme.detailCoverScrim
 import com.namaplay.app.ui.theme.glassChrome
+import com.namaplay.app.utils.DeviceUtils
 
 /**
  * Modernised details header pieces, shared by the movie and
@@ -77,13 +94,21 @@ fun Modifier.detailsGlassDisc(): Modifier = this
  */
 enum class DetailsMetaKind { Country, Year, SeasonsOrDuration, Rating }
 
-/** One fact in the meta rows: optional icon + one text. */
+/**
+ * One fact in the meta rows: optional icon + one text.
+ * Round 132: the rating fact is the catalogue IMDb rating
+ * only («9.1/10») — voter counts and the Rotten Tomatoes
+ * percentage are gone (Jason's order) — drawn with the small
+ * yellow IMDb badge beside the number, never as name text.
+ * [isRating] marks that row so it draws no leading icon slot.
+ */
 data class DetailsMetaSegmentData(
     val kind: DetailsMetaKind,
     val text: String,
     val icon: ImageVector? = null,
     val iconTint: Color? = null,
-    val emphasized: Boolean = false
+    val emphasized: Boolean = false,
+    val isRating: Boolean = false
 )
 
 /**
@@ -118,12 +143,13 @@ internal fun detailsMetaRows(
 }
 
 /**
- * Round 95: with no container behind the facts, the rating
- * star sits straight on the backdrop gradient — the caller's
- * pure yellow reads well on the dark scrim but washes out on
- * the light one, so on a light background it deepens to amber.
+ * Round 95: with no container behind the facts, a meta icon
+ * sits straight on the backdrop gradient — a caller's pure
+ * yellow reads well on the dark scrim but washes out on the
+ * light one, so on a light background it deepens to amber.
  * Every other tint (the accent icons, already contrast-checked
- * by the theme) passes through unchanged.
+ * by the theme) passes through unchanged. (Round 130 removed
+ * the rating row's star; this still guards any yellow icon.)
  */
 internal fun detailsMetaIconTint(
     iconTint: Color?,
@@ -205,38 +231,252 @@ private fun DetailsMetaCell(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier.widthIn(min = DetailsMetaIconSlotWidth),
-            contentAlignment = Alignment.Center
-        ) {
-            when {
-                flagContent != null -> flagContent()
-                segment?.icon != null -> Icon(
-                    imageVector = segment.icon,
-                    contentDescription = null,
-                    tint = detailsMetaIconTint(
-                        segment.iconTint, scheme.background, scheme.primary
-                    ),
-                    modifier = Modifier.size(16.dp)
-                )
+        // Round 130 alignment: the rating row draws NO empty
+        // leading slot — the IMDb badge starts at the same
+        // leading edge as the flag/icons of the rows above,
+        // instead of being indented into the text column.
+        // No star either: the badge itself marks the rating.
+        if (segment?.isRating != true) {
+            Box(
+                modifier = Modifier.widthIn(min = DetailsMetaIconSlotWidth),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    flagContent != null -> flagContent()
+                    segment?.icon != null -> Icon(
+                        imageVector = segment.icon,
+                        contentDescription = null,
+                        tint = detailsMetaIconTint(
+                            segment.iconTint, scheme.background,
+                            scheme.primary
+                        ),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
         if (segment != null) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = detailsMetaDisplayText(segment.text, false, segment.kind),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    letterSpacing = 0.sp,
-                    lineHeight = 16.sp
-                ),
-                fontWeight = if (segment.emphasized) FontWeight.Bold
-                    else FontWeight.SemiBold,
-                color = if (segment.emphasized) scheme.onSurface
-                    else scheme.onSurface.copy(alpha = 0.92f),
-                maxLines = detailsMetaMaxLines(segment.kind),
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+            if (!segment.isRating) {
+                Spacer(Modifier.width(8.dp))
+            }
+            val textStyle = MaterialTheme.typography.labelMedium.copy(
+                letterSpacing = 0.sp,
+                lineHeight = 16.sp
             )
+            val textWeight = if (segment.emphasized) FontWeight.Bold
+                else FontWeight.SemiBold
+            val textColor = if (segment.emphasized) scheme.onSurface
+                else scheme.onSurface.copy(alpha = 0.92f)
+            if (segment.isRating) {
+                // Round 132: small IMDb badge + catalogue
+                // rating only, one line, mirrored in fa.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ImdbBadge()
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = segment.text,
+                        style = textStyle,
+                        fontWeight = textWeight,
+                        color = textColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Text(
+                    text = detailsMetaDisplayText(
+                        segment.text, false, segment.kind),
+                    style = textStyle,
+                    fontWeight = textWeight,
+                    color = textColor,
+                    maxLines = detailsMetaMaxLines(segment.kind),
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
+    }
+}
+
+/**
+ * The IMDb badge, drawn locally (no external asset): the
+ * familiar yellow rounded rectangle with black «IMDb» —
+ * readable at header size in fa and en alike (the badge
+ * itself never localises, like the real logo). Round 132:
+ * smaller (9sp, tighter padding) at Jason's order.
+ */
+@Composable
+fun ImdbBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .background(Color(0xFFF5C518), RoundedCornerShape(3.dp))
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+            .clearAndSetSemantics { contentDescription = "IMDb" },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "IMDb",
+            color = Color.Black,
+            fontSize = 9.sp,
+            lineHeight = 10.sp,
+            letterSpacing = 0.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+/**
+ * Backdrop artwork strength: faded enough that the title/meta
+ * over the [detailCoverScrim] gradient stay readable, while
+ * the poster/cover still reads as the header artwork. (Was
+ * 0.85 — too strong at the old full-width height.)
+ */
+internal const val DetailsBackdropAlpha = 0.85f
+
+/**
+ * Portrait-phone header height as a multiple of the screen
+ * width. Was 1.5 (the poster's own 2:3 ratio at full width —
+ * a ~540dp header on a 360dp phone, far too big). Round 136:
+ * at 1.05 the poster is drawn [ContentScale.Crop] anchored
+ * to the top, filling the full width with no black side
+ * bands (Fit pillarboxed it — Jason's screenshot); the only
+ * crop is the bottom strip behind the scrim/title/foreground
+ * poster, and heads at the top stay whole.
+ */
+internal const val DetailsBackdropPosterHeightRatio = 1.05f
+
+/** Wide (tablet/TV/landscape) header height, unchanged from before. */
+internal val DetailsBackdropWideHeight: Dp = 300.dp
+
+/** Smallest-width threshold at/above which a device is a tablet. */
+internal const val DetailsBackdropTabletMinSmallestWidthDp = 600
+
+/**
+ * Which artwork the details backdrop draws and how tall the
+ * header box is. [usesCover] is true only on wide screens
+ * (tablet/TV/landscape) when a horizontal cover exists.
+ */
+data class DetailsBackdropSpec(
+    val imageUrl: String,
+    val height: Dp,
+    val usesCover: Boolean
+)
+
+/**
+ * Backdrop choice, shared by movie and series so the two can
+ * never drift:
+ * - portrait phone: the POSTER, header height = width x 1.05,
+ *   drawn full-width [ContentScale.Crop] anchored top (round
+ *   136 — Fit left black side bands). Cover only if no poster.
+ * - tablet/TV (and landscape): the horizontal COVER when
+ *   available, at the existing wide header height; poster
+ *   only when there is no cover, Crop centred so no bands
+ *   appear at any aspect ratio.
+ */
+internal fun detailsBackdropSpec(
+    posterUrl: String,
+    coverUrl: String,
+    screenWidthDp: Int,
+    screenHeightDp: Int,
+    smallestScreenWidthDp: Int,
+    isTv: Boolean
+): DetailsBackdropSpec {
+    val smallestWidth = smallestScreenWidthDp.takeIf { it > 0 }
+        ?: minOf(screenWidthDp, screenHeightDp)
+    val portraitPhone = !isTv &&
+        smallestWidth < DetailsBackdropTabletMinSmallestWidthDp &&
+        screenHeightDp > screenWidthDp
+    return if (portraitPhone) {
+        DetailsBackdropSpec(
+            imageUrl = posterUrl.ifBlank { coverUrl },
+            height = (screenWidthDp *
+                DetailsBackdropPosterHeightRatio).dp,
+            usesCover = false
+        )
+    } else {
+        DetailsBackdropSpec(
+            imageUrl = coverUrl.ifBlank { posterUrl },
+            height = DetailsBackdropWideHeight,
+            usesCover = coverUrl.isNotBlank()
+        )
+    }
+}
+
+/** [detailsBackdropSpec] for the current device/configuration. */
+@Composable
+fun currentDetailsBackdropSpec(
+    posterUrl: String,
+    coverUrl: String
+): DetailsBackdropSpec {
+    val config = LocalConfiguration.current
+    return detailsBackdropSpec(
+        posterUrl = posterUrl,
+        coverUrl = coverUrl,
+        screenWidthDp = config.screenWidthDp,
+        screenHeightDp = config.screenHeightDp,
+        smallestScreenWidthDp = config.smallestScreenWidthDp,
+        isTv = DeviceUtils.isTv(LocalContext.current)
+    )
+}
+
+/**
+ * The details backdrop, shared by movie and series: the
+ * artwork chosen by [detailsBackdropSpec], filling the whole
+ * header box — [ContentScale.Crop] at draw time and
+ * [Scale.FILL] at decode time, at [DetailsBackdropAlpha],
+ * with the [detailCoverScrim] gradient (down to the page
+ * background) over it for title/meta legibility. Portrait
+ * phone anchors to the top so heads stay whole and only the
+ * scrim-covered bottom crops; wide screens centre the cover.
+ * No black bands at any aspect ratio (round 136).
+ * Callers size the header box to [DetailsBackdropSpec.height].
+ */
+@Composable
+fun DetailsBackdrop(
+    spec: DetailsBackdropSpec,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    // Opaque ambient fill (glass surfaces are translucent, so
+    // composite over the page background): a soft vertical
+    // wash from surfaceVariant down to the page background,
+    // which the scrim then fades into seamlessly.
+    val ambient = Brush.verticalGradient(
+        listOf(
+            scheme.surfaceVariant.compositeOver(scheme.background),
+            scheme.background
+        )
+    )
+    Box(modifier = modifier.background(ambient)) {
+        val density = LocalDensity.current
+        val widthPx = with(density) {
+            LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+        }
+        val heightPx = with(density) { spec.height.roundToPx() }
+        Image(
+            painter = rememberAsyncImagePainter(
+                ImageRequest.Builder(LocalContext.current)
+                    .data(spec.imageUrl)
+                    .size(widthPx, heightPx)
+                    .scale(Scale.FILL) // decode to fill, no bands
+                    .crossfade(NamaMotion.Fast)
+                    .build()
+            ),
+            contentDescription = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(DetailsBackdropAlpha),
+            alignment = if (spec.usesCover) Alignment.Center
+                else Alignment.TopCenter,
+            contentScale = ContentScale.Crop
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(detailCoverScrim())
+        )
     }
 }

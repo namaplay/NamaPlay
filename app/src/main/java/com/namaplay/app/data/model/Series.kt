@@ -7,21 +7,17 @@ data class Series(
     val id: Int,
     val type: String,
     val title: String,
-    val description: String,
-    val year: Int,
-    val imdb: Double,
-    val rating: Double,
+    // Non-identity defaults, as Movie/FavoriteItem.
+    val description: String = "",
+    val year: Int = 0,
+    val imdb: Double = 0.0,
+    val rating: Double = 0.0,
     /** Season count in Persian, e.g. "1 فصل" — NOT a runtime (see DurationFormat). */
-    val duration: String?,
-    val image: String,
-    val cover: String,
-    val genres: List<Genre>,
-    val country: List<Country>,
-    // Verified 2026-12-06 against live responses from the app's own API
-    // (https://server-hi-speed-iran.info): no vote-count field exists in any
-    // endpoint (rating/imdb only), so this is 0 and hidden in the UI; parsed
-    // from votes/vote_count/imdbVotes if the API ever sends one.
-    val votes: Int = 0,
+    val duration: String? = null,
+    val image: String = "",
+    val cover: String = "",
+    val genres: List<Genre> = emptyList(),
+    val country: List<Country> = emptyList(),
     // Persian title parsed from the description's "نام پارسی:" line
     // (see parseFaTitle); null when the API does not supply one.
     val faTitle: String? = null
@@ -42,7 +38,6 @@ data class Series(
             genres = genres,
             sources = emptyList(), // Series don't have sources in this model
             country = country,
-            votes = votes,
             faTitle = faTitle
         )
     }

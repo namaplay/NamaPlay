@@ -38,6 +38,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.namaplay.app.screens.AppLockGate
+import com.namaplay.app.utils.formatPercentText
 import com.namaplay.app.utils.formatPlaybackSpeed
 import com.namaplay.app.utils.AppLock
 import com.namaplay.app.utils.AppLockKeyAction
@@ -204,8 +205,22 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.C
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import com.namaplay.app.utils.BUFFERING_WATCHDOG_TIMEOUT_MS
+import com.namaplay.app.utils.RETRY_WATCHDOG_TIMEOUT_MS
+import com.namaplay.app.utils.bufferingProgressed
+import com.namaplay.app.utils.bufferingWatchdogExpired
+import com.namaplay.app.utils.isAdaptiveStream
+import com.namaplay.app.utils.qualityCapMaxHeight
+import com.namaplay.app.utils.repeatModeFor
+import com.namaplay.app.utils.sortDecodersSoftwareFirst
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -226,6 +241,7 @@ import com.namaplay.app.utils.formatQuality
 import com.namaplay.app.utils.isMeaningful
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.localizeDigitsPreservingCodeTokens
+import com.namaplay.app.utils.localizeTitleDigits
 import com.namaplay.app.utils.takeIfMeaningful
 import com.namaplay.app.utils.rememberAppFontSize
 import com.namaplay.app.ui.theme.FontManager
@@ -361,6 +377,7 @@ class VideoPlayerActivity : FragmentActivity() {
         // Round 69, item 3: production countries for the Continue
         // Watching card (encodePlaybackCountries format).
         const val EXTRA_COUNTRIES = "content_countries"
+        const val EXTRA_YEAR = "content_year"
         // Round 103: playing a downloaded file passes ONLY the
         // download id + the resume position stored on its record.
         // No catalogue ids / history URL travel with it, so
@@ -395,7 +412,7 @@ class VideoPlayerActivity : FragmentActivity() {
             context: Context, videoUrl: String, sourceType: String? = null,
             movieId: Int? = null, title: String? = null, image: String? = null,
             quality: String? = null, faTitle: String? = null,
-            countries: List<Country> = emptyList()
+            countries: List<Country> = emptyList(), year: Int = 0
         ) {
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
                 putExtra(EXTRA_VIDEO_URL, videoUrl)
@@ -407,6 +424,7 @@ class VideoPlayerActivity : FragmentActivity() {
                 putExtra(EXTRA_QUALITY, quality)
                 if (countries.isNotEmpty())
                     putExtra(EXTRA_COUNTRIES, encodePlaybackCountries(countries))
+                if (year > 0) putExtra(EXTRA_YEAR, year)
             }
             context.startActivity(intent)
         }
@@ -444,7 +462,7 @@ class VideoPlayerActivity : FragmentActivity() {
             sourceType: String? = null, seriesTitle: String? = null, seasonTitle: String? = null,
             episodeTitle: String? = null, image: String? = null, quality: String? = null,
             seriesFaTitle: String? = null,
-            countries: List<Country> = emptyList(),
+            countries: List<Country> = emptyList(), year: Int = 0,
             carryover: PlayerSessionCarryover? = null
         ) {
             val intent = Intent(context, VideoPlayerActivity::class.java).apply {
@@ -461,6 +479,7 @@ class VideoPlayerActivity : FragmentActivity() {
                 putExtra(EXTRA_QUALITY, quality)
                 if (countries.isNotEmpty())
                     putExtra(EXTRA_COUNTRIES, encodePlaybackCountries(countries))
+                if (year > 0) putExtra(EXTRA_YEAR, year)
                 carryover?.let { carry ->
                     putExtra(
                         EXTRA_CARRY_SLEEP_OPTION, carry.sleepOption.name
@@ -513,12 +532,12 @@ class VideoPlayerActivity : FragmentActivity() {
             if (entry.type == "movie") {
                 start(context, entry.url, entry.sourceType, entry.contentId, entry.title,
                     entry.image, entry.quality, faTitle = entry.faTitle,
-                    countries = entry.countries)
+                    countries = entry.countries, year = entry.year)
             } else if (entry.type == "series" && entry.seasonId != null && entry.episodeId != null) {
                 startWithEpisodeInfo(context, entry.url, entry.contentId, entry.seasonId,
                     entry.episodeId, entry.sourceType, entry.title, entry.seasonTitle,
                     entry.episodeTitle, entry.image, entry.quality, seriesFaTitle = entry.faTitle,
-                    countries = entry.countries)
+                    countries = entry.countries, year = entry.year)
             }
         }
     }
@@ -915,7 +934,8 @@ class VideoPlayerActivity : FragmentActivity() {
                 image = intent.getStringExtra(EXTRA_IMAGE).orEmpty(),
                 url = streamUrl, quality = intent.getStringExtra(EXTRA_QUALITY).orEmpty(),
                 sourceType = sourceType,
-                countries = decodePlaybackCountries(intent.getStringExtra(EXTRA_COUNTRIES))
+                countries = decodePlaybackCountries(intent.getStringExtra(EXTRA_COUNTRIES)),
+                year = intent.getIntExtra(EXTRA_YEAR, 0)
             )
             seriesId != null && seasonId != null && episodeId != null -> PlaybackRecord(
                 type = "series", contentId = seriesId!!,
@@ -926,7 +946,8 @@ class VideoPlayerActivity : FragmentActivity() {
                 sourceType = sourceType, seasonId = seasonId,
                 seasonTitle = intent.getStringExtra(EXTRA_SEASON_TITLE),
                 episodeId = episodeId, episodeTitle = intent.getStringExtra(EXTRA_EPISODE_TITLE),
-                countries = decodePlaybackCountries(intent.getStringExtra(EXTRA_COUNTRIES))
+                countries = decodePlaybackCountries(intent.getStringExtra(EXTRA_COUNTRIES)),
+                year = intent.getIntExtra(EXTRA_YEAR, 0)
             )
             else -> null
         }
@@ -1251,7 +1272,8 @@ class VideoPlayerActivity : FragmentActivity() {
         // isInPictureInPictureMode already true) — raising the
         // controls here flashed the full overlay in the small
         // window; only a real backgrounding raises them.
-        if (!isInPictureInPictureMode) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+            !isInPictureInPictureMode) {
             showControlsState.value = true
         }
         swallowedRevealKey = null
@@ -1263,7 +1285,8 @@ class VideoPlayerActivity : FragmentActivity() {
                 // video playing in the small window instead of pausing it.
                 // isInPictureInPictureMode is already true here during a
                 // PiP entry (API 24+, same as minSdk).
-                if (!isInPictureInPictureMode) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+            !isInPictureInPictureMode) {
                     playerForegroundState.value = false
                     exoPlayer?.playWhenReady = false
                 }
@@ -1586,8 +1609,18 @@ fun VideoPlayerScreen(
     var pendingResumeMs by remember(
         playbackEntry?.key, effectiveVideoUrl, downloadResumeMs
     ) {
+        // «ادامه از آخرین موقعیت» off: every internal path
+        // (history, Continue Watching, downloads) starts from
+        // the beginning. History recording is untouched.
+        val resumeEnabled = try {
+            StorageUtils.loadVideoPlayerSettings(context)
+                .resumeFromLastPosition
+        } catch (_: Exception) {
+            true
+        }
         mutableStateOf(
-            downloadResumeMs?.takeIf { it > 0L }
+            if (!resumeEnabled) null
+            else downloadResumeMs?.takeIf { it > 0L }
                 ?: playbackEntry?.let {
                     StorageUtils.playbackFor(context, it.key)
                 }?.takeUnless { it.isFinished }
@@ -1658,7 +1691,19 @@ fun VideoPlayerScreen(
     // Round 29 — the three new player buttons. The PlayerView reference is
     // a plain holder (not Compose state): the screenshot action only reads
     // it on tap, so no recomposition is needed when the view attaches.
-    val playerViewHolder = remember { object { var view: PlayerView? = null } }
+    val playerViewHolder = remember {
+        object {
+            var view: PlayerView? = null
+            // Round 128, item 4: last subtitle styling actually
+            // applied to the PlayerView, so the AndroidView
+            // update block (which runs on every recomposition,
+            // e.g. the 250 ms position poll) does not rebuild
+            // CaptionStyleCompat / re-set sizes on the main
+            // thread for the whole film.
+            var appliedSubtitleSettings: SubtitleSettings? = null
+            var appliedTypeface: android.graphics.Typeface? = null
+        }
+    }
     // Round 30 — orientation toggle state. The toggle must read state
     // that the previous tap actually updated, so the forced orientation
     // is tracked in explicit Compose state, NOT read from
@@ -1753,8 +1798,15 @@ fun VideoPlayerScreen(
     // Round 119: in PiP the full controls never render, whatever
     // raised showControls (pause, error, sleep timer, headset).
     // Leaving PiP restores them via onPictureInPictureModeChanged.
+    // Round 128: while the settings panel is open the
+    // underlying controls (title, play disc, seek bar, bottom
+    // buttons) are hidden outright instead of ghosting around
+    // and through the panel; closing the panel restores them
+    // (onDismiss below sets showControls again). showControls
+    // itself is untouched, so Back/auto-hide semantics stay.
     val controlsInteractive = showControls && !isInPictureInPicture &&
-        (!isTv || playerError == null || isRetrying) && !isLocked
+        (!isTv || playerError == null || isRetrying) && !isLocked &&
+        !showTrackSelectionDialog
 
     // On phones and predictive-back devices too: Back hides first, then exits.
     // Dialogs handle their own Back; the error panel retains its Back action.
@@ -1914,16 +1966,63 @@ fun VideoPlayerScreen(
         return base.buildUpon().setSubtitleConfigurations(listOf(config)).build()
     }
 
+    // Audio delay (ms), shared with the video renderer's
+    // ForwardingRenderer below: the renderer reads it on the
+    // playback thread while the panel edits it on the main
+    // thread, so it lives in an AtomicInteger the
+    // LaunchedEffect further down keeps in sync — a delay
+    // change applies live, without rebuilding the player.
+    val audioDelayMsHolder = remember {
+        AtomicInteger(videoPlayerSettings.audioDelayMs)
+    }
+
+    // Round 128, items 4+12: an adaptive (HLS/DASH) stream is
+    // known from the source type / URL up front, and from a
+    // multi-rendition video group once tracks arrive (covers
+    // extensionless adaptive URLs). The quality cap applies
+    // only to Live TV / adaptive streams — a cap chosen for a
+    // channel no longer constrains a progressive movie or
+    // episode, and the panel hides the cap there (item 12).
+    val adaptiveStream = isLiveTv ||
+        isAdaptiveStream(effectiveVideoUrl, sourceType) ||
+        currentTracks.groups.any {
+            it.type == C.TRACK_TYPE_VIDEO && it.length > 1
+        }
+
+    // Round 128, item 4: one bandwidth meter for the whole
+    // screen. The player is recreated on every channel zap /
+    // source change, and a fresh meter each time made adaptive
+    // selection re-probe from a conservative estimate on every
+    // switch (low start, switch up, rebuffer). The estimate
+    // now survives zaps within this player screen.
+    val bandwidthMeter = remember(context) {
+        DefaultBandwidthMeter.Builder(context).build()
+    }
+
     val exoPlayer = remember(context, effectiveVideoUrl, sourceType, effectiveUserAgent, effectiveReferer) {
         if (mediaItem == null) null else try {
             val selector = DefaultTrackSelector(context)
             trackSelector = selector
-            if (isLiveTv) {
-                // Round 122: no subtitles at all on Live TV —
-                // embedded text tracks never render either.
+            // Adaptive quality cap from the saved setting
+            // (0 = auto), applied at creation so the first
+            // selection already respects it; the
+            // LaunchedEffect below re-applies it live.
+            val capHeight = qualityCapMaxHeight(
+                videoPlayerSettings.adaptiveQualityCapHeight
+            ).takeIf { adaptiveStream }
+            if (isLiveTv || capHeight != null) {
                 selector.setParameters(
-                    selector.buildUponParameters()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    selector.buildUponParameters().apply {
+                        if (isLiveTv) {
+                            // Round 122: no subtitles at all on
+                            // Live TV — embedded text tracks
+                            // never render either.
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        }
+                        if (capHeight != null) {
+                            setMaxVideoSize(Int.MAX_VALUE, capHeight)
+                        }
+                    }
                 )
             }
 
@@ -1941,6 +2040,69 @@ fun VideoPlayerScreen(
             val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(context, httpDataSourceFactory)
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
 
+            // One renderers factory carrying both decoder
+            // choices and the audio delay. Decoder fallback is
+            // always on; preferring software decoders only
+            // reorders the codec selector's list, and because
+            // the factory is fixed when the player is built it
+            // applies from the next playback. The audio delay
+            // wraps ONLY the video renderer: a positive delay
+            // means the sound is heard later, so video frames
+            // are shown earlier by rendering them against a
+            // position shifted forward by the delay. Audio and
+            // text renderers stay untouched, so subtitles keep
+            // following the audio timeline.
+            audioDelayMsHolder.set(videoPlayerSettings.audioDelayMs)
+            val defaultRenderersFactory = DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true)
+                .apply {
+                    if (videoPlayerSettings.preferSoftwareDecoder) {
+                        setMediaCodecSelector {
+                                mimeType,
+                                requiresSecureDecoder,
+                                requiresTunnelingDecoder ->
+                            sortDecodersSoftwareFirst(
+                                MediaCodecSelector.DEFAULT.getDecoderInfos(
+                                    mimeType,
+                                    requiresSecureDecoder,
+                                    requiresTunnelingDecoder
+                                )
+                            ) { it.softwareOnly }
+                        }
+                    }
+                }
+            val renderersFactory = RenderersFactory {
+                    eventHandler,
+                    videoRendererEventListener,
+                    audioRendererEventListener,
+                    textRendererOutput,
+                    metadataRendererOutput ->
+                defaultRenderersFactory.createRenderers(
+                    eventHandler,
+                    videoRendererEventListener,
+                    audioRendererEventListener,
+                    textRendererOutput,
+                    metadataRendererOutput
+                ).map { renderer ->
+                    if (renderer.trackType == C.TRACK_TYPE_VIDEO) {
+                        object : ForwardingRenderer(renderer) {
+                            override fun render(
+                                positionUs: Long,
+                                elapsedRealtimeUs: Long
+                            ) {
+                                super.render(
+                                    positionUs +
+                                        audioDelayMsHolder.get() * 1000L,
+                                    elapsedRealtimeUs
+                                )
+                            }
+                        }
+                    } else {
+                        renderer
+                    }
+                }.toTypedArray()
+            }
+
             ExoPlayer.Builder(context)
                 // Take audio focus (duck/pause for calls and other apps)
                 // and pause when headphones are unplugged instead of
@@ -1954,6 +2116,8 @@ fun VideoPlayerScreen(
                 )
                 .setHandleAudioBecomingNoisy(true)
                 .setTrackSelector(selector)
+                .setBandwidthMeter(bandwidthMeter)
+                .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 // Round 24 — the saved buffer preset really tunes buffering:
                 // DefaultLoadControl built from the preset's durations, so a
@@ -1963,6 +2127,15 @@ fun VideoPlayerScreen(
                 // change applies from the next video played.
                 .setLoadControl(videoPlayerSettings.bufferPreset.createLoadControl())
                 .build()
+                .also { player ->
+                    // Repeat-one from the saved setting, set
+                    // before prepare so the first playback
+                    // already respects it; never on Live TV.
+                    // The LaunchedEffect below keeps it live.
+                    player.repeatMode = repeatModeFor(
+                        videoPlayerSettings.repeatOneEnabled && !isLiveTv
+                    )
+                }
         } catch (e: Exception) {
             Log.e("VideoPlayerActivity", "Unable to create player: ${e.javaClass.simpleName}")
             null
@@ -2134,6 +2307,7 @@ fun VideoPlayerScreen(
             quality = source.quality,
             seriesFaTitle = playbackEntry?.faTitle ?: displayFaTitle,
             countries = playbackEntry?.countries ?: emptyList(),
+            year = playbackEntry?.year ?: 0,
             // Round 119: sleep timer / speed / aspect survive.
             carryover = currentCarryover()
         )
@@ -2261,6 +2435,50 @@ fun VideoPlayerScreen(
             } else {
                 1f
             }
+        } catch (_: Exception) { /* Player released. */ }
+    }
+
+    // Adaptive quality cap, live: buildUponParameters keeps
+    // manual track overrides and every other parameter (the
+    // Live TV text disable included); auto clears the max
+    // size back to unbounded.
+    LaunchedEffect(
+        exoPlayer, trackSelector,
+        videoPlayerSettings.adaptiveQualityCapHeight,
+        adaptiveStream
+    ) {
+        val selector = trackSelector ?: return@LaunchedEffect
+        // Round 128, item 4: no cap constraint at all on a
+        // progressive VOD stream (clears back to unbounded).
+        val capHeight = qualityCapMaxHeight(
+            videoPlayerSettings.adaptiveQualityCapHeight
+        ).takeIf { adaptiveStream }
+        try {
+            selector.setParameters(
+                selector.buildUponParameters().setMaxVideoSize(
+                    Int.MAX_VALUE, capHeight ?: Int.MAX_VALUE
+                )
+            )
+        } catch (_: Exception) { /* Player released. */ }
+    }
+
+    // Audio delay, live: the video renderer's
+    // ForwardingRenderer reads this holder on every frame.
+    LaunchedEffect(videoPlayerSettings.audioDelayMs) {
+        audioDelayMsHolder.set(videoPlayerSettings.audioDelayMs)
+    }
+
+    // Repeat-one, live (never on Live TV). With
+    // REPEAT_MODE_ONE the player loops instead of reaching
+    // STATE_ENDED, so autoplay-next and sleep-at-end are
+    // naturally suppressed while it is on.
+    LaunchedEffect(
+        exoPlayer, videoPlayerSettings.repeatOneEnabled, isLiveTv
+    ) {
+        try {
+            exoPlayer?.repeatMode = repeatModeFor(
+                videoPlayerSettings.repeatOneEnabled && !isLiveTv
+            )
         } catch (_: Exception) { /* Player released. */ }
     }
 
@@ -2516,7 +2734,21 @@ fun VideoPlayerScreen(
                                         resumeAt.coerceAtMost((duration - 1_000L).coerceAtLeast(0L))
                                     else resumeAt
                                     if (target > 0L) {
-                                        player.seekTo(target)
+                                        // Round 128, item 4: the
+                                        // initial setMediaItem now
+                                        // starts AT the resume point,
+                                        // so this is normally already
+                                        // there — no second seek and
+                                        // no rebuffer. Only seek when
+                                        // the player really is
+                                        // elsewhere (e.g. the start
+                                        // position was clamped).
+                                        if (kotlin.math.abs(
+                                                player.currentPosition - target
+                                            ) > 2_000L
+                                        ) {
+                                            player.seekTo(target)
+                                        }
                                         currentPosition = target
                                         Toast.makeText(context, context.getString(R.string.resuming_at,
                                             formatTime(target).localizeDigits(appLanguage)), Toast.LENGTH_SHORT).show()
@@ -2570,6 +2802,7 @@ fun VideoPlayerScreen(
                                             seriesFaTitle = playbackEntry?.faTitle,
                                             countries = playbackEntry?.countries
                                                 ?: emptyList(),
+                                            year = playbackEntry?.year ?: 0,
                                             // Round 119: sleep
                                             // timer / speed /
                                             // aspect survive
@@ -2638,7 +2871,20 @@ fun VideoPlayerScreen(
             currentCues = player.currentCues.cues
             try {
                 onPlayerReady(player)
-                player.setMediaItem(item)
+                // Round 128, item 4: start AT the resume point
+                // instead of buffering the beginning of a long
+                // movie/episode first and only seeking to the
+                // resume point on STATE_READY (two downloads,
+                // two buffering phases). Live TV always joins
+                // at the live edge; the READY handler above
+                // still toasts and corrects if clamped.
+                val startAtMs = if (isLiveTv) {
+                    C.TIME_UNSET
+                } else {
+                    pendingResumeMs?.takeIf { it > 0L }
+                        ?: C.TIME_UNSET
+                }
+                player.setMediaItem(item, startAtMs)
                 player.playWhenReady = isPlaying
                 player.setPlaybackSpeed(playbackSpeed)
                 player.prepare()
@@ -2720,12 +2966,48 @@ fun VideoPlayerScreen(
     LaunchedEffect(playerError, isRetrying, exoPlayer, playerForeground) {
         val player = exoPlayer ?: return@LaunchedEffect
         if (playerError != null && isRetrying && playerForeground) {
-            delay(45_000L)
-            if (isRetrying && player.playbackState != Player.STATE_READY) {
-                autoRetryCount = PlaybackSupport.MAX_AUTO_RETRIES
-                isRetrying = false
-                showControls = true
-                player.stop()
+            // Round 128, item 4: progress-aware — a retry of a
+            // long title that is still downloading (buffered
+            // position advancing) is not dead and must not be
+            // stopped at a flat 45 s, discarding its buffer.
+            var lastProgressAtMs = SystemClock.elapsedRealtime()
+            var lastBufferedMs = try {
+                player.bufferedPosition
+            } catch (_: Exception) { 0L }
+            var lastPositionMs = try {
+                player.currentPosition
+            } catch (_: Exception) { 0L }
+            while (isRetrying &&
+                player.playbackState != Player.STATE_READY
+            ) {
+                delay(1_000L)
+                val bufferedMs = try {
+                    player.bufferedPosition
+                } catch (_: Exception) { lastBufferedMs }
+                val positionMs = try {
+                    player.currentPosition
+                } catch (_: Exception) { lastPositionMs }
+                if (bufferingProgressed(
+                        lastBufferedMs, lastPositionMs,
+                        bufferedMs, positionMs
+                    )
+                ) {
+                    lastBufferedMs = bufferedMs
+                    lastPositionMs = positionMs
+                    lastProgressAtMs = SystemClock.elapsedRealtime()
+                } else if (bufferingWatchdogExpired(
+                        lastProgressAtMs,
+                        SystemClock.elapsedRealtime(),
+                        RETRY_WATCHDOG_TIMEOUT_MS
+                    ) && isRetrying &&
+                    player.playbackState != Player.STATE_READY
+                ) {
+                    autoRetryCount = PlaybackSupport.MAX_AUTO_RETRIES
+                    isRetrying = false
+                    showControls = true
+                    player.stop()
+                    break
+                }
             }
         }
     }
@@ -2737,14 +3019,65 @@ fun VideoPlayerScreen(
     // with play intent for 30s becomes a timeout error,
     // which the bounded auto-retry above then handles; when
     // retries are exhausted the error panel shows instead.
-    LaunchedEffect(isBuffering, playerError, isPlaying, playerForeground) {
+    LaunchedEffect(
+        isBuffering, playerError, isPlaying, playerForeground,
+        exoPlayer
+    ) {
         if (!isBuffering || playerError != null || !isPlaying ||
             !playerForeground
         ) {
             return@LaunchedEffect
         }
-        delay(30_000L)
-        if (isBuffering && playerError == null && isPlaying) {
+        // Round 128, item 4: progress-aware (see
+        // PlayerPanelLogic). The flat 30 s kill also hit long
+        // movies/episodes whose buffer was still advancing on
+        // a slow connection; the retry then discarded that
+        // buffer and downloaded again. Only a stream with NO
+        // buffered/position progress for the whole window —
+        // the dead Live TV channel round 123 targeted — is
+        // declared timed out.
+        val player = exoPlayer
+        var lastProgressAtMs = SystemClock.elapsedRealtime()
+        var lastBufferedMs = try {
+            player?.bufferedPosition ?: 0L
+        } catch (_: Exception) { 0L }
+        var lastPositionMs = try {
+            player?.currentPosition ?: 0L
+        } catch (_: Exception) { 0L }
+        while (isBuffering && playerError == null && isPlaying &&
+            playerForeground
+        ) {
+            delay(1_000L)
+            val bufferedMs = try {
+                player?.bufferedPosition ?: lastBufferedMs
+            } catch (_: Exception) { lastBufferedMs }
+            val positionMs = try {
+                player?.currentPosition ?: lastPositionMs
+            } catch (_: Exception) { lastPositionMs }
+            if (bufferingProgressed(
+                    lastBufferedMs, lastPositionMs,
+                    bufferedMs, positionMs
+                )
+            ) {
+                lastBufferedMs = bufferedMs
+                lastPositionMs = positionMs
+                lastProgressAtMs = SystemClock.elapsedRealtime()
+            } else if (bufferingWatchdogExpired(
+                    lastProgressAtMs,
+                    SystemClock.elapsedRealtime(),
+                    BUFFERING_WATCHDOG_TIMEOUT_MS
+                )
+            ) {
+                break
+            }
+        }
+        if (isBuffering && playerError == null && isPlaying &&
+            bufferingWatchdogExpired(
+                lastProgressAtMs,
+                SystemClock.elapsedRealtime(),
+                BUFFERING_WATCHDOG_TIMEOUT_MS
+            )
+        ) {
             isBuffering = false
             isRetrying =
                 autoRetryCount < PlaybackSupport.MAX_AUTO_RETRIES
@@ -2951,9 +3284,16 @@ fun VideoPlayerScreen(
                 val item = mediaItem?.buildUpon()
                     ?.setSubtitleConfigurations(listOf(config))?.build()
                     ?: return@launch
+                // Round 128, item 4: restoring/removing an
+                // uploaded subtitle re-prepares the media;
+                // while the first load is still buffering
+                // currentPosition is 0, so fall back to the
+                // pending resume point instead of restarting
+                // a long title from the beginning.
                 val resumeAt = player.currentPosition.takeIf {
                     it > 0L && player.isCurrentMediaItemSeekable
-                } ?: C.TIME_UNSET
+                } ?: pendingResumeMs?.takeIf { it > 0L }
+                    ?: C.TIME_UNSET
                 player.setMediaItem(item, resumeAt)
                 player.prepare()
                 player.playWhenReady = isPlaying
@@ -3032,9 +3372,16 @@ fun VideoPlayerScreen(
         val player = exoPlayer ?: return
         val item = mediaItem ?: return
         try {
+            // Round 128, item 4: restoring/removing an
+            // uploaded subtitle re-prepares the media;
+            // while the first load is still buffering
+            // currentPosition is 0, so fall back to the
+            // pending resume point instead of restarting
+            // a long title from the beginning.
             val resumeAt = player.currentPosition.takeIf {
                 it > 0L && player.isCurrentMediaItemSeekable
-            } ?: C.TIME_UNSET
+            } ?: pendingResumeMs?.takeIf { it > 0L }
+                ?: C.TIME_UNSET
             player.setMediaItem(item, resumeAt)
             player.prepare()
             player.playWhenReady = isPlaying
@@ -3643,7 +3990,20 @@ fun VideoPlayerScreen(
                         // Round 31: keep the chosen resize mode applied
                         // across recompositions (the factory only runs once).
                         playerView.resizeMode = resizeMode
-                        playerView.applySubtitleSettings(subtitleSettings, customTypeface)
+                        // Round 128, item 4: only when it changed.
+                        if (playerViewHolder.appliedSubtitleSettings !=
+                                subtitleSettings ||
+                            playerViewHolder.appliedTypeface !==
+                                customTypeface
+                        ) {
+                            playerViewHolder.appliedSubtitleSettings =
+                                subtitleSettings
+                            playerViewHolder.appliedTypeface =
+                                customTypeface
+                            playerView.applySubtitleSettings(
+                                subtitleSettings, customTypeface
+                            )
+                        }
                     }
                 } catch (e: Exception) {
                     // Ignore update errors
@@ -3670,140 +4030,6 @@ fun VideoPlayerScreen(
             }
         )
 
-        // Round 120: with the icons option on and controls
-        // up, both seek icons stay together — tapping one
-        // never hides the other. Controls hidden, a
-        // double-tap shows ONLY the tapped side for 1.5s.
-        // With the option off there is no standing
-        // pair, but a double-tap still shows that one icon.
-        // One tap hides transient feedback shown alone (onTap);
-        // tapping an icon seeks again by the same step.
-        // Physical left = back, right = forward in fa and en
-        // alike (pinned LTR, like the seek bar). Disc centres
-        // sit at 22% / 78% of the width — the reference app's
-        // distance from the centre play button — instead of
-        // hugging the screen edges; at 320dp portrait the
-        // centre offset is ~90dp, clearing the 72dp centre
-        // disc (round 119) by ~16dp at 320dp wide.
-        val seekSides = if (isLiveTv || isLocked || isInPictureInPicture) {
-            emptySet()
-        } else {
-            seekIconSides(
-                transientForward = if (showSeekIcons) {
-                    transientSeekForward
-                } else {
-                    null
-                },
-                controlsShown = controlsInteractive,
-                quickSeekEnabled =
-                    videoPlayerSettings.quickSeekEnabled,
-                showIconsEnabled =
-                    videoPlayerSettings.quickSeekShowIcons
-            )
-        }
-        if (seekSides.isNotEmpty() &&
-            !showTrackSelectionDialog &&
-            !showSpeedDropdown && !showEpisodesSheet &&
-            playerError == null
-        ) {
-            CompositionLocalProvider(
-                LocalLayoutDirection provides LayoutDirection.Ltr
-            ) {
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    listOf(false, true)
-                        .filter { it in seekSides }
-                        .forEach { forward ->
-                        // Round 115: no coloured ring/highlight
-                        // border on click — both discs are
-                        // identical (neutral white edge, same
-                        // fill) and the press indication is off,
-                        // so tapping one never paints a primary-
-                        // coloured ring around it. TV/keyboard
-                        // focus still draws its gold border.
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .absoluteOffset(
-                                    x = maxWidth *
-                                        (if (forward) 0.78f else 0.22f) -
-                                        38.dp,
-                                    y = (maxHeight - 76.dp) / 2
-                                )
-                                .size(76.dp)
-                                // Round 119: the seek discs dim
-                                // WITH the controls-opacity
-                                // setting (they live outside the
-                                // controls Box, so they used to
-                                // stay at full opacity while
-                                // everything else dimmed), and
-                                // the disc/border themselves are
-                                // brighter so the icons read
-                                // over bright video.
-                                .alpha(
-                                    videoPlayerSettings.controlsOpacity
-                                )
-                                .tvFocusBorder(CircleShape)
-                                .background(
-                                    Color.Black.copy(alpha = 0.62f),
-                                    CircleShape
-                                )
-                                .border(
-                                    BorderStroke(
-                                        1.5.dp,
-                                        Color.White.copy(alpha = 0.42f)
-                                    ),
-                                    CircleShape
-                                )
-                                .semantics(mergeDescendants = true) {
-                                    role = Role.Button
-                                }
-                                .clickable(
-                                    interactionSource = remember {
-                                        MutableInteractionSource()
-                                    },
-                                    indication = null
-                                ) { quickSeekBy(forward) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment =
-                                    Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = if (forward) {
-                                        Icons.Default.RotateRight
-                                    } else {
-                                        Icons.Default.RotateLeft
-                                    },
-                                    contentDescription =
-                                        androidx.compose.ui.res.stringResource(
-                                            if (forward) {
-                                                R.string.player_forward_seconds
-                                            } else {
-                                                R.string.player_rewind_seconds
-                                            },
-                                            videoPlayerSettings.seekTimeSeconds
-                                        ).localizeDigits(appLanguage),
-                                    tint = Color.White,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                                Text(
-                                    text = "${videoPlayerSettings.seekTimeSeconds}s"
-                                        .localizeDigits(appLanguage),
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = playerFontFamily
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // Round 115: original brightness/volume gesture UI
         // restored exactly as it was before the round-112
         // top-centre redesign (Jason: that redesign was not
@@ -3829,7 +4055,9 @@ fun VideoPlayerScreen(
                     modifier = Modifier.size(32.dp)
                 )
                 Text(
-                    "${(brightnessLevel * 100).roundToInt()}%".localizeDigits(appLanguage),
+                    formatPercentText(
+                        (brightnessLevel * 100).roundToInt(), appLanguage
+                    ),
                     color = Color.White,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
@@ -3866,7 +4094,9 @@ fun VideoPlayerScreen(
                     modifier = Modifier.size(32.dp)
                 )
                 Text(
-                    "${(volumeLevel * 100).roundToInt()}%".localizeDigits(appLanguage),
+                    formatPercentText(
+                        (volumeLevel * 100).roundToInt(), appLanguage
+                    ),
                     color = Color.White,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
@@ -4059,7 +4289,7 @@ fun VideoPlayerScreen(
                         val titleText = TitleLanguage.displayTitle(
                             TitleLanguage.usePersianTitles(), rawTitle, entryFaTitle
                         ).takeIfMeaningful()
-                            ?: entryFaTitle.takeIfMeaningful()
+                            ?: entryFaTitle.takeIfMeaningful()?.localizeTitleDigits(appLanguage)
                             ?: rawTitle.takeIfMeaningful()
                             ?: ""
                         val detail = buildList {
@@ -4329,12 +4559,15 @@ fun VideoPlayerScreen(
             // row moved to the footer (below the time/speed row),
             // so the top area holds only the top bar and the title
             // is never crowded in portrait (Items A + F).
-            // Middle play/pause button — round 119: 72dp disc /
-            // 40dp icon. Safe at the narrowest portrait width:
-            // seek-disc centres sit at 22%/78%, so at 320dp the
-            // seek disc's inner edge is ~52dp from centre and
-            // the 72dp play disc reaches 36dp — a ~16dp gap
-            // remains; landscape has far more room.
+            // Middle play/pause button — round 129: 84dp disc /
+            // 46dp icon, slightly larger than the 76dp seek
+            // discs so the centre control is the most prominent
+            // (it was 72/40 and read smaller than seek). Place
+            // and function unchanged. Safe at the narrowest
+            // portrait width: seek-disc centres sit at 22%/78%,
+            // so at 320dp the seek disc's inner edge is ~52dp
+            // from centre and the 84dp play disc reaches 42dp —
+            // a ~10dp gap remains; landscape has far more room.
             AnimatedVisibility(
                 // Round 112: the error panel owns the centre; the
                 // play disc must not sit under it.
@@ -4347,7 +4580,10 @@ fun VideoPlayerScreen(
             ) {
               // Round 124: Live TV prev/next channel flank the
               // centre play disc (physical left/right in both
-              // languages, like the seek row).
+              // languages, like the seek row). Round 129: the
+              // flank discs grow 56->60dp (icon 30->32dp) with
+              // the centre disc, keeping the same hierarchy and
+              // 28dp spacing — 260dp total, fits 320dp portrait.
               CompositionLocalProvider(
                   LocalLayoutDirection provides LayoutDirection.Ltr
               ) {
@@ -4360,7 +4596,7 @@ fun VideoPlayerScreen(
                         onClick = { switchLiveChannel(-1) },
                         enabled = controlsInteractive,
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(60.dp)
                             .tvFocusBorder(CircleShape)
                             .background(
                                 Color.Black.copy(alpha = 0.45f),
@@ -4381,7 +4617,7 @@ fun VideoPlayerScreen(
                                     R.string.player_previous_channel
                                 ),
                             tint = Color.White,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                   }
@@ -4390,7 +4626,7 @@ fun VideoPlayerScreen(
                     enabled = controlsInteractive,
                     modifier = Modifier
                         .focusRequester(playFocusRequester)
-                        .size(72.dp)
+                        .size(84.dp)
                         .tvFocusBorder(CircleShape)
                         .background(Color.Black.copy(alpha = 0.45f), CircleShape)
                         .border(
@@ -4403,7 +4639,7 @@ fun VideoPlayerScreen(
                         contentDescription = androidx.compose.ui.res.stringResource(
                             if (isPlaying) R.string.player_pause else R.string.player_play),
                         tint = Color.White,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(46.dp)
                     )
                 }
                   if (isLiveTv && liveChannels.size > 1) {
@@ -4411,7 +4647,7 @@ fun VideoPlayerScreen(
                         onClick = { switchLiveChannel(1) },
                         enabled = controlsInteractive,
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(60.dp)
                             .tvFocusBorder(CircleShape)
                             .background(
                                 Color.Black.copy(alpha = 0.45f),
@@ -4432,7 +4668,7 @@ fun VideoPlayerScreen(
                                     R.string.player_next_channel
                                 ),
                             tint = Color.White,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                   }
@@ -5112,6 +5348,153 @@ fun VideoPlayerScreen(
             }
         }
 
+        // Round 128, item 3 (Claude screenshot claim VERIFIED
+        // in code): the seek discs used to be composed BEFORE
+        // the controls Box, so the controls' full-screen dim
+        // (Black 0.4) was drawn OVER them — icon, "10s" text
+        // and ring all darkened — while the pause disc sits
+        // inside the controls Box, above the dim, at full
+        // white. Tint/alpha/disabled were already identical
+        // (Color.White, controlsOpacity, always enabled).
+        // The discs now compose AFTER the controls Box, so
+        // they render at the same full white as pause; size,
+        // position and function are unchanged, and the
+        // panel/speed/episodes/error gates below still hide
+        // them (those surfaces compose after this block).
+        // Round 120: with the icons option on and controls
+        // up, both seek icons stay together — tapping one
+        // never hides the other. Controls hidden, a
+        // double-tap shows ONLY the tapped side for 1.5s.
+        // With the option off there is no standing
+        // pair, but a double-tap still shows that one icon.
+        // One tap hides transient feedback shown alone (onTap);
+        // tapping an icon seeks again by the same step.
+        // Physical left = back, right = forward in fa and en
+        // alike (pinned LTR, like the seek bar). Disc centres
+        // sit at 22% / 78% of the width — the reference app's
+        // distance from the centre play button — instead of
+        // hugging the screen edges; at 320dp portrait the
+        // centre offset is ~90dp, clearing the 84dp centre
+        // disc (round 129) by ~10dp at 320dp wide.
+        val seekSides = if (isLiveTv || isLocked || isInPictureInPicture) {
+            emptySet()
+        } else {
+            seekIconSides(
+                transientForward = if (showSeekIcons) {
+                    transientSeekForward
+                } else {
+                    null
+                },
+                controlsShown = controlsInteractive,
+                quickSeekEnabled =
+                    videoPlayerSettings.quickSeekEnabled,
+                showIconsEnabled =
+                    videoPlayerSettings.quickSeekShowIcons
+            )
+        }
+        if (seekSides.isNotEmpty() &&
+            !showTrackSelectionDialog &&
+            !showSpeedDropdown && !showEpisodesSheet &&
+            playerError == null
+        ) {
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    listOf(false, true)
+                        .filter { it in seekSides }
+                        .forEach { forward ->
+                        // Round 115: no coloured ring/highlight
+                        // border on click — both discs are
+                        // identical (neutral white edge, same
+                        // fill) and the press indication is off,
+                        // so tapping one never paints a primary-
+                        // coloured ring around it. TV/keyboard
+                        // focus still draws its gold border.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .absoluteOffset(
+                                    x = maxWidth *
+                                        (if (forward) 0.78f else 0.22f) -
+                                        38.dp,
+                                    y = (maxHeight - 76.dp) / 2
+                                )
+                                .size(76.dp)
+                                // Round 119: the seek discs dim
+                                // WITH the controls-opacity
+                                // setting (they live outside the
+                                // controls Box, so they used to
+                                // stay at full opacity while
+                                // everything else dimmed), and
+                                // the disc/border themselves are
+                                // brighter so the icons read
+                                // over bright video.
+                                .alpha(
+                                    videoPlayerSettings.controlsOpacity
+                                )
+                                .tvFocusBorder(CircleShape)
+                                .background(
+                                    Color.Black.copy(alpha = 0.62f),
+                                    CircleShape
+                                )
+                                .border(
+                                    BorderStroke(
+                                        1.5.dp,
+                                        Color.White.copy(alpha = 0.42f)
+                                    ),
+                                    CircleShape
+                                )
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                }
+                                .clickable(
+                                    interactionSource = remember {
+                                        MutableInteractionSource()
+                                    },
+                                    indication = null
+                                ) { quickSeekBy(forward) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment =
+                                    Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = if (forward) {
+                                        Icons.Default.RotateRight
+                                    } else {
+                                        Icons.Default.RotateLeft
+                                    },
+                                    contentDescription =
+                                        androidx.compose.ui.res.stringResource(
+                                            if (forward) {
+                                                R.string.player_forward_seconds
+                                            } else {
+                                                R.string.player_rewind_seconds
+                                            },
+                                            videoPlayerSettings.seekTimeSeconds
+                                        ).localizeDigits(appLanguage),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Text(
+                                    text = "${videoPlayerSettings.seekTimeSeconds}s"
+                                        .localizeDigits(appLanguage),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = playerFontFamily
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // While locked, only a small lock icon is shown, at the top-left where
         // the top bar's first item sits. It shares the controls' show/hide
         // cycle: visible exactly when showControls is true, so it fades out
@@ -5284,10 +5667,21 @@ fun VideoPlayerScreen(
                 onSleepOptionChanged = { updateSleepOption(it) },
                 playbackInfo = playbackInfo,
                 isLiveTv = isLiveTv,
+                // Round 128, item 1: autoplay only for a series
+                // episode. Item 12: cap only for adaptive VOD
+                // (Live TV keeps it inside the panel).
+                isSeriesEpisode = seriesId != null &&
+                    episodeId != null,
+                isAdaptiveStream = adaptiveStream,
                 onInteraction = ::markInteraction,
                 onDismiss = {
                     markInteraction()
                     showTrackSelectionDialog = false
+                    // Round 128: controls were hidden under the
+                    // panel; closing it restores them (the
+                    // auto-hide deadline restarts from here via
+                    // markInteraction).
+                    showControls = true
                     restorePlayerControl(settingsFocusRequester)
                 }
             )

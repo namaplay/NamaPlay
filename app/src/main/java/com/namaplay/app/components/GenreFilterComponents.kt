@@ -191,6 +191,7 @@ import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.GenreTranslations
 import com.namaplay.app.utils.LanguageUtils
 import com.namaplay.app.utils.localizeDigits
+import com.namaplay.app.utils.localizeTitleDigits
 import com.namaplay.app.utils.toLatinDigits
 import com.namaplay.app.R
 import com.namaplay.app.navigation.tvDialogInitialFocus
@@ -739,7 +740,11 @@ fun GenreFilterSection(
     // extra filters, not just one side.
     showAllExtraFilters: Boolean = false,
     sortFocusRequester: FocusRequester? = null,
-    headerFocusRequester: FocusRequester? = null
+    headerFocusRequester: FocusRequester? = null,
+    // Round 137: optional controls opposite the «فیلترها» /
+    // Filters heading in the same row (grid/list toggles on
+    // Explore Movies/Series). Phone only — TV has no heading.
+    headerTrailing: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isTv = DeviceUtils.isTv(context)
@@ -1223,11 +1228,18 @@ fun GenreFilterSection(
             .fillMaxWidth()
             .padding(vertical = 8.dp)
     ) {
-        if (!isTv) SectionHeading(
-            text = stringResource(R.string.filters_title),
-            icon = Icons.Default.FilterList,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
+        if (!isTv) Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionHeading(
+                text = stringResource(R.string.filters_title),
+                icon = Icons.Default.FilterList,
+                modifier = Modifier.weight(1f)
+            )
+            headerTrailing?.invoke()
+        }
 
         // Horizontal filter button row — LazyRow, never stacked
         // vertically. Round 48, item 1: pills render in the user's
@@ -3146,13 +3158,13 @@ private fun ActiveFilterChips(
         }
         // Round 45 — one removable chip per selected actor.
         filters.actors.forEach { actor ->
-            add(Triple(actor, FilterLeading.Icon(Icons.Default.Person)) {
+            add(Triple(actor.localizeTitleDigits(language), FilterLeading.Icon(Icons.Default.Person)) {
                 onFiltersChanged(filters.copy(actors = filters.actors - actor))
             })
         }
         // Round 59 item 10 — one removable chip per selected director.
         filters.directors.forEach { director ->
-            add(Triple(director, FilterLeading.Icon(Icons.Default.MovieCreation)) {
+            add(Triple(director.localizeTitleDigits(language), FilterLeading.Icon(Icons.Default.MovieCreation)) {
                 onFiltersChanged(filters.copy(directors = filters.directors - director))
             })
         }

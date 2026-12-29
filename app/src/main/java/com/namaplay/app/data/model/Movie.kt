@@ -7,21 +7,20 @@ data class Movie(
     val id: Int,
     val type: String,
     val title: String,
-    val description: String,
-    val year: Int,
-    val imdb: Double,
-    val rating: Double,
-    val duration: String?,
-    val image: String,
-    val cover: String,
-    val genres: List<Genre>,
-    val sources: List<Source>,
-    val country: List<Country>,
-    // Verified 2026-12-06 against live responses from the app's own API
-    // (https://server-hi-speed-iran.info): no vote-count field exists in any
-    // endpoint (rating/imdb only), so this is 0 and hidden in the UI; parsed
-    // from votes/vote_count/imdbVotes if the API ever sends one.
-    val votes: Int = 0,
+    // Non-identity defaults, as FavoriteItem: a legacy
+    // details-cache file missing a field (or carrying null
+    // for it) decodes with the field absent instead of
+    // failing the whole details screen open.
+    val description: String = "",
+    val year: Int = 0,
+    val imdb: Double = 0.0,
+    val rating: Double = 0.0,
+    val duration: String? = null,
+    val image: String = "",
+    val cover: String = "",
+    val genres: List<Genre> = emptyList(),
+    val sources: List<Source> = emptyList(),
+    val country: List<Country> = emptyList(),
     // Persian title parsed from the description's "نام پارسی:" line
     // (see parseFaTitle); null when the API does not supply one.
     val faTitle: String? = null
@@ -29,15 +28,18 @@ data class Movie(
 
 @Serializable
 data class Genre(
-    val id: Int,
-    val title: String
+    val id: Int = 0,
+    val title: String = ""
 )
 
 @Serializable
 data class Source(
-    val id: Int,
-    val quality: String,
-    val type: String,
+    val id: Int = 0,
+    val quality: String = "",
+    val type: String = "",
+    // The URL is the source's identity and stays required;
+    // a stored source without one is dropped by salvage
+    // instead of rendering as a dead link row.
     val url: String,
     // Round 12 (optional, future-proofing): the API currently sends NO
     // file-size field for sources (verified: 885 sources sampled, 0 with
@@ -64,7 +66,7 @@ data class Source(
 
 @Serializable
 data class Country(
-    val id: Int,
-    val title: String,
-    val image: String
+    val id: Int = 0,
+    val title: String = "",
+    val image: String = ""
 )

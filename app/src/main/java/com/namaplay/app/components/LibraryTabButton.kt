@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.namaplay.app.ui.theme.LocalVisualStyle
 import com.namaplay.app.ui.theme.VisualStyle
 import com.namaplay.app.ui.theme.glassControlColor
+import com.namaplay.app.ui.theme.glassSelectedControlColor
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.ui.theme.PillShape
 import androidx.compose.foundation.layout.Spacer
@@ -61,19 +62,19 @@ fun LibraryTabButton(
         // onSurface/primary labels that fixed the faintness stay.
         // DEFAULT is unchanged.
         border = if (glassStyle) BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            if (selected) 1.5.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
         ) else null,
         colors = ButtonDefaults.buttonColors(
             containerColor = when {
-                selected && !glassStyle -> MaterialTheme.colorScheme.primary
+                selected && glassStyle -> glassSelectedControlColor()
+                selected -> MaterialTheme.colorScheme.primary
                 glassStyle -> glassControlColor()
                 else -> MaterialTheme.colorScheme.surfaceVariant
             },
             contentColor = if (selected) {
-                if (glassStyle) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onPrimary
+                MaterialTheme.colorScheme.onPrimary
             } else if (glassStyle) MaterialTheme.colorScheme.onSurface
             else MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -22,11 +22,6 @@ data class Poster(
     val genres: List<Genre>,
     val sources: List<Source>,
     val country: List<Country>,
-    // Verified 2026-12-06 against live responses from the app's own API
-    // (https://server-hi-speed-iran.info): no vote-count field exists in any
-    // endpoint (rating/imdb only), so this is 0 and hidden in the UI; parsed
-    // from votes/vote_count/imdbVotes if the API ever sends one.
-    val votes: Int = 0,
     // Persian title parsed from the description's "نام پارسی:" line
     // (see parseFaTitle); null when the API does not supply one.
     val faTitle: String? = null
@@ -47,7 +42,6 @@ data class Poster(
             genres = genres,
             sources = sources,
             country = country,
-            votes = votes,
             faTitle = faTitle
         )
     }
@@ -67,7 +61,6 @@ data class Poster(
             cover = cover,
             genres = genres,
             country = country,
-            votes = votes,
             faTitle = faTitle
         )
     }

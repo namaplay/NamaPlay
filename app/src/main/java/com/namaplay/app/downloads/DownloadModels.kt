@@ -633,7 +633,10 @@ object DownloadLogic {
         fun backoffMs(attempt: Int): Long {
             if (attempt <= 1) return BASE_BACKOFF_MS
             var delay = BASE_BACKOFF_MS
-            repeat(attempt - 1) {
+            // Capped iterations: the delay saturates at
+            // MAX_BACKOFF_MS within a few doublings, so a
+            // corrupt huge attempt count must not spin here.
+            repeat(minOf(attempt - 1, 16)) {
                 delay = (delay * 2).coerceAtMost(MAX_BACKOFF_MS)
             }
             return delay.coerceAtMost(MAX_BACKOFF_MS)

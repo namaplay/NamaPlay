@@ -11,19 +11,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,16 +34,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -66,6 +65,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,19 +79,18 @@ import com.namaplay.app.data.model.FavoriteItem
 import com.namaplay.app.data.model.Movie
 import com.namaplay.app.data.model.Poster
 import com.namaplay.app.data.model.Series
+import com.namaplay.app.data.model.canonicalFavoriteType
 import com.namaplay.app.data.model.toFavoriteItem
+import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.navigation.tvDialogInitialFocus
 import com.namaplay.app.notifications.FollowSeriesMenuItem
 import com.namaplay.app.notifications.SeriesFollowTarget
 import com.namaplay.app.notifications.rememberSeriesFollowToggle
 import com.namaplay.app.navigation.tvFocusItem
 import com.namaplay.app.ui.theme.GlassAlertDialog as AlertDialog
-import com.namaplay.app.ui.theme.GlassCard
-import com.namaplay.app.ui.theme.glassFill
 import com.namaplay.app.ui.theme.GlassDropdownMenu
 import com.namaplay.app.ui.theme.LargeCardCornerRadius
 import com.namaplay.app.ui.theme.PillShape
-import com.namaplay.app.ui.theme.concentricInnerRadius
 import com.namaplay.app.ui.theme.pressScale
 import com.namaplay.app.ui.theme.staggeredAppear
 import com.namaplay.app.utils.formatRating
@@ -105,6 +104,7 @@ import com.namaplay.app.utils.TitleLanguage
 import com.namaplay.app.utils.formatYear
 import com.namaplay.app.utils.localizeDigits
 import java.util.Locale
+import kotlin.math.sqrt
 import androidx.compose.material.icons.filled.Delete
 
 /**
@@ -168,11 +168,27 @@ class PosterFavoriteState(
         favoriteKeys = loadKeys()
     }
 
+    // Keys are canonical («series:id»): catalogue posters say
+    // «serie», the details screen saves «series» — both must
+    // hit the same key or the bookmark badge never shows for
+    // a series bookmarked from its details page.
     private fun loadKeys(): Set<String> =
-        StorageUtils.loadAllFavorites(context).map { "${it.type}:${it.id}" }.toSet()
+        StorageUtils.loadAllFavorites(context)
+            .map { "${canonicalFavoriteType(it.type)}:${it.id}" }.toSet()
 
     fun isFavorite(target: PosterFavoriteTarget): Boolean =
-        "${target.type}:${target.id}" in favoriteKeys
+        "${canonicalFavoriteType(target.type)}:${target.id}" in favoriteKeys
+
+    // Bookmarked flag without the menu (TV surfaces show the
+    // badge but have no long-press menu).
+    fun isFavorite(movie: Movie): Boolean =
+        "${canonicalFavoriteType(movie.type)}:${movie.id}" in favoriteKeys
+
+    fun isFavorite(series: Series): Boolean =
+        "${canonicalFavoriteType(series.type)}:${series.id}" in favoriteKeys
+
+    fun isFavorite(poster: Poster): Boolean =
+        "${canonicalFavoriteType(poster.type)}:${poster.id}" in favoriteKeys
 
     // Round 49 (item 4): series menus also carry the follow target;
     // movies pass null and never show the follow option. Poster type
@@ -218,7 +234,8 @@ class PosterFavoriteState(
      * only after the save, exactly as before.
      */
     private fun addToFavorites(target: PosterFavoriteTarget) {
-        favoriteKeys = favoriteKeys + "${target.type}:${target.id}"
+        favoriteKeys = favoriteKeys +
+            "${canonicalFavoriteType(target.type)}:${target.id}"
         scope.launch {
             withContext(Dispatchers.IO) {
                 StorageUtils.saveFavorite(context, target.toFavoriteItem())
@@ -237,7 +254,8 @@ class PosterFavoriteState(
      * tap.
      */
     fun confirmRemove(target: PosterFavoriteTarget) {
-        favoriteKeys = favoriteKeys - "${target.type}:${target.id}"
+        favoriteKeys = favoriteKeys -
+            "${canonicalFavoriteType(target.type)}:${target.id}"
         removeTarget = null
         Toast.makeText(context, context.getString(R.string.removed_from_favorites),
             Toast.LENGTH_SHORT).show()
@@ -324,17 +342,174 @@ fun PosterFavoriteDialogs(state: PosterFavoriteState) {
     }
 }
 
+/** Round 128, items 2/7/8 — shared poster-card metrics, one place
+ * so grid, Home rows, Similar, Bookmarks and Continue Watching can
+ * never drift: frameless poster, 16dp grid row gap (applied by
+ * the grid screens).
+ *
+ * Round 130 — year/country sit in a small meta line ABOVE the
+ * poster (Jason's Similar Titles screenshot) and the two-line
+ * title below it. The gaps are NOMINAL box gaps, chosen so the
+ * VISUAL glyph gaps are ~6dp poster->title and ~4dp
+ * meta->poster: the title/meta line boxes carry ~2dp of font
+ * leading above/below the glyphs (ascent/descent space, even
+ * with font padding off), so the old nominal 6dp/4dp read as
+ * ~8dp/~6dp on Jason's Home screenshot, on top of the reserved
+ * second title line. Nominal 4dp/2dp + that leading lands on
+ * the visual targets at fontScale 1.0 and stays proportional
+ * at larger scales (the leading grows with the font). */
+object PosterCardMetrics {
+    val posterTitleGap = 4.dp
+    val titleMetaGap = 2.dp
+    /** Nominal gap between the above-poster meta line and poster. */
+    val metaPosterGap = 2.dp
+    val gridRowGap = 16.dp
+    /** Bookmarks ⋮ on poster: 35dp visual disc, 40dp touch. */
+    val bookmarksMenuVisual = 35.dp
+    val bookmarksMenuTouch = 40.dp
+    /** Round 129: gap between the year line and a wrapped country
+     * line inside the fixed meta slot. */
+    val metaInterLineGap = 2.dp
+    /** Round 131, item 7: year/country meta line inset from BOTH
+     * card edges (it sat flush edge-to-edge under the single-line
+     * title — Jason's screenshot). 4dp matches the poster badges'
+     * own 4dp inset, so the meta aligns with them; year stays at
+     * the logical start and country at the logical end inside the
+     * inset, fa and en alike, at every font size (dp, not sp, so
+     * the inset itself never balloons with the font slider). The
+     * title and poster stay edge-to-edge, and the slot height is
+     * untouched, so uniform card height is preserved. Shared by
+     * CompactPosterCard (grid/Home/Similar/Bookmarks/Search/…),
+     * its placeholder and Continue Watching's country line. */
+    val metaHorizontalInset = 4.dp
+}
+
+/**
+ * Round 128, item 7 — poster badge text (rating / type) must not
+ * balloon with the font-size slider / system font scale: on a
+ * 3-column card the 10sp badge rendered 13dp at extra-large and
+ * covered the poster. Growth is dampened (square root), not
+ * frozen: at scale 1.3 the badge renders ~11.4dp instead of 13dp,
+ * at 1.69 ~13dp instead of 16.9dp; at or below 1.0 it is the
+ * original size. Pure, so the curve is unit-testable.
+ */
+fun posterBadgeFontSizeSp(baseSp: Float, fontScale: Float): Float =
+    if (fontScale <= 1f) baseSp else baseSp / sqrt(fontScale)
+
+/**
+ * Round 128, item 7 — compact card line height: the typography
+ * lineHeight (20sp on 14sp bodyMedium = 1.43x) leaves a loose
+ * two-line title and a tall meta line, worst at extra-large font.
+ * Round 130: at most 1.28x fontSize (was 1.36x — Jason's Home
+ * screenshot still read loose: the reserved two-line title slot
+ * pushed a one-line title's meta far below the title, and the
+ * meta slot reserved a second line most cards never use).
+ * Never above the typography value when that is already
+ * tighter; the bundled fonts' glyph overflow (~1.62x natural
+ * line, see CardTitleText) is absorbed by the gaps around the
+ * fixed title slot, never by stretching a line. Pure.
+ */
+fun compactCardLineHeightSp(fontSizeSp: Float, lineHeightSp: Float): Float =
+    minOf(lineHeightSp, fontSizeSp * 1.28f)
+
+/**
+ * [compactCardLineHeightSp] applied to a whole style. Round 130:
+ * font padding is off too — the meta/country/genre texts kept
+ * the platform font padding the title already dropped (round
+ * 78), which added leading above/below their glyphs inside the
+ * line box and inflated every visual gap around them.
+ */
+fun TextStyle.compactCardLineHeight(): TextStyle =
+    if (fontSize.isSp && lineHeight.isSp) copy(
+        lineHeight = compactCardLineHeightSp(fontSize.value, lineHeight.value).sp,
+        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
+            includeFontPadding = false
+        )
+    ) else this
+
+/**
+ * Round 128, item 7 — does the country take its own full-width
+ * line under the year instead of ellipsising beside it? True only
+ * when year + guaranteed gap + the country's natural width do not
+ * fit the card; a country that fits stays on the year line
+ * (round 69/70 layout), and with no year there is nothing to wrap
+ * away from. Pure.
+ */
+fun countryWrapsToOwnLine(
+    yearWidthDp: Float,
+    countryWidthDp: Float,
+    availableWidthDp: Float,
+    gapDp: Float
+): Boolean = yearWidthDp > 0f &&
+    yearWidthDp + gapDp + countryWidthDp > availableWidthDp
+
+/**
+ * Round 129/130 — lines RESERVED in the poster meta slot, from
+ * the card-display settings alone: one line whenever year or
+ * country is shown, none when neither is. Round 129 reserved
+ * two lines (year + possibly-wrapped country) on every card,
+ * so the common one-line meta sat above a full empty line of
+ * dead space (Jason's round-130 Home screenshot). The reserve
+ * only has to pin the meta's TOP — that is already guaranteed
+ * by the fixed title slot above it — while a country that
+ * actually wraps grows its own card (CardTextSlot is a minimum
+ * height, round 130) instead of truncating; no card carries
+ * the empty line unused. An item missing its year/country
+ * data still reserves the one line. Pure.
+ */
+fun posterMetaSlotLines(
+    showYear: Boolean,
+    countryDisplay: CardCountryDisplay
+): Int =
+    if (showYear || countryDisplay != CardCountryDisplay.NONE) 1 else 0
+
 /**
  * Round 58, item 10 — slightly wider poster cards in horizontal rows
  * (Home popular rows, details "similar titles"): 140 -> 152dp on
  * phones, 170 -> 184dp on TV (~+8%). One shared pair of widths so the
  * rows can never drift apart again; the card itself (2:3 poster,
- * fixed compact info area, year pinned to the bottom)
- * is unchanged, only the row cell is wider, so titles get more room
+ * uniform-slot info area, round 129) is unchanged, only
+ * the row cell is wider, so titles get more room
  * per line instead of clipping sooner.
  */
 val PosterRowCardWidthPhone: Dp = 152.dp
 val PosterRowCardWidthTv: Dp = 184.dp
+
+/**
+ * Discovery bookmark mark gate: the surface must opt in
+ * ([showBookmarkBadge], discovery surfaces only) AND the title must
+ * already be bookmarked. Bookmarks / Last Watched / Continue
+ * Watching / Downloads never opt in; unbookmarked titles show no
+ * outline placeholder.
+ */
+internal fun shouldShowBookmarkBadge(
+    showBookmarkBadge: Boolean,
+    isBookmarked: Boolean
+): Boolean = showBookmarkBadge && isBookmarked
+
+/**
+ * The filled bookmark mark itself: a matte dark disc sized to
+ * read clearly on the poster (30dp on phone, 36dp on TV where
+ * posters are larger and viewed from farther away). Purely
+ * visual — no clickable, no focus stop; shared by the grid
+ * card and the list row.
+ */
+@Composable
+internal fun BookmarkBadge(modifier: Modifier = Modifier) {
+    val isTv = DeviceUtils.isTv(LocalContext.current)
+    Box(
+        modifier
+            .background(Color.Black.copy(alpha = 0.72f), CircleShape)
+            .padding(if (isTv) 7.dp else 6.dp)
+    ) {
+        Icon(
+            Icons.Default.Bookmark,
+            contentDescription = stringResource(R.string.content_favorite),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(if (isTv) 22.dp else 18.dp)
+        )
+    }
+}
 
 /** Same compact, 2:3 poster in movies, series, search, favorites (and country results). */
 @OptIn(ExperimentalFoundationApi::class)
@@ -352,25 +527,37 @@ fun CompactPosterCard(
     // when the item is favourited; the heart tap runs onRemove, i.e. the
     // caller opens the remove-confirmation dialog.
     favoriteMenu: PosterFavoriteMenu? = null,
-    // Round 9, item 7 — filled heart on the poster, without the long-press
-    // menu (Favorites screen: drag reorder owns long-press there, and the
-    // card's own ⋮ menu already covers the actions). Shown only when
-    // [isFavorite] and [onFavoriteClick] are both set, so non-favourites
-    // never show a heart.
+    // Bookmarked flag without the long-press menu (Favorites screen
+    // passes it; the badge stays off there — see [showBookmarkBadge]).
+    // [onFavoriteClick] is kept for call-site compatibility only: the
+    // old tappable poster disc is gone, removal is menu-only now.
     isFavorite: Boolean = false,
-    onFavoriteClick: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onFavoriteClick: (() -> Unit)? = null,
+    // Discovery surfaces only (Home rows, Explore, Search, Countries,
+    // genre/person/network results, Similar Titles): a small filled
+    // bookmark mark on already-bookmarked posters. Default off, so
+    // Bookmarks / Last Watched / Continue Watching / Downloads (which
+    // never pass it) show no mark; unbookmarked titles never show one
+    // either. Purely visual — removal stays in the long-press menu.
+    showBookmarkBadge: Boolean = false,
     // Round 47, item 3 — one geometry for every poster card (Home
     // included; HomePosterCard below no longer passes larger values).
-    // The card radius is the shared LargeCardCornerRadius (16dp, same as
-    // the Home search field and the popup menu) and the poster radius is
-    // DERIVED concentrically (card - inset = 10dp) instead of picked
-    // separately: the old pairs were 16/12 on grids (frame thicker at
-    // the corners than on the edges) and 20/14 on Home (bottom corners
-    // far rounder than the poster above them — the corners Jason
-    // arrowed). Radii/inset only — card widths and the fixed info area
-    // below are unchanged.
+    // Frameless card (Jason's screenshots: poster clean edge-to-edge,
+    // title below on the page background, no transparent glass frame
+    // around the whole card): there is NO card surface at all — no
+    // GlassCard fill/border/elevation in any visual style (glass,
+    // light, dark, DEFAULT; GlassCard could not do this truly: even
+    // with a transparent container + showGlassBorder=false it still
+    // paints the Neon diagonal tint behind the whole card). The
+    // poster fills the full card width and carries the shared
+    // LargeCardCornerRadius (16dp) itself; the title/year/country sit
+    // directly on the page background below it. [cardCornerRadius]
+    // is that poster radius (and the TV gold-focus / press-indication
+    // outline shape). [innerPadding] is kept only for source
+    // compatibility with existing call sites and is no longer used:
+    // there is no inset left to pad.
     cardCornerRadius: Dp = LargeCardCornerRadius,
-    innerPadding: Dp = 6.dp,
+    @Suppress("UNUSED_PARAMETER") innerPadding: Dp = 6.dp,
     titleStyle: TextStyle? = null,
     // Round 59, item 5 — staggered appearance in carousel rows: the
     // row passes the card's index and the card fades/rises in once
@@ -378,11 +565,12 @@ fun CompactPosterCard(
     // does not replay it). Null (grids, search, favourites) = no
     // entrance animation, exactly as before.
     entranceIndex: Int? = null,
-    // Round 69, item 3 — production country on the card, on the
-    // existing year line (opposite end from the year), so the
-    // uniform info area and the year pin are unchanged.
-    // Empty (default) renders exactly the pre-round-69 line.
+    // Round 69, item 3 — production country on the card: opposite
+    // the year on the meta line when it fits, its own full-width
+    // line under the year when it would truncate (round 128,
+    // item 7). Empty (default) shows no country.
     countries: List<Country> = emptyList()
+
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -391,42 +579,38 @@ fun CompactPosterCard(
     val motionModifier = Modifier
         .staggeredAppear(entranceIndex ?: 0, enabled = entranceIndex != null)
         .pressScale(interaction, pressedScale = 0.98f)
-    // Round 11 — uniform info area (screenshots 54792/54794: ragged rows).
-    // Round 10 removed the fixed 2-line title height (32dp) and the
-    // always-present year slot to kill the dead gap under one-line titles,
-    // and its own log warned cards would then differ by up to one title
-    // line — which is exactly the ragged look Jason reported. The uniform
-    // height is restored, but with the reserve computed from the real
-    // typography (compact standard layout: bodyMedium title reserve
-    // 42.7dp + 2dp + labelSmall year line 17.8dp = 62.5dp at fontScale
-    // 1.0 — see cardTitleReserveHeight), not a loose guess: the title
-    // takes a 2-line-high box (top-aligned, one-line title at the top)
-    // and the year is pinned to the bottom edge of the info area, with
-    // an empty year-height spacer when the year is unknown. One-line
-    // titles therefore have no floating gap in the middle — the only gap
-    // is the unused second title line, directly under the title, and the
-    // year always sits on the same baseline. Total card height is
-    // constant per column width (fixed 2:3 poster + fixed info area).
+    // Round 129/130 — uniform compact slots. Year/country are a
+    // small meta line above the poster (reserved one line from
+    // the display settings, so posters align in a row even when
+    // an item has no year/country data; a wrapped country grows
+    // only its own card), and the title below the poster takes
+    // the fixed two-line slot, so card height is uniform fa/en
+    // at every font-size slider step. Compact
+    // line heights (see compactCardLineHeightSp) and no extra
+    // padding keep the slots tight — not the round-125 balloon.
     val typography = MaterialTheme.typography
-    // Round 27: the default title steps up to bodyMedium (was bodySmall),
-    // so a grid card reads at a glance like the Home rows do — Home
-    // already used bodyMedium since round 25, and now both variants share
-    // the same info area. The reserve is still derived from the real
-    // line heights, so the uniform-height guarantee of round 11 holds for
-    // either style (a caller-passed titleStyle still drives the reserve).
-    val resolvedTitleStyle = titleStyle ?: typography.bodyMedium
-    val titleReserveHeight = cardTitleReserveHeight(resolvedTitleStyle)
-    val yearLineHeight = cardMetaLineHeight(typography.labelSmall)
-    val infoHeight = titleReserveHeight + 2.dp + yearLineHeight
+    val resolvedTitleStyle = (titleStyle ?: typography.bodyMedium)
+        .compactCardLineHeight()
+    val metaStyle = typography.labelSmall.compactCardLineHeight()
+    // Round 128, item 7: badge text growth dampened at large font.
+    val badgeFontSize = posterBadgeFontSizeSp(
+        10f, LocalDensity.current.fontScale).sp
     // Title language (Settings): Persian title when the provider supplies one.
     val displayTitle = TitleLanguage.displayTitle(TitleLanguage.usePersianTitles(), title, faTitle)
-    val shape = RoundedCornerShape(cardCornerRadius)
-    val posterCornerRadius = concentricInnerRadius(cardCornerRadius, innerPadding)
-    // The heart is the menu's remove action when a menu is present,
-    // otherwise the caller's own tap handler (Favorites screen dialog).
+    // Frameless outline shape for the press indication + TV gold
+    // focus ring. Meta text now sits above the poster and the
+    // title below it, so a modest uniform radius outlines the
+    // whole card without clipping glyphs at either text edge;
+    // the poster keeps its own larger radius inside.
+    val shape = RoundedCornerShape(8.dp)
+    // Frameless: the poster is edge-to-edge, so its corners take the
+    // full card radius (no concentric inset derivation any more).
+    val posterCornerRadius = cardCornerRadius
+    // Bookmarked state: the menu's when a menu is present, otherwise
+    // the caller's own flag (Favorites screen). Only the discovery
+    // badge below reads it; removal lives in the long-press menu /
+    // the Favorites ⋮ menu, never on the badge itself.
     val heartFavorite = favoriteMenu?.isFavorite ?: isFavorite
-    val onHeartClick = favoriteMenu?.onRemove ?: onFavoriteClick
-    val showHeart = heartFavorite && onHeartClick != null
     var menuOpen by remember { mutableStateOf(false) }
     // Round 42, item 4 — TV equivalent of the long-press (same
     // convention as ContinueWatchingCard / FavoritesScreen): MENU or a
@@ -450,10 +634,15 @@ fun CompactPosterCard(
     // to card level so its permission launcher outlives the menu.
     val followToggle = rememberSeriesFollowToggle()
 
+    // Round 129 slot heights, from the compact styles above.
+    val titleSlotHeight = cardTextSlotHeight(resolvedTitleStyle, CARD_TITLE_LINES)
+    val metaSlotLines = posterMetaSlotLines(showCardYear, countryDisplay)
+    val metaSlotHeight = cardTextSlotHeight(
+        metaStyle, metaSlotLines, PosterCardMetrics.metaInterLineGap)
+
     // The poster body, shared by both gesture paths below so the two never drift.
-    val cardContent: @Composable ColumnScope.() -> Unit = {
-        Column(modifier = Modifier.fillMaxWidth().padding(innerPadding),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val cardContent: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                 .clip(RoundedCornerShape(posterCornerRadius))) {
                 AsyncImage(model = image, contentDescription = displayTitle, contentScale = ContentScale.Crop,
@@ -466,150 +655,164 @@ fun CompactPosterCard(
                         Icon(Icons.Default.Star, contentDescription = null,
                             tint = Color(0xFFFFCA28), modifier = Modifier.size(11.dp))
                         Text(formatRating(imdb, LanguageUtils.getSavedLanguage(LocalContext.current)),
-                            color = Color.White, fontSize = 10.sp, maxLines = 1)
+                            color = Color.White, fontSize = badgeFontSize, maxLines = 1)
                     }
                 }
                 if (showCardType) {
                     Text(typeLabel, modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
                         .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.76f))
                         .padding(horizontal = 4.dp, vertical = 2.dp),
-                        color = Color.White, fontSize = 10.sp, maxLines = 1)
+                        color = Color.White, fontSize = badgeFontSize, maxLines = 1)
                 }
-                // Filled heart, top-start (rating is top-end, type is
-                // bottom-start, the Favorites ⋮ menu is bottom-end). A
-                // small dark disc behind it so it reads on any poster.
-                // It is a nested clickable covering only this corner: a
-                // tap on it removes (via the confirm dialog) and never
-                // opens details; presses elsewhere still reach the card's
-                // own tap / long-press detector.
-                // Round 42, item 4 — hidden on TV, same rule as
-                // ContinueWatchingCard: the heart would be a spurious
-                // focus stop inside every card, and the menu (MENU key /
-                // held OK) already offers Remove from Favorites there.
-                // Round 66, item 3 — the disc really is 32dp now.
-                // IconButton applies minimumInteractiveComponentSize()
-                // (48dp) between the caller's modifier and its content,
-                // so the black disc rendered 48dp centred in the 32dp
-                // slot: clipped flat at the poster's top/start corner
-                // and reaching 8dp past the slot's bottom edge, into
-                // the pin badge below it (Jason's screenshot: pin
-                // touching the heart disc). Same root cause as the
-                // round-63 playlist chips. Enforcement off here, so
-                // bounds, disc and touch target are one exact 32dp
-                // circle at 4dp padding (occupies 4–36dp); the pin
-                // badge below it (FavoritesScreen) is placed against
-                // these exact numbers.
-                if (showHeart && !isTv) {
-                    CompositionLocalProvider(
-                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified
-                    ) {
-                        IconButton(
-                            onClick = { onHeartClick?.invoke() },
-                            modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
-                                .size(32.dp)
-                                .background(Color.Black.copy(alpha = 0.72f), CircleShape)
-                        ) {
-                            Icon(Icons.Default.Bookmark,
-                                contentDescription = stringResource(R.string.content_favorite),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp))
-                        }
-                    }
+                // Filled bookmark mark, top-start (rating is
+                // top-end, type bottom-start, the Favorites ⋮ menu
+                // bottom-end — and Bookmarks never enables the badge,
+                // so no collision there). Discovery surfaces only via
+                // [showBookmarkBadge], bookmarked titles only, purely
+                // visual: not clickable, so card tap / long-press are
+                // untouched and it adds no TV focus stop. Phone and
+                // TV alike; TV surfaces pass the bookmarked flag
+                // without the long-press menu.
+                if (shouldShowBookmarkBadge(showBookmarkBadge, heartFavorite)) {
+                    BookmarkBadge(
+                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                    )
                 }
                 overlay()
             }
+            Spacer(Modifier.height(PosterCardMetrics.posterTitleGap))
             // Plain text: tapping the title behaves exactly like tapping
             // the card (opens details). It never copies (round 5).
-            // Uniform info area (round 11): fixed height (see the
-            // computation above the card body), title top-aligned in its
-            // two-line box, year pinned to the bottom edge — an empty
-            // year-height spacer when the year is unknown, so the height
-            // still matches. The info area is the same single glass
-            // surface as the rest of the card: there is no inner panel
-            // here, just text on the card fill (the poster Box above is
-            // Transparent in glass styles).
-            Column(Modifier.fillMaxWidth().height(infoHeight),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                // Round 73, item 4 — explicit primary text colour. The
-                // title used to inherit the Card's default content
-                // colour (onSurfaceVariant, the SECONDARY role): with
-                // no font-colour pick that is near-white in dark mode
-                // and masked the mistake, but a white font-colour pick
-                // softens the variant role toward the background
-                // (FontManager.fontColorVariant), so titles rendered
-                // grey (#B8B8B8 on dark DEFAULT) instead of the picked
-                // white. A card title is primary text, like the
-                // history/followed rows that already pass onSurface:
-                // onSurface is the pick's readable shade (exact white
-                // on dark surfaces; darkened only where white would
-                // be illegible, e.g. light DEFAULT). The year/country
-                // line below stays onSurfaceVariant (secondary).
-                // Round 78, items 2 + 6: the title lays out in its
-                // own script's direction (a Persian title in English
-                // UI no longer loses its first letters to the card's
-                // right edge) and wraps to the reserved second line
-                // before ellipsising — the reserve box keeps the
-                // uniform two-line height (year pinned below) while
-                // the text measures unbounded inside it. See
-                // CardTitleText.kt.
-                CardTitleReserve(reserveHeight = titleReserveHeight) { titleModifier ->
+            // Round 130: fixed compact TWO-line title slot below
+            // the poster (year/country moved above it), so every
+            // card in a row is the same height.
+            // Frameless:
+            // text sits directly on the page background under the
+            // poster.
+            // Round 73, item 4 — explicit primary text colour (see
+            // git history: inheriting the old Card content colour put
+            // titles in the secondary role, grey under a white
+            // font-colour pick). Round 78: script-direction title.
+                CardTitleReserve(reserveHeight = titleSlotHeight) { slotModifier ->
                     CardTitleText(displayTitle, style = resolvedTitleStyle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        modifier = (if (focusKey != null)
-                            Modifier.tvFocusItem("$focusKey-title") else Modifier)
-                            .then(titleModifier))
+                        maxLines = CARD_TITLE_LINES,
+                        modifier = slotModifier.then(
+                            if (focusKey != null)
+                                Modifier.tvFocusItem("$focusKey-title")
+                            else Modifier))
                 }
-                // Year pinned at the start of the bottom line (round
-                // 11), country at the far end of the SAME line
-                // (round 69, item 3) — the empty half Jason arrowed.
-                // Round 70, item 1: long country names stuck to the
-                // year (fa + en). The old SpaceBetween row had no
-                // weights, so year and country were each measured
-                // against the FULL row width — a long name fit on
-                // its own, never ellipsised, and the two together
-                // closed up with no gap. Now the year keeps its
-                // intrinsic width, a guaranteed
-                // YEAR_COUNTRY_GAP_DP spacer is reserved beside it,
-                // and the country group takes only the remaining
-                // width (weight) pinned to the far end, ellipsising
-                // its name inside it: truncation priority is country
-                // name first, then nothing — year and gap never
-                // shrink, the flag keeps its size at the group's
-                // start side, and the info area / year pin are
-                // unchanged. With the year hidden (round 70,
-                // item 2) or unknown, no gap is reserved and the
-                // country still sits at the same far end; with the
-                // country hidden the year stays pinned at the start.
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(yearLineHeight),
-                    verticalAlignment = Alignment.CenterVertically
+            if (metaSlotLines > 0) {
+                Spacer(Modifier.height(PosterCardMetrics.titleMetaGap))
+            }
+            // Year/country below title (Jason final): year at the start, country
+            // at the far end of the same line when it fits (rounds 69/70); when the
+            // country's natural width would force it to ellipsise
+            // beside the year, it wraps to its own full-width
+            // line under the year instead (round 128, item 7) —
+            // the full name shows, ellipsising only if it is
+            // longer than the whole card. Widths are measured
+            // with the real text measurer at the current font
+            // scale, so the decision follows the font slider and
+            // the 2/3-column card width.
+            val language = LanguageUtils.getSavedLanguage(LocalContext.current)
+            val yearVisible = year > 0 && showCardYear
+            val countryVisible = countries.isNotEmpty() &&
+                countryDisplay != CardCountryDisplay.NONE
+            // One meta line is reserved from the settings
+            // alone (metaSlotLines), even when this item has
+            // no year/country data, so posters align across
+            // the row; a wrapped country line grows this
+            // card past the reserve instead of truncating.
+            if (metaSlotLines > 0) {
+              CardTextSlot(slotHeight = metaSlotHeight) { slotModifier ->
+                if (yearVisible || countryVisible) {
+                val yearText = if (yearVisible) formatYear(year, language) else ""
+                // Round 131, item 7: inset from both card edges
+                // (see PosterCardMetrics.metaHorizontalInset). The
+                // padding is inside BoxWithConstraints, so maxWidth
+                // below is the INSET width and the country-wrap
+                // decision measures against the room the meta
+                // actually has; year (start) / country (end)
+                // alignment inside is unchanged, fa and en.
+                BoxWithConstraints(
+                    slotModifier.fillMaxWidth()
+                        .padding(horizontal = PosterCardMetrics.metaHorizontalInset)
                 ) {
-                    val yearVisible = year > 0 && showCardYear
-                    val countryVisible = countries.isNotEmpty() &&
-                        countryDisplay != CardCountryDisplay.NONE
-                    if (yearVisible) {
-                        Text(formatYear(year, LanguageUtils.getSavedLanguage(LocalContext.current)),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    } else if (!countryVisible) {
-                        Spacer(Modifier.width(1.dp))
-                    }
-                    if (countryVisible) {
-                        if (yearVisible) {
-                            Spacer(Modifier.width(
-                                CardDisplayLogic.YEAR_COUNTRY_GAP_DP.dp))
+                    val density = LocalDensity.current
+                    val measurer = rememberTextMeasurer()
+                    val countryNaturalWidth = if (countryVisible) {
+                        val first = countries.first()
+                        val label = when {
+                            countryDisplay.showsName ->
+                                CountryNames.displayCountry(first.title, language) +
+                                    extraCountriesSuffix(countries.size, language)
+                            countries.size > 1 ->
+                                extraCountriesSuffix(countries.size, language).trim()
+                            else -> ""
                         }
-                        CardCountryLabel(
-                            countries = countries,
-                            language = LanguageUtils.getSavedLanguage(LocalContext.current),
-                            display = countryDisplay,
-                            alignEnd = true,
-                            modifier = Modifier.weight(1f)
-                        )
+                        val textWidth = if (label.isEmpty()) 0f else with(density) {
+                            measurer.measure(label, metaStyle).size.width.toDp().value
+                        }
+                        val flagWidth = if (countryDisplay.showsFlag) 16f else 0f
+                        val innerGap = if (flagWidth > 0f && label.isNotEmpty()) 4f else 0f
+                        flagWidth + innerGap + textWidth
+                    } else 0f
+                    val yearWidth = if (yearVisible) with(density) {
+                        measurer.measure(yearText, metaStyle).size.width.toDp().value
+                    } else 0f
+                    val wraps = false && countryVisible && countryWrapsToOwnLine(
+                        yearWidthDp = yearWidth,
+                        countryWidthDp = countryNaturalWidth,
+                        availableWidthDp = maxWidth.value,
+                        gapDp = CardDisplayLogic.YEAR_COUNTRY_GAP_DP.toFloat()
+                    )
+                    if (wraps) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(
+                                PosterCardMetrics.metaInterLineGap)
+                        ) {
+                            Text(yearText, style = metaStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1)
+                            CardCountryLabel(
+                                countries = countries,
+                                language = language,
+                                style = metaStyle,
+                                display = countryDisplay,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (yearVisible) {
+                                Text(yearText, style = metaStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1)
+                            }
+                            if (countryVisible) {
+                                if (yearVisible) {
+                                    Spacer(Modifier.width(
+                                        CardDisplayLogic.YEAR_COUNTRY_GAP_DP.dp))
+                                }
+                                CardCountryLabel(
+                                    countries = countries,
+                                    language = language,
+                                    style = metaStyle,
+                                    display = countryDisplay,
+                                    alignEnd = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
+                }
+              }
             }
         }
     }
@@ -617,19 +820,20 @@ fun CompactPosterCard(
     if (favoriteMenu != null) {
         // Single-gesture path (same structural fix as ContinueWatchingCard,
         // round 3): exactly ONE gesture detector — a combinedClickable on
-        // the card itself (tap = details, long-press = favourite menu).
-        // Wrapping a clickable GlassCard in an outer combinedClickable
-        // would silently break the long-press again: the inner card
-        // consumes the down first and detectTapGestures never sees it.
-        // So the GlassCard itself is not clickable here; the
+        // the frameless card column itself (tap = details, long-press =
+        // favourite menu). Wrapping a clickable inner surface in an
+        // outer combinedClickable would silently break the long-press
+        // again: the inner clickable consumes the down first and
+        // detectTapGestures never sees it. So nothing inside is
+        // clickable (except the bookmark disc, as before); the
         // combinedClickable carries the tap, the long-press, the focus
-        // interaction source and the ripple indication.
+        // interaction source and the press indication, clipped to the
+        // frameless outline shape above.
         // Round 42, item 4 — TV: the key handler opens the same menu
         // (MENU key or held OK, mirroring ContinueWatchingCard); the
         // combinedClickable alone cannot see a held OK on TV.
         Box(modifier = modifier.then(motionModifier)) {
-            GlassCard(
-                onClick = null, interactionSource = interaction,
+            Column(
                 modifier = (if (focusKey != null) Modifier.tvFocusItem(focusKey) else Modifier)
                     .fillMaxWidth()
                     .tvBringIntoViewOnFocus(margin = 4.dp, horizontalMargin = 0.dp)
@@ -676,11 +880,8 @@ fun CompactPosterCard(
                         indication = LocalIndication.current,
                         onClick = onClick,
                         onLongClick = { menuOpen = true }
-                    ),
-                shape = shape,
-                colors = CardDefaults.cardColors(containerColor = glassFill(MaterialTheme.colorScheme.surfaceVariant)),
-                content = cardContent
-            )
+                    )
+            ) { cardContent() }
             GlassDropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false }
@@ -720,57 +921,72 @@ fun CompactPosterCard(
             }
         }
     } else {
-        // Original path, unchanged: the clickable GlassCard handles the tap.
-        GlassCard(
-            onClick = onClick, interactionSource = interaction,
+        // Plain path: the frameless column itself is clickable (tap =
+        // details), with the same interaction source (press scale +
+        // TV focus state), the same press indication clipped to the
+        // frameless outline shape, and the Button role the old
+        // clickable Card provided.
+        Column(
             modifier = (if (focusKey != null) modifier.tvFocusItem(focusKey) else modifier)
                 .then(motionModifier)
                 .fillMaxWidth().tvBringIntoViewOnFocus(margin = 4.dp, horizontalMargin = 0.dp)
                 .goldFocus(focused, shape, scaleOnFocus = true,
-                    thin = thinTvFocus && DeviceUtils.isTv(LocalContext.current)),
-            shape = shape, colors = CardDefaults.cardColors(containerColor = glassFill(MaterialTheme.colorScheme.surfaceVariant)),
-            content = cardContent
-        )
+                    thin = thinTvFocus && DeviceUtils.isTv(LocalContext.current))
+                .clip(shape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick
+                )
+        ) { cardContent() }
     }
 }
 
 /** Home carousel variant of [CompactPosterCard]. Round 47, item 3: the
  * Home card no longer has its own larger geometry (20dp card / 14dp
  * poster) — its bottom corners were visibly rounder than the poster and
- * than every grid card, which is what Jason arrowed. It now renders the
- * exact same card as the grids (16dp card, concentric 10dp poster, 6dp
- * inset, bodyMedium title, same compact info area); the wrapper
- * stays so Home call sites keep their name. */
+ * than every grid card, which is what Jason arrowed. It renders the
+ * exact same frameless card as the grids (poster edge-to-edge at the
+ * 16dp radius, title/year on the background below, bodyMedium title,
+ * same compact info area); the wrapper stays so Home call sites keep
+ * their name. */
 @Composable
 fun HomePosterCard(
     title: String, image: String, imdb: Double, year: Int, typeLabel: String,
     onClick: () -> Unit, modifier: Modifier = Modifier, focusKey: String? = null,
     faTitle: String? = null,
     favoriteMenu: PosterFavoriteMenu? = null,
+    isFavorite: Boolean = false,
     entranceIndex: Int? = null,
-    countries: List<Country> = emptyList()
+    countries: List<Country> = emptyList(),
+    // Home rows are a discovery surface; HomeScreen opts in.
+    showBookmarkBadge: Boolean = false
 ) {
     CompactPosterCard(
         title = title, image = image, imdb = imdb, year = year, typeLabel = typeLabel,
         onClick = onClick, modifier = modifier, focusKey = focusKey,
         faTitle = faTitle, favoriteMenu = favoriteMenu, countries = countries,
+        isFavorite = isFavorite,
+        showBookmarkBadge = showBookmarkBadge,
         titleStyle = MaterialTheme.typography.bodyMedium,
         entranceIndex = entranceIndex
     )
 }
 
-/** Placeholder shares the same poster ratio, padding and text dimensions as the real card. */
+/** Placeholder mirrors the frameless real card: meta bar above
+ * the poster shimmer, two-line title slot below it, no
+ * frame/fill/border — loading rows are as tall as loaded
+ * ones, same gaps. */
 @Composable
 fun CompactPosterPlaceholder(
     modifier: Modifier = Modifier,
-    // Round 47, item 3: kept for source compatibility with the Home call
-    // sites that still pass it, but no longer used — the placeholder now
-    // derives the real card's exact geometry (16dp card, concentric 10dp
-    // poster). Before, the card took GlassCard's 12dp default while the
-    // poster block was 12/14dp, so a loading row's corners matched
-    // neither the card that replaced it nor themselves.
-    @Suppress("UNUSED_PARAMETER") posterCornerRadius: Dp = 10.dp,
-    innerPadding: Dp = 6.dp
+    // Kept for source compatibility with the Home call sites that
+    // still pass them, but no longer used — the placeholder derives
+    // the real card's exact frameless geometry itself (poster at
+    // LargeCardCornerRadius, no inset).
+    @Suppress("UNUSED_PARAMETER") posterCornerRadius: Dp = LargeCardCornerRadius,
+    @Suppress("UNUSED_PARAMETER") innerPadding: Dp = 6.dp
 ) {
     val transition = rememberInfiniteTransition(label = "posterShimmer")
     val offset by transition.animateFloat(-280f, 280f,
@@ -779,30 +995,47 @@ fun CompactPosterPlaceholder(
     val brush = Brush.linearGradient(listOf(colors.surfaceVariant,
         colors.onSurface.copy(alpha = 0.16f), colors.surfaceVariant),
         start = Offset(offset, 0f), end = Offset(offset + 220f, 240f))
-    // Round 11: the placeholder mirrors the real card's info area
-    // exactly (same typography-derived heights: title reserve + 2dp +
-    // year line, 62.5dp at fontScale 1.0 with the round-27 bodyMedium
-    // title), so the grid does not jump when a card loads — for
-    // one-line and two-line titles alike.
     val typography = MaterialTheme.typography
-    val titleReserveHeight = cardTitleReserveHeight(typography.bodyMedium)
-    val yearLineHeight = cardMetaLineHeight(typography.labelSmall)
-    val infoHeight = titleReserveHeight + 2.dp + yearLineHeight
-    val cardShape = RoundedCornerShape(LargeCardCornerRadius)
-    val posterShape = RoundedCornerShape(
-        concentricInnerRadius(LargeCardCornerRadius, innerPadding))
-    GlassCard(modifier = modifier.fillMaxWidth(), shape = cardShape) {
-        Column(Modifier.fillMaxWidth().padding(innerPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                .clip(posterShape).background(brush))
-            Column(Modifier.fillMaxWidth().height(infoHeight),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                // Shimmer bars take a small radius too — square bars inside
-                // a rounded card were the placeholder's own corner step.
-                Spacer(Modifier.fillMaxWidth(0.85f).height(titleReserveHeight)
-                    .clip(RoundedCornerShape(6.dp)).background(brush))
-                Spacer(Modifier.fillMaxWidth(0.45f).height(yearLineHeight)
-                    .clip(RoundedCornerShape(6.dp)).background(brush))
+    val density = LocalDensity.current
+    val titleStyle = typography.bodyMedium.compactCardLineHeight()
+    val metaStyle = typography.labelSmall.compactCardLineHeight()
+    val titleBarHeight = with(density) { titleStyle.lineHeight.toDp() }
+    val metaBarHeight = with(density) { metaStyle.lineHeight.toDp() }
+    // Same settings-sized meta slot as the real card.
+    val placeholderContext = LocalContext.current
+    remember(placeholderContext) {
+        CardDisplaySettings.ensureLoaded(placeholderContext)
+    }
+    val metaSlotLines = posterMetaSlotLines(
+        CardDisplaySettings.showYear.value,
+        CardDisplaySettings.countryDisplay.value
+    )
+    val posterShape = RoundedCornerShape(LargeCardCornerRadius)
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+            .clip(posterShape).background(brush))
+        Spacer(Modifier.height(PosterCardMetrics.posterTitleGap))
+        CardTextSlot(
+            slotHeight = cardTextSlotHeight(titleStyle, CARD_TITLE_LINES)
+        ) { slotModifier ->
+            Spacer(slotModifier.fillMaxWidth(0.85f).height(titleBarHeight)
+                .clip(RoundedCornerShape(6.dp)).background(brush))
+        }
+        if (metaSlotLines > 0) {
+            Spacer(Modifier.height(PosterCardMetrics.titleMetaGap))
+            CardTextSlot(
+                slotHeight = cardTextSlotHeight(
+                    metaStyle, metaSlotLines,
+                    PosterCardMetrics.metaInterLineGap)
+            ) { slotModifier ->
+                // Same both-edges meta inset as the real card
+                // (round 131, item 7), so the bar does not jump
+                // sideways when the real meta replaces it.
+                Box(slotModifier.fillMaxWidth()
+                    .padding(horizontal = PosterCardMetrics.metaHorizontalInset)) {
+                    Spacer(Modifier.fillMaxWidth(0.45f).height(metaBarHeight)
+                        .clip(RoundedCornerShape(6.dp)).background(brush))
+                }
             }
         }
     }

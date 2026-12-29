@@ -9,7 +9,7 @@
 
 [![آخرین نسخه](https://img.shields.io/github/v/release/namaplay/NamaPlay?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases/latest)
 [![دانلودها](https://img.shields.io/github/downloads/namaplay/NamaPlay/total?style=flat-square&color=brightgreen)](https://github.com/namaplay/NamaPlay/releases)
-[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#-نصب)
+[![Android 6.0+](https://img.shields.io/badge/Android-6.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#-نصب)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#-فناوری‌ها)
 [![Build](https://img.shields.io/github/actions/workflow/status/namaplay/NamaPlay/check-android.yml?branch=master&style=flat-square&label=build)](https://github.com/namaplay/NamaPlay/actions/workflows/check-android.yml)
 [![License: MIT](https://img.shields.io/github/license/namaplay/NamaPlay?style=flat-square)](LICENSE)
@@ -130,7 +130,7 @@
 2. فایل را باز کنید. اگر اندروید درخواست کرد، اجازهٔ نصب از مرورگر یا فایل‌منیجر را بدهید.
 3. نصب و اجرا کنید. ثبت‌نام لازم نیست.
 
-**پیش‌نیاز:** اندروید ۷.۰ (API 24) یا بالاتر.
+**پیش‌نیاز:** اندروید ۶٫۰ (API 23) یا بالاتر.
 
 > [!NOTE]
 > نما‌پلی جدید است و خارج از Google Play منتشر می‌شود، بنابراین ممکن است Google Play Protect هنگام نصب هشدار نشان دهد. برنامه را فقط از صفحهٔ رسمی Releases همین مخزن دانلود کنید. اگر به فایل دانلودشده اطمینان دارید، روی **More details** و سپس **Install anyway** بزنید. سورس کامل برنامه برای بررسی در همین مخزن موجود است و هر نسخه شامل آرشیو سورس (zip و tar.gz) هم هست.

@@ -69,7 +69,8 @@ class SearchRepository(context: Context) : BaseRepository(context) {
                 scanned
             }
             for (poster in posters) {
-                merged.putIfAbsent("${poster.type}:${poster.id}", poster)
+                val key = "${poster.type}:${poster.id}"
+                if (!merged.containsKey(key)) merged[key] = poster
             }
         }
         return merged.values.toList()
@@ -103,7 +104,8 @@ class SearchRepository(context: Context) : BaseRepository(context) {
                     }.awaitAll()
                 }
                 for (poster in selectNameMatches(results.filterNotNull().flatten(), names)) {
-                    found.putIfAbsent("${poster.type}:${poster.id}", poster)
+                    val key = "${poster.type}:${poster.id}"
+                    if (!found.containsKey(key)) found[key] = poster
                 }
             }
         }
@@ -342,7 +344,6 @@ class SearchRepository(context: Context) : BaseRepository(context) {
             } catch (e: Exception) {
                 emptyList()
             },
-            votes = parseVotes(posterObj),
             faTitle = parseFaTitle(description)
         )
     }
@@ -412,7 +413,8 @@ internal fun selectNameMatches(posters: List<Poster>, names: Set<String>): List<
     val seen = LinkedHashMap<String, Poster>()
     for (poster in posters) {
         if (com.namaplay.app.data.model.matchesActors(poster.description, names)) {
-            seen.putIfAbsent("${poster.type}:${poster.id}", poster)
+            val key = "${poster.type}:${poster.id}"
+            if (!seen.containsKey(key)) seen[key] = poster
         }
     }
     return seen.values.toList()

@@ -39,8 +39,8 @@ import com.namaplay.app.utils.StorageUtils
  * variable fonts (fontTools instancer, weights 400/500/600/700; Inter pinned
  * at opsz 14). Persian TTF names in res/font:
  * samim_regular.ttf, samim_medium.ttf, samim_bold.ttf;
- * shabnam_light.ttf, shabnam_regular.ttf, shabnam_medium.ttf, shabnam_bold.ttf;
- * sahel_light.ttf, sahel_regular.ttf, sahel_semibold.ttf, sahel_bold.ttf;
+ * shabnam_regular.ttf, shabnam_medium.ttf, shabnam_bold.ttf;
+ * sahel_regular.ttf, sahel_semibold.ttf, sahel_bold.ttf;
  * gandom_regular.ttf (Gandom ships Regular only upstream).
  * No fonts are downloaded or synthesized at runtime. Only present files may become compiled resources.
  * SIL Open Font License 1.1 attribution: Inter — Rasmus Andersson;
@@ -73,7 +73,6 @@ object FontManager {
                 // preserve them).
                 when (type) {
                     FontType.VAZIRMATN -> mapOf(
-                        "vazirmatn_light" to R.font.vazirmatn_light,
                         "vazirmatn_regular" to R.font.vazirmatn_regular,
                         "vazirmatn_medium" to R.font.vazirmatn_medium,
                         "vazirmatn_semibold" to R.font.vazirmatn_semibold,
@@ -85,13 +84,11 @@ object FontManager {
                         "samim_bold" to R.font.samim_bold
                     )
                     FontType.SHABNAM -> mapOf(
-                        "shabnam_light" to R.font.shabnam_light,
                         "shabnam_regular" to R.font.shabnam_regular,
                         "shabnam_medium" to R.font.shabnam_medium,
                         "shabnam_bold" to R.font.shabnam_bold
                     )
                     FontType.SAHEL -> mapOf(
-                        "sahel_light" to R.font.sahel_light,
                         "sahel_regular" to R.font.sahel_regular,
                         "sahel_semibold" to R.font.sahel_semibold,
                         "sahel_bold" to R.font.sahel_bold

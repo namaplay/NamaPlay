@@ -128,7 +128,11 @@ fun LastWatchedPanel(
     tvHeader: (@Composable (FocusRequester) -> Unit)? = null,
     tvTabFocus: FocusRequester? = null,
     tvEmptyAction: (() -> Unit)? = null,
-    phoneHeader: @Composable () -> Unit = {},
+    // The header receives the clear-all action (opens the existing
+    // confirmation dialog below) only while records exist, so it can
+    // put a compact trash disc at the end of the All/Movies/Series
+    // filter row; null = no disc (empty history / Bookmarks tab).
+    phoneHeader: @Composable (onClearHistory: (() -> Unit)?) -> Unit = {},
     // Round 121: All / Movies / Series filter from the
     // section header; filters the records shown here.
     typeFilter: FavoritesHeaderLogic.TypeFilter =
@@ -223,7 +227,9 @@ fun LastWatchedPanel(
     val listState = phoneListState ?: ownListState
     Box(modifier = modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
-        phoneHeader()
+        phoneHeader(
+            if (records.isNotEmpty()) ({ showClearDialog = true }) else null
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -235,14 +241,9 @@ fun LastWatchedPanel(
                 bottom = 8.dp + bottomBarClearance()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-        if (records.isNotEmpty()) {
-            item {
-                // Round 74, item 4: clear-all as a destructive pill;
-                // same action, same place as before.
-                HistoryClearAllButton(onClick = { showClearDialog = true },
-                    modifier = Modifier.tvFocusItem("history-clear").tvFocusBorder(CircleShape))
-            }
-        }
+        // No clear-all pill row here any more: the trash disc sits
+        // at the end of the header's filter row (see phoneHeader),
+        // saving this whole row. Same dialog, same clearing.
         item {
             HistorySectionHeading(stringResource(R.string.history_unfinished),
                 Icons.Default.PlayCircle, unfinished.size)
@@ -479,6 +480,7 @@ internal fun LastWatchedCard(
                         // a blank Text still reserved its height.
                         val episodeLine = listOfNotNull(entry.seasonTitle, entry.episodeTitle)
                             .filter { it.isMeaningful() }.joinToString(" · ")
+                            .localizeDigits(language)
                         if (episodeLine.isNotBlank()) {
                             Text(episodeLine,
                                 style = MaterialTheme.typography.bodySmall,
@@ -779,26 +781,6 @@ internal fun HistorySectionHeading(
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                     .padding(horizontal = 8.dp, vertical = 2.dp))
         }
-    }
-}
-
-/**
- * Round 74, item 4 — clear-all as a destructive pill instead of a
- * bare text button. Presentation only: callers pass the exact same
- * onClick and focus modifiers as before.
- */
-@Composable
-internal fun HistoryClearAllButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    TextButton(onClick = onClick,
-        modifier = Modifier.clip(CircleShape)
-            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.10f))
-            .then(modifier)) {
-        Icon(Icons.Default.Delete, contentDescription = null,
-            tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.history_clear_all),
-            color = MaterialTheme.colorScheme.error,
-            fontWeight = FontWeight.SemiBold)
     }
 }
 

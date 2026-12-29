@@ -42,6 +42,24 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
          * instead of an endless spinner (Bahrain report).
          */
         internal const val LOAD_TIMEOUT_MS = 15_000L
+
+        /**
+         * Round 134, item 7: identity of one retained
+         * playlist. Persian is one list; country/category
+         * lists are per selection, so returning to a mode
+         * restores exactly the list that was loaded for it
+         * (never another country's channels).
+         */
+        internal fun playlistCacheKey(
+            mode: TvBrowseMode,
+            country: String?,
+            category: String?
+        ): String = when (mode) {
+            TvBrowseMode.PERSIAN -> "persian"
+            TvBrowseMode.COUNTRY -> "country:" + (country ?: "")
+            TvBrowseMode.CATEGORY -> "category:" + (category ?: "")
+            TvBrowseMode.FAVORITES -> "favorites"
+        }
     }
 
     private val repository = IptvRepository()
@@ -51,6 +69,23 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Mode [allChannels] belongs to; a refresh failure keeps its
      * channels, a mode change must not show the old playlist. */
     private var loadedMode: TvBrowseMode? = null
+
+    /**
+     * Round 134, item 7: playlists already loaded this
+     * session, kept per mode/selection. Bookmarks replace
+     * [allChannels] wholesale, so before this, returning
+     * Bookmarks -> Persian cleared the list and showed the
+     * loading spinner again for channels that were on
+     * screen a moment earlier (and on a slow network that
+     * spinner sat there — Jason's stuck-loading report).
+     * Now the retained list is restored at once and the
+     * refresh runs behind it; a failed refresh keeps the
+     * channels with the inline error, never a bare spinner.
+     */
+    private val retainedPlaylists =
+        mutableMapOf<String, List<TvChannel>>()
+    private var retainedPersianCategories: List<String> =
+        emptyList()
 
     var browseMode by mutableStateOf(TvBrowseMode.PERSIAN)
         private set
@@ -174,6 +209,18 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Show only the favorite channels */
     fun selectFavorites() {
+        // Round 134, item 7: keep the playlist being left
+        // (e.g. Persian) so coming back restores it
+        // instantly instead of reloading from a spinner.
+        val leavingMode = loadedMode
+        if (leavingMode != null &&
+            leavingMode != TvBrowseMode.FAVORITES &&
+            allChannels.isNotEmpty()
+        ) {
+            retainedPlaylists[playlistCacheKey(
+                leavingMode, selectedCountry, selectedCategory
+            )] = allChannels
+        }
         loadGeneration++
         loadJob?.cancel()
         browseMode = TvBrowseMode.FAVORITES
@@ -194,7 +241,8 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     /** Reset to the default Persian channel list */
     fun selectPersianDefault() {
         if (browseMode == TvBrowseMode.PERSIAN &&
-            (allChannels.isNotEmpty() || isLoading)
+            (allChannels.isNotEmpty() ||
+                (isLoading && loadJob?.isActive == true))
         ) {
             selectedPersianCategory = null
             applyFilters()
@@ -211,7 +259,8 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     fun selectCountry(country: String) {
         if (browseMode == TvBrowseMode.COUNTRY &&
             selectedCountry == country &&
-            (allChannels.isNotEmpty() || isLoading)
+            (allChannels.isNotEmpty() ||
+                (isLoading && loadJob?.isActive == true))
         ) {
             selectedGroup = country
             applyFilters()
@@ -229,7 +278,8 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
     fun selectCategory(category: String) {
         if (browseMode == TvBrowseMode.CATEGORY &&
             selectedCategory == category &&
-            (allChannels.isNotEmpty() || isLoading)
+            (allChannels.isNotEmpty() ||
+                (isLoading && loadJob?.isActive == true))
         ) {
             selectedGroup = category
             applyFilters()
@@ -297,8 +347,27 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
         // its channels visible (and under an inline error if the
         // refresh fails); switching mode clears the old playlist.
         if (loadedMode != browseMode) {
-            allChannels = emptyList()
-            channels = emptyList()
+            // Round 134, item 7: restore this mode's
+            // retained playlist at once (Bookmarks ->
+            // Persian shows its channels immediately, no
+            // spinner); the fetch below refreshes behind
+            // them. Only a mode never loaded this session
+            // starts from an empty list + spinner.
+            val retained = retainedPlaylists[playlistCacheKey(
+                browseMode, selectedCountry, selectedCategory
+            )]
+            if (retained != null) {
+                allChannels = retained
+                loadedMode = browseMode
+                if (browseMode == TvBrowseMode.PERSIAN) {
+                    persianCategories =
+                        retainedPersianCategories
+                }
+                applyFilters()
+            } else {
+                allChannels = emptyList()
+                channels = emptyList()
+            }
         }
         loadJob = viewModelScope.launch {
             val self = currentCoroutineContext()[Job]
@@ -349,6 +418,9 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                     reloadFavorites()
                 }
                 allChannels = result
+                retainedPlaylists[playlistCacheKey(
+                    mode, country, category
+                )] = result
                 if (mode == TvBrowseMode.PERSIAN) {
                     persianCategories = result.asSequence()
                         .flatMap { it.group.split(';').asSequence() }
@@ -357,6 +429,7 @@ class LiveTvViewModel(application: Application) : AndroidViewModel(application) 
                         .distinct()
                         .sorted()
                         .toList()
+                    retainedPersianCategories = persianCategories
                 }
                 applyFilters()
             } catch (cancelled: CancellationException) {

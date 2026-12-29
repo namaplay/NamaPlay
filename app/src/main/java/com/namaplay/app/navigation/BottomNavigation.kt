@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -158,6 +159,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The per-tab `selectable` remains for semantics, focus and keyboard /
  * D-pad activation; touch is consumed by the row gesture, so a tap can
  * never fire twice.
+ *
+ * Round 130 — tap reliability (Bookmarks sometimes needed many
+ * taps): a vertical-drift tap and a slow tap released unmoved
+ * after reorder pickup now still select the pressed tab on
+ * release inside the bar (bottomBarReleaseSelectsDownTab), a
+ * fresh touch-down abandons a gesture whose pointer up/cancel
+ * was lost instead of being swallowed, and a throwing
+ * navigation can no longer kill this gesture owner.
  *
  * Round 81, item 10 — optional liquid-glass lens (Settings → Advanced
  * bottom-bar card, default OFF; lens OFF = the behaviour above,
@@ -272,7 +281,7 @@ private const val REORDER_LONG_PRESS_MS = 380L
  * across the bar) switches immediately, and the release position is
  * handled by the caller without hysteresis, so a deliberate drag
  * still lands exactly where the finger lifts. Pure math, unit
- * tested (Round60ScrubHysteresisTest).
+ * tested (ScrubHysteresisTest).
  */
 internal fun scrubTargetIndex(
     xPx: Float,
@@ -297,6 +306,35 @@ internal fun scrubTargetIndex(
     val depth = if (candidateSlot > currentSlot) xPx - slotStart
         else slotStart + slotWidth - xPx
     return if (depth >= slotWidth * hysteresisFraction) candidate else current
+}
+
+/**
+ * Round 130 — does releasing the finger select the tab it
+ * pressed, for the gesture modes that are not scrub (1) or
+ * lens-drag (4), which select by release position instead?
+ *
+ * Jason: Bookmarks (and by class every section) sometimes
+ * needs many taps / does not open. With the liquid lens on,
+ * selection is deferred to release, and two ordinary tap
+ * shapes silently ate it: a tap whose finger drifted
+ * vertical-dominant past touch slop (mode 3, "cancelled")
+ * never selected even when it lifted inside the same tab,
+ * and a slightly slow tap held past the 380ms reorder
+ * deadline (mode 2) picked the tab up and, released without
+ * moving, persisted the unchanged order instead of opening
+ * the section. A release inside the bar's vertical tolerance
+ * is a tap on the pressed tab in both shapes; a reorder that
+ * actually moved (order changed or dragged past slop) keeps
+ * its release-to-persist meaning and never navigates. Pure.
+ */
+internal fun bottomBarReleaseSelectsDownTab(
+    mode: Int,
+    insideBar: Boolean,
+    reorderMoved: Boolean
+): Boolean = insideBar && when (mode) {
+    0, 3 -> true
+    2 -> !reorderMoved
+    else -> false
 }
 
 /**
@@ -462,10 +500,11 @@ fun BottomNavigationBar(
     //  3. The touch target was shrunk by vertical padding (50dp of
     //     the 58dp pill) with no pressed state.
     // Fix: selection follows the section (like the TV sidebar), every
-    // tap/scrub navigates through here, Home never restores a saved
-    // stack (it is the root — popping to it IS landing on it), the
-    // target is the full bar height, and the pressed/selected disc
-    // shows the tap registered. Sibling tabs share the same path.
+    // tap/scrub navigates through here, the startup section (first
+    // in the user's order, Home by default) never restores a saved
+    // stack (it is the anchor — popping to it IS landing on it),
+    // the target is the full bar height, and the pressed/selected
+    // disc shows the tap registered. Sibling tabs share the path.
     fun selectTab(route: String) {
         // Round 111: always land on the tapped section root.
         // From a bar-visible sub-route (Search / full lists /
@@ -477,7 +516,19 @@ fun BottomNavigationBar(
         // guard) exactly, and pops only the sub-route first.
         // Gesture, scrub, reorder and lens paths are untouched:
         // they all funnel through here as before.
-        AppScreens.navigateToSection(navController, route)
+        // Round 130: a navigation that throws (stale graph /
+        // saved-stack state) must never kill the bar's single
+        // pointerInput coroutine — the per-tab selectable is
+        // consumed by that gesture, so a dead loop means every
+        // tab stops responding until the bar recomposes. The
+        // tap is dropped, the next tap retries from live state.
+        try {
+            AppScreens.navigateToSection(navController, route)
+        } catch (_: IllegalStateException) {
+            // See above: keep the gesture owner alive.
+        } catch (_: IllegalArgumentException) {
+            // See above: keep the gesture owner alive.
+        }
     }
     // The gesture below runs in one pointerInput(Unit); it reads the
     // latest values through these so a route/order change mid-scrub
@@ -665,10 +716,24 @@ fun BottomNavigationBar(
                         // LazyRow below.
                         awaitPointerEventScope {
                             val slop = viewConfiguration.touchSlop
+                            // Round 130: a fresh touch-down that
+                            // arrives while the previous gesture
+                            // is still waiting for its pointer
+                            // (its up/cancel was lost — system
+                            // gesture takeover, window focus
+                            // change, a second finger) abandons
+                            // that gesture and is processed here
+                            // instead of being swallowed by the
+                            // inner loop forever, which left
+                            // every tab dead until the bar
+                            // happened to recompose.
+                            var pendingDown: PointerInputChange? = null
                             while (true) {
-                                val downEvent = awaitPointerEvent(PointerEventPass.Initial)
-                                val down = downEvent.changes
-                                    .firstOrNull { it.changedToDown() } ?: continue
+                                val down = pendingDown ?: awaitPointerEvent(
+                                    PointerEventPass.Initial
+                                ).changes.firstOrNull { it.changedToDown() }
+                                    ?: continue
+                                pendingDown = null
                                 val orderAtDown = currentVisibleOrder
                                 if (orderAtDown.isEmpty()) continue
                                 val downIndex = BottomBarLogic.scrubIndex(
@@ -819,6 +884,12 @@ fun BottomNavigationBar(
                                 var lastX = down.position.x
                                 val downTime = System.currentTimeMillis()
                                 var released = false
+                                // Round 130: did a reorder pickup
+                                // actually move? A pickup released
+                                // unmoved is a slow tap, not a
+                                // reorder (see
+                                // bottomBarReleaseSelectsDownTab).
+                                var reorderMoved = false
 
                                 while (!released) {
                                     // While undecided, wake at the
@@ -853,29 +924,100 @@ fun BottomNavigationBar(
                                         continue
                                     }
                                     val change = event.changes
-                                        .firstOrNull { it.id == down.id } ?: continue
+                                        .firstOrNull { it.id == down.id }
+                                    if (change == null) {
+                                        // Round 130: our pointer is
+                                        // gone from the event. If a
+                                        // NEW finger went down, the
+                                        // old gesture's up/cancel
+                                        // was lost — abandon it
+                                        // (revert any reorder/lens
+                                        // state) and hand the new
+                                        // down to the outer loop
+                                        // instead of swallowing
+                                        // every later tap.
+                                        val newDown = event.changes
+                                            .firstOrNull {
+                                                it.changedToDown()
+                                            }
+                                        if (newDown != null) {
+                                            if (mode == 2) {
+                                                draggingRoute = null
+                                                dragOffsetX = 0f
+                                                currentTabRowState
+                                                    .pinScrollPositionForReorder()
+                                            }
+                                            if (lensOn) {
+                                                lensActive = false
+                                                lensCandidateRoute = null
+                                            }
+                                            pendingDown = newDown
+                                            released = true
+                                        }
+                                        continue
+                                    }
                                     when {
                                         change.changedToUp() -> {
                                             change.consume()
                                             released = true
                                             when (mode) {
-                                                // Tap: navigate to the
-                                                // pressed tab. Release
-                                                // far outside the bar
-                                                // cancels instead.
-                                                0 -> {
+                                                // Tap shapes (round
+                                                // 130): plain tap (0),
+                                                // vertical-drift tap
+                                                // (3) and slow tap
+                                                // picked up for
+                                                // reorder but released
+                                                // unmoved (2) all
+                                                // select the pressed
+                                                // tab when the finger
+                                                // lifts inside the
+                                                // bar's tolerance;
+                                                // far outside cancels.
+                                                // Lens on: selection
+                                                // happens here, on
+                                                // release, at the
+                                                // pressed tab. Lens
+                                                // off already
+                                                // navigated on down,
+                                                // so this is the
+                                                // guarded no-op retry.
+                                                0, 2, 3 -> {
                                                     val inside =
                                                         change.position.y in
                                                         -24.dp.toPx()..(size.height + 24.dp.toPx())
-                                                    // Lens on: tap
-                                                    // selects on release,
-                                                    // far-outside cancels.
-                                                    if (lensOn) lensEnd(
-                                                        inside,
-                                                        change.position.x
-                                                    ) else if (inside) {
-                                                        currentSelectTab(
+                                                    if (mode == 2) {
+                                                        draggingRoute = null
+                                                        dragOffsetX = 0f
+                                                        if (reorderMoved) {
+                                                            // Real
+                                                            // reorder:
+                                                            // persist,
+                                                            // never
+                                                            // navigate.
+                                                            BottomBarSettings
+                                                                .updateOrder(
+                                                                    context,
+                                                                    dragOrder
+                                                                )
+                                                        }
+                                                    }
+                                                    if (bottomBarReleaseSelectsDownTab(
+                                                            mode, inside,
+                                                            reorderMoved
+                                                        )
+                                                    ) {
+                                                        if (lensOn) lensEnd(
+                                                            true,
+                                                            down.position.x
+                                                        ) else currentSelectTab(
                                                             downRoute
+                                                        )
+                                                    } else if (lensOn &&
+                                                        mode != 2
+                                                    ) {
+                                                        lensEnd(
+                                                            false,
+                                                            change.position.x
                                                         )
                                                     }
                                                 }
@@ -911,14 +1053,6 @@ fun BottomNavigationBar(
                                                         -24.dp.toPx()..(size.height + 24.dp.toPx()),
                                                     change.position.x
                                                 )
-                                                // Reorder: persist.
-                                                2 -> {
-                                                    BottomBarSettings.updateOrder(
-                                                        context, dragOrder
-                                                    )
-                                                    draggingRoute = null
-                                                    dragOffsetX = 0f
-                                                }
                                             }
                                         }
                                         !change.pressed -> {
@@ -944,8 +1078,14 @@ fun BottomNavigationBar(
                                             when (mode) {
                                                 0 -> when {
                                                     // Vertical-dominant: a
-                                                    // scroll starting on the
-                                                    // bar; never switch.
+                                                    // scroll starting on
+                                                    // the bar; no scrub
+                                                    // switch. Round 130:
+                                                    // lifting back
+                                                    // inside the bar
+                                                    // still selects the
+                                                    // pressed tab (a
+                                                    // drifted tap).
                                                     kotlin.math.abs(dy) > slop &&
                                                         kotlin.math.abs(dy) >
                                                         kotlin.math.abs(dx) -> {
@@ -1045,6 +1185,19 @@ fun BottomNavigationBar(
                                                     )
                                                     val orderChanged =
                                                         step.ids != dragOrder
+                                                    // Round 130: any
+                                                    // real drag (past
+                                                    // slop, or an
+                                                    // actual swap)
+                                                    // makes the
+                                                    // release a
+                                                    // reorder, not a
+                                                    // slow tap.
+                                                    if (orderChanged ||
+                                                        kotlin.math.abs(dx) > slop
+                                                    ) {
+                                                        reorderMoved = true
+                                                    }
                                                     dragOrder = step.ids
                                                     dragOffsetX = step.offsetX
                                                     // Round 80, item 7:

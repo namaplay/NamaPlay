@@ -89,8 +89,7 @@ test NamaPlay and are listed for completeness.
 
 ## Fonts
 
-The font files in `app/src/main/res/font/` (and the duplicate
-Vazirmatn set in `app/src/main/assets/font/`) are licensed under the
+The font files in `app/src/main/res/font/` are licensed under the
 **SIL Open Font License, Version 1.1**
 ([`licenses/OFL-1.1.txt`](licenses/OFL-1.1.txt)). The fonts may be
 bundled and redistributed with this software provided the copyright
@@ -100,10 +99,10 @@ and must not use a Reserved Font Name without permission.
 
 | Family | Files / weights bundled | Copyright / authors |
 | --- | --- | --- |
-| Vazirmatn | Thin, ExtraLight, Light, Regular, Medium, SemiBold, Bold, ExtraBold, Black (`res/font/` and `assets/font/`) | Saber Rastikerdar and the Vazirmatn project authors |
-| Sahel | Light, Regular, SemiBold, Bold | Copyright 2015–2022 Saber Rastikerdar. Upstream Sahel releases note that any non-Arabic glyphs/data borrowed from Open Sans remain under the Apache License 2.0; that notice is retained here. |
+| Vazirmatn | Regular, Medium, SemiBold, Bold | Saber Rastikerdar and the Vazirmatn project authors |
+| Sahel | Regular, SemiBold, Bold | Copyright 2015–2022 Saber Rastikerdar. Upstream Sahel releases note that any non-Arabic glyphs/data borrowed from Open Sans remain under the Apache License 2.0; that notice is retained here. |
 | Samim | Regular, Medium, Bold | Saber Rastikerdar; upstream embedded notices retained |
-| Shabnam | Light, Regular, Medium, Bold | Copyright (c) 2015 Saber Rastikerdar, with Reserved Font Name "Shabnam" |
+| Shabnam | Regular, Medium, Bold | Copyright (c) 2015 Saber Rastikerdar, with Reserved Font Name "Shabnam" |
 | Gandom | Regular | Saber Rastikerdar; upstream embedded notices retained |
 | Inter | Regular, Medium, SemiBold, Bold | The Inter Project Authors (Rasmus Andersson and contributors) |
 | Poppins | Regular, Medium, SemiBold, Bold | The Poppins Project Authors (Indian Type Foundry, Jonny Pinhorn and contributors) |
@@ -154,6 +153,31 @@ repository:
   at runtime, including Live TV channel logos loaded remotely) remain
   the property of their respective owners. NamaPlay does not host or
   store media content; see `README.md`, "License and disclaimer".
+
+## Cast & Crew photos (loaded at runtime)
+
+The «دست‌اندرکاران» / Cast & Crew section on the movie and series
+details screens loads a photo for each credited person at runtime;
+no person photo is bundled with the app. Sources, in order:
+
+- **Wikipedia / Wikimedia** (English and Persian editions) — the
+  page image of the person's own article, fetched through the
+  MediaWiki API (`prop=pageimages`, standard 330px thumbnail;
+  the original file only in the fullscreen viewer) and served
+  from `thumb.wikimedia.org` / `upload.wikimedia.org`. For a
+  Persian name the Persian article's English langlink
+  (`prop=langlinks`) may lead to the same person's English
+  article image. Article text is CC BY-SA; each image keeps
+  its own license and author as recorded on its Wikimedia
+  Commons / Wikipedia file page.
+- **TVMaze** — people search (`api.tvmaze.com/search/people`, images
+  from `static.tvmaze.com`), used only when Wikipedia has no photo
+  for an exact name match (for a Persian name, under the English
+  langlink title above). TVMaze data is CC BY-SA; images remain
+  the property of their respective owners.
+
+Photos are shown only on an exact name match and are cached on the
+device; they are not redistributed by this project.
 
 ## License texts
 

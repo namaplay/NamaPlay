@@ -107,12 +107,14 @@ import com.namaplay.app.components.ViewModeToggle
 import com.namaplay.app.components.rememberGridColumns
 import com.namaplay.app.components.rememberPosterFavorites
 import com.namaplay.app.components.rememberViewMode
+import com.namaplay.app.components.rememberPosterLayoutScroll
 import com.namaplay.app.data.model.Country
 import com.namaplay.app.data.model.Poster
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.ui.search.SearchViewModel
 import com.namaplay.app.utils.DeviceUtils
 import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.utils.localizeTitleDigits
 import com.namaplay.app.utils.SectionVisibilitySettings
 import com.namaplay.app.utils.StorageUtils
 import com.namaplay.app.utils.EXPLORE_DEFAULT_GRID_COLUMNS
@@ -124,8 +126,8 @@ import androidx.compose.material.icons.filled.Refresh
 import com.namaplay.app.components.SectionHeading
 import com.namaplay.app.components.NoResultsMessage
 import com.namaplay.app.components.ScrollToTopButton
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 // Round 79, item 4 — reorderable Search countries row (shared
 // phone/TV composable below, mirroring LiveTvReorderableRow).
 import androidx.compose.foundation.gestures.scrollBy
@@ -789,7 +791,13 @@ fun RecentSearchChip(
                 modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                text = query,
+                // Display only: a Persian query's digits render
+                // Persian («شکار ۲۰۱۲»); tapping/removing still
+                // uses the raw stored query, and a Latin query
+                // («1917») stays exactly as typed.
+                text = query.localizeTitleDigits(
+                    LanguageUtils.getSavedLanguage(LocalContext.current)
+                ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1116,15 +1124,30 @@ fun SearchResultsGrid(
     val columns = gridColumns ?: DeviceUtils.getGridColumns(LocalContext.current)
     // API pages can repeat a title. Keep each focus target and lazy key unique.
     val uniquePosters = remember(posters) { posters.distinctBy { "${it.type}:${it.id}" } }
+    // Round 138, item 2: grid/list + 2/3 switches keep the first
+    // visible item instead of jumping to the top (see
+    // PosterLayoutScroll). The holder sits above the list branch
+    // so neither lazy state is disposed by a toggle; headerItems
+    // = 2 (the header slot + the toggle row, both layouts).
+    val layoutScroll = rememberPosterLayoutScroll(headerItems = 2)
+    val switchViewMode: (ViewMode) -> Unit = { target ->
+        layoutScroll.switchViewMode(viewMode, target, onViewModeChange)
+    }
+    val switchGridColumns: (Int) -> Unit = { target ->
+        layoutScroll.switchGridColumns(
+            viewMode, columns, target, onGridColumnsChange)
+    }
+    layoutScroll.RestoreEffect(viewMode, columns)
     if (viewMode == ViewMode.LIST) {
         SearchResultsList(posters = uniquePosters, navController = navController,
             context = context, header = header, onPosterClick = onPosterClick,
-            viewMode = viewMode, onViewModeChange = onViewModeChange,
-            posterFavorites = posterFavorites)
+            viewMode = viewMode, onViewModeChange = switchViewMode,
+            posterFavorites = posterFavorites,
+            listState = layoutScroll.listState)
         return
     }
-    // Round 77, item 2: hoisted for the scroll-to-top disc overlay.
-    val gridState = rememberLazyGridState()
+    // Round 77, item 2: scroll-to-top disc overlay reads gridState.
+    val gridState = layoutScroll.gridState
     Box(modifier = Modifier.fillMaxSize()) {
     LazyVerticalGrid(
         state = gridState,
@@ -1135,13 +1158,14 @@ fun SearchResultsGrid(
         // draw behind the colourless bar (see bottomBarClearance).
         contentPadding = PaddingValues(bottom = bottomBarClearance()),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Round 128, item 7: 16dp grid row gap.
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         // Grid/list switch, at the top of the results next to the search bar.
         item(key = "view-mode", span = { GridItemSpan(maxLineSpan) }) {
-            ViewModeToggleRow(current = viewMode, onChange = onViewModeChange,
-                gridColumns = columns, onGridColumnsChange = onGridColumnsChange)
+            ViewModeToggleRow(current = viewMode, onChange = switchViewMode,
+                gridColumns = columns, onGridColumnsChange = switchGridColumns)
         }
         items(uniquePosters, key = { "${it.type}:${it.id}" }) { poster ->
             PosterItem(
@@ -1198,10 +1222,11 @@ fun SearchResultsList(
     onPosterClick: () -> Unit = {},
     viewMode: ViewMode = ViewMode.GRID,
     onViewModeChange: (ViewMode) -> Unit = {},
-    posterFavorites: PosterFavoriteState? = null
+    posterFavorites: PosterFavoriteState? = null,
+    // Round 138, item 2: hoisted above the grid/list branch by
+    // SearchResultsGrid (PosterLayoutScroll) so a toggle keeps scroll.
+    listState: LazyListState = rememberLazyListState()
 ) {
-    // Round 77, item 2: hoisted for the scroll-to-top disc overlay.
-    val listState = rememberLazyListState()
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
@@ -1233,7 +1258,21 @@ fun SearchResultsList(
                     }
                 },
                 faTitle = poster.faTitle, countries = poster.country,
-                favoriteMenu = posterFavorites?.menuFor(poster)
+                genres = poster.genres,
+                favoriteMenu = posterFavorites?.menuFor(poster),
+                showBookmarkBadge = true,
+                // Movies only: a series row never probes a
+                // runtime into its season-count slot.
+                durationProbeSources = if (poster.isMovie()) {
+                    poster.sources
+                } else {
+                    emptyList()
+                },
+                durationProbeKey = if (poster.isMovie()) {
+                    "movie:${poster.id}"
+                } else {
+                    null
+                }
             )
         }
     }
@@ -1245,13 +1284,16 @@ fun SearchResultsList(
 fun PosterItem(
     poster: Poster,
     onClick: () -> Unit,
-    favoriteMenu: PosterFavoriteMenu? = null
+    favoriteMenu: PosterFavoriteMenu? = null,
+    isFavorite: Boolean = false
 ) {
     CompactPosterCard(
         title = poster.title, image = poster.image, imdb = poster.imdb,
         year = poster.year,
         typeLabel = stringResource(if (poster.isMovie()) R.string.card_movie else R.string.card_series),
         onClick = onClick, focusKey = "search-${poster.type}-${poster.id}", faTitle = poster.faTitle,
-        favoriteMenu = favoriteMenu, countries = poster.country
+        favoriteMenu = favoriteMenu, countries = poster.country,
+        isFavorite = isFavorite,
+        showBookmarkBadge = true
     )
 }

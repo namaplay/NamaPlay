@@ -2,6 +2,7 @@ package com.namaplay.app.notifications
 
 import android.content.Context
 import com.namaplay.app.data.model.FavoriteItem
+import com.namaplay.app.utils.JsonSalvage
 import com.namaplay.app.utils.StorageUtils
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -18,7 +19,8 @@ import kotlinx.serialization.json.Json
  *    [{"seriesId":123,"title":"…","faTitle":"…"|null,
  *      "posterUrl":"https://…","followedAt":1730000000000,
  *      "lastSeenTotalEpisodes":24|null,"lastSeenSeason":2|null,
- *      "lastSeenEpisode":5|null,"lastCheckedAt":1730000000000}]
+ *      "lastSeenEpisode":5|null,"lastCheckedAt":1730000000000,
+ *      "year":2008,"countries":[…]}]
  *    Unknown keys are ignored on read, so older/newer shapes coexist.
  */
 object FollowedSeriesStore {
@@ -26,7 +28,14 @@ object FollowedSeriesStore {
     const val PREFS_NAME = "followed_series"
     const val KEY_FOLLOWED_SERIES_JSON = "followed_series_json"
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
+
+    /** Where corrupt bytes are quarantined before a save replaces them. */
+    private const val KEY_FOLLOWED_SERIES_JSON_CORRUPT =
+        "followed_series_json_corrupt"
 
     // The UI thread (follow toggle, list screen) and the WorkManager
     // worker can touch the store concurrently; every read-modify-write
@@ -34,35 +43,52 @@ object FollowedSeriesStore {
     // a just-followed series (or vice versa).
     private val lock = Any()
 
-    fun loadAll(context: Context): List<FollowedSeries> = synchronized(lock) {
-        // Round 94 (item 2): a series followed before faTitle
-        // existed (or from a favourite that had lost it) heals its
-        // Persian title from the same series' favourite, so the
-        // followed list and new-episode notifications show Persian
-        // with the Persian-titles option ON. Read-side only; the
-        // next follow/worker write persists it.
-        val followed = loadAllLocked(context)
-        if (followed.none { it.faTitle == null }) followed
-        else backfillFollowedFaTitles(
+    fun loadAll(context: Context): List<FollowedSeries> {
+        // A series followed before faTitle/year existed (or from
+        // a favourite that had lost them) heals its Persian
+        // title, year and countries from the same series'
+        // favourite. Read-side only; the next follow/worker
+        // write persists it. The favourites read happens
+        // OUTSIDE [lock]: playback-history loading reads this
+        // store while holding StorageUtils' monitor, so taking
+        // that monitor under [lock] would invert the order.
+        val followed = synchronized(lock) { loadAllLocked(context) }
+        if (followed.none {
+                it.faTitle == null || it.year <= 0 ||
+                    it.countries.isEmpty()
+            }
+        ) return followed
+        return backfillFollowedFaTitles(
             followed,
             StorageUtils.loadAllFavorites(context)
         )
     }
 
-    /** Round 94 (item 2): fill a missing faTitle from the same
-     * series' favourite; a stored faTitle always wins. Pure. */
+    /** Fill a missing faTitle/year/countries from the same
+     * series' favourite; stored values always win. Pure. */
     internal fun backfillFollowedFaTitles(
         followed: List<FollowedSeries>,
         favorites: List<FavoriteItem>
     ): List<FollowedSeries> {
-        if (followed.none { it.faTitle == null }) return followed
+        if (followed.none {
+                it.faTitle == null || it.year <= 0 ||
+                    it.countries.isEmpty()
+            }
+        ) return followed
         val known = favorites
-            .filter { it.type != "movie" && it.faTitle != null }
-            .associate { it.id to it.faTitle!! }
+            .filter { it.type != "movie" }
+            .associateBy { it.id }
         if (known.isEmpty()) return followed
         return followed.map { series ->
-            if (series.faTitle != null) series
-            else known[series.seriesId]?.let { series.copy(faTitle = it) } ?: series
+            val favorite = known[series.seriesId] ?: return@map series
+            series.copy(
+                faTitle = series.faTitle ?: favorite.faTitle,
+                year = series.year.takeIf { it > 0 }
+                    ?: favorite.year.takeIf { it > 0 } ?: 0,
+                countries = series.countries.ifEmpty {
+                    favorite.country
+                }
+            )
         }
     }
 
@@ -107,7 +133,14 @@ object FollowedSeriesStore {
                 ?: incoming.lastSeenEpisode ?: existing.lastSeenEpisode,
             lastCheckedAt = maxOf(
                 existing.lastCheckedAt, incoming.lastCheckedAt
-            )
+            ),
+            // A write-back that never knew the year/countries
+            // must not erase the ones already stored.
+            year = incoming.year.takeIf { it > 0 }
+                ?: existing.year,
+            countries = incoming.countries.ifEmpty {
+                existing.countries
+            }
         )
     }
 
@@ -162,20 +195,64 @@ object FollowedSeriesStore {
         }
     }
 
-    private fun loadAllLocked(context: Context): List<FollowedSeries> {
-        val raw = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_FOLLOWED_SERIES_JSON, null) ?: return emptyList()
+    /**
+     * Decode the stored array, salvaging every complete
+     * record from a corrupt/truncated value (the history/
+     * downloads rule). The old decode-or-empty meant one
+     * bad record read as "nothing followed" and the next
+     * follow/worker write persisted that empty transient
+     * over every followed series. Returns the records plus
+     * whether the stored bytes were corrupt, so the caller
+     * can quarantine them before any save replaces them.
+     * Pure, so the rule is unit-tested without a Context.
+     */
+    internal fun decodeFollowedSeries(
+        raw: String
+    ): Pair<List<FollowedSeries>, Boolean> {
+        if (raw.isBlank()) return emptyList<FollowedSeries>() to false
         return try {
-            json.decodeFromString<List<FollowedSeries>>(raw)
+            val decoded = json.decodeFromString<List<FollowedSeries>>(raw)
+            val clean = decoded
                 .filter { it.seriesId > 0 }
                 .distinctBy { it.seriesId }
+            clean to (clean.size != decoded.size)
         } catch (_: Exception) {
-            // Corrupt value: behave as "nothing followed" rather than
-            // crashing the worker / details screen; the next follow
-            // rewrites the key cleanly.
-            emptyList()
+            val salvaged = JsonSalvage.salvageJsonObjects(raw)
+                .mapNotNull { obj ->
+                    runCatching {
+                        json.decodeFromString<FollowedSeries>(obj)
+                    }.getOrNull()
+                }
+                .filter { it.seriesId > 0 }
+                .distinctBy { it.seriesId }
+            salvaged to true
         }
+    }
+
+    private fun loadAllLocked(context: Context): List<FollowedSeries> {
+        // Raw read inside the guard: getString threw
+        // ClassCastException on a wrong-typed value, and
+        // this load runs at app start (schedule sync), in
+        // the worker and inside playback-history backfill.
+        val prefs = try {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val raw = prefs.all[KEY_FOLLOWED_SERIES_JSON] as? String
+            ?: return emptyList()
+        val (followed, corrupted) = decodeFollowedSeries(raw)
+        if (corrupted) {
+            runCatching {
+                if (prefs.all[KEY_FOLLOWED_SERIES_JSON_CORRUPT] != raw) {
+                    prefs.edit()
+                        .putString(KEY_FOLLOWED_SERIES_JSON_CORRUPT, raw)
+                        .commit()
+                }
+            }
+        }
+        return followed
     }
 
     private fun saveAllLocked(context: Context, followed: List<FollowedSeries>) {

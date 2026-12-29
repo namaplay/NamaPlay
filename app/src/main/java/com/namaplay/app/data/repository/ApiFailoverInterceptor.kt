@@ -1,7 +1,7 @@
 package com.namaplay.app.data.repository
 
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.namaplay.app.data.model.ServerSettings
 import okhttp3.Interceptor
 import okhttp3.Request
@@ -46,7 +46,18 @@ class ApiFailoverInterceptor(
             if (chain.call().isCanceled()) throw IOException("Canceled")
             // Do not continue an in-flight failover if the user has turned Auto off.
             if (number != start && !selection.snapshot().automatic) break
-            val base = serverBaseUrl(initial, number).toHttpUrl()
+            // A malformed stored origin must fail as a
+            // network error / skipped candidate, never as
+            // an IllegalArgumentException escaping the
+            // interceptor into composition. (The repository
+            // snapshot already normalizes stored URLs; this
+            // keeps the guarantee at this layer too.)
+            val base = serverBaseUrl(initial, number).toHttpUrlOrNull()
+            if (base == null) {
+                lastFailure = IOException("Invalid catalogue server URL")
+                if (!canRetry) throw IOException("Invalid catalogue server URL")
+                continue
+            }
             if (!visited.add(base.toString())) continue
             if (number != start && !isHealthy(chain, base)) continue
 

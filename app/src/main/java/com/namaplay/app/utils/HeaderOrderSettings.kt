@@ -13,13 +13,14 @@ import com.namaplay.app.components.FilterPillOrder
  * filter-pill pattern.
  *
  * The order is stored LOGICALLY (start → end): the default
- * [HeaderOrderLogic.DEFAULT_ORDER] is title, logo, language,
- * theme — in Persian (RTL) the title sits at the right and
- * the theme button at the left edge; in English (LTR) the
- * same logical sequence runs left → right with the theme
- * button at the right edge. Round 90: the four positions
- * are the ORIGINAL fixed slots (start-flush, centred,
- * end cluster pair) in every order — see
+ * [HeaderOrderLogic.DEFAULT_ORDER] is logo, title, language,
+ * theme — the logo sits immediately before the app name in
+ * reading order (right of the name in Persian/RTL, left of it
+ * in English/LTR), language+theme clustered at the end edge.
+ * A saved order is honoured exactly as stored; the default
+ * applies only when nothing is saved (fresh install). The
+ * four positions are fixed slots (start cluster pair, end
+ * cluster pair) in every order — see
  * [HeaderOrderLogic.slotStarts].
  * Switching language mirrors the user's order instead of
  * scrambling it. (Round 81, item 4 had swapped the theme button
@@ -43,7 +44,7 @@ import com.namaplay.app.components.FilterPillOrder
 
 /**
  * Pure header-order logic, free of Compose/Android types so it is
- * unit-testable (HeaderOrderRound72Test). All geometry is in
+ * unit-testable (HeaderOrderTest). All geometry is in
  * LOGICAL coordinates: x grows from the start edge toward the end
  * edge, whatever the layout direction; the composable mirrors to
  * physical x in RTL via [physicalX].
@@ -101,7 +102,7 @@ object HeaderOrderLogic {
     const val LEGACY_FAVORITES = "favorites"
 
     /** Start → end order of the pill's positions (see file doc). */
-    val DEFAULT_ORDER: List<String> = listOf(TITLE, LOGO, LANGUAGE, THEME)
+    val DEFAULT_ORDER: List<String> = listOf(LOGO, TITLE, LANGUAGE, THEME)
 
     /**
      * Round 93 — the pill's side (left/right) margin on
@@ -124,7 +125,7 @@ object HeaderOrderLogic {
      * as is the long-press drag), so the header can never
      * grow/shrink between sections and push the content
      * below it up or down. Regression-pinned by
-     * HeaderExploreGapRound94Test.
+     * HeaderExploreGapTest.
      */
     const val PILL_HEIGHT_DP = 58f
     const val VERTICAL_MARGIN_DP = 8f
@@ -302,9 +303,14 @@ object HeaderOrderLogic {
     ): Map<String, Float> {
         val ids = sanitize(order)
         fun w(index: Int) = widths[ids[index]] ?: 0f
+        // Frameless header: the first two elements form the
+        // start cluster (logo beside the app name by
+        // default), the last two the end cluster
+        // (language+theme). Slot 1 sits one cluster gap
+        // after slot 0 instead of centred.
         val starts = listOf(
             0f,
-            (widthPx - w(1)) / 2f,
+            w(0) + clusterGapPx,
             widthPx - w(3) - clusterGapPx - w(2),
             widthPx - w(3)
         )
@@ -374,7 +380,11 @@ object HeaderOrderLogic {
                     neighbourCentre - draggedWidth / 2f +
                         neighbourWidth * 0.10f
                 )
-                if (centre <= threshold) return DragStep(ids, x)
+                // At the very end edge the swap always lands:
+                // a wide element beside a narrow neighbour
+                // may never cross the midpoint threshold.
+                if (centre <= threshold &&
+                    x < widthPx - draggedWidth) return DragStep(ids, x)
                 ids[index] = neighbour
                 ids[index + 1] = draggedId
             } else {
@@ -392,7 +402,8 @@ object HeaderOrderLogic {
                     ),
                     midpoint - hysteresisPx / 4f
                 )
-                if (centre >= threshold) return DragStep(ids, x)
+                if (centre >= threshold && x > 0f)
+                    return DragStep(ids, x)
                 ids[index] = neighbour
                 ids[index - 1] = draggedId
             }

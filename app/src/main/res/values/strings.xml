@@ -87,6 +87,8 @@
     <string name="description_copied">Description copied</string>
     <string name="copy_description">Copy description</string>
     <string name="description_show_more">Show More</string>
+    <string name="description_info_show_more">Show full description</string>
+    <string name="description_info_show_less">Hide description</string>
     <string name="description_show_less">Show Less</string>
     <string name="settings">Settings</string>
     <string name="about">About</string>
@@ -189,7 +191,7 @@
     <string name="theme_system">System Default</string>
     <string name="primary_color">Primary Color</string>
     <string name="color_default">Style default</string>
-    <string name="color_periwinkle">Periwinkle</string>
+    <string name="color_indigo">Indigo</string>
     <string name="color_gold">Gold</string>
     <string name="color_slate_gray">Slate Gray</string>
     <string name="color_teal">Teal</string>
@@ -260,6 +262,8 @@
     <string name="buffer_preset_section">Buffer &amp; network</string>
     <string name="autoplay_next_episode">Autoplay next episode</string>
     <string name="autoplay_next_episode_desc">When an episode ends, the next episode starts automatically.</string>
+    <string name="resume_from_last_position">Resume from last position</string>
+    <string name="resume_from_last_position_desc">Continue a movie or episode where you left off. Off starts from the beginning; watch history is kept.</string>
     <string name="buffer_preset_hint">Your choice applies from the next video you play</string>
     <string name="buffer_preset_pro_label">Plus:</string>
     <string name="buffer_preset_con_label">Minus:</string>
@@ -374,7 +378,7 @@
     <string name="history_none_finished_hint">Titles you watch to the end will be listed here.</string>
     <string name="history_clear_all">Clear Last Watched</string>
     <string name="history_clear_title">Clear Last Watched?</string>
-    <string name="history_clear_message">Clear history? Bookmarks stay.</string>
+    <string name="history_clear_message">Clear all watch history (movies and series)? Bookmarks stay.</string>
     <string name="history_remove">Remove from Last Watched</string>
     <string name="history_remove_confirm">Remove \"%1$s\" from Last Watched?</string>
     <string name="history_remove_series_confirm">Remove \"%1$s\" and all %2$s of its episodes from Last Watched?</string>
@@ -472,6 +476,7 @@
     <string name="download_episode">Download episode</string>
     <string name="play_episode">Play episode</string>
     <string name="episode_play_title">Play episode: %1$s</string>
+    <string name="episode_download_title">Download episode: %1$s</string>
     <string name="episode_started">Started</string>
     <string name="episode_label">Episode: %1$s</string>
     <string name="choose_quality_play">Choose quality to play</string>
@@ -482,19 +487,28 @@
     <string name="series_not_found">Series not found</string>
     <string name="genres_label">Genres</string>
     <string name="similar_titles">Similar titles</string>
+    <string name="cast_crew_label">Cast &amp; Crew</string>
+    <string name="average_episode_duration">Average episode duration</string>
+    <string name="person_photo_of">Photo of %1$s</string>
+    <string name="person_role_actor">Actor</string>
+    <string name="person_role_voice_actor">Voice actor</string>
+    <string name="person_role_director">Director</string>
+    <string name="person_role_creator">Creator</string>
+    <string name="person_role_writer">Writer</string>
+    <string name="person_role_producer">Producer</string>
+    <string name="person_role_composer">Composer</string>
+    <string name="person_role_editor">Editor</string>
+    <string name="person_role_translator">Translator</string>
+    <string name="person_role_dubbing_director">Dubbing director</string>
     <string name="description_label">Description</string>
     <string name="plot_summary_label">Summary</string>
-    <plurals name="episode_sources_count">
-        <item quantity="one">%1$d source available</item>
-        <item quantity="other">%1$d sources available</item>
-    </plurals>
     <!-- Series link groups -->
     <string name="seasons">Seasons</string>
     <string name="loading_seasons">Loading seasons…</string>
     <string name="failed_load_seasons">Could not load seasons</string>
     <string name="no_seasons_available">No seasons available</string>
     <string name="no_episodes_available">No episodes in this season</string>
-    <string name="no_episode_links">No episode links available</string>
+    <string name="no_episode_links">No links</string>
     <string name="episode_links_by_quality">Episode links by quality</string>
     <string name="episode_links_clipboard">Episode links</string>
     <string name="copy_all">Copy all</string>
@@ -506,22 +520,23 @@
     <string name="movie_links_title">Watch / download links</string>
     <string name="movie_links_clipboard">Movie links</string>
     <string name="movie_direct_link_title">Direct link</string>
-    <string name="movie_direct_link_number">Link %1$d</string>
     <plurals name="movie_links_copied">
         <item quantity="one">%1$d movie link copied</item>
         <item quantity="other">%1$d movie links copied</item>
     </plurals>
     <string name="movie_not_found">Movie not found</string>
     <string name="no_movie_links">No links available</string>
-    <string name="download_selected_episodes">Selected season and quality</string>
+    <string name="download_selected_episodes">Download all episodes of the selected season</string>
+    <string name="season_batch_summary_exact">%1$s · exact total %2$s</string>
+    <string name="season_batch_summary_partial">%1$s · exact size of %2$s: %3$s · the rest is unknown</string>
+    <string name="season_batch_summary_unknown">%1$s · total size unknown</string>
+    <string name="season_batch_skipped_note">%1$s already downloaded or downloading at this quality will be skipped</string>
+    <string name="season_batch_unplannable_note">%1$s have no downloadable link</string>
+    <string name="season_batch_settings_note">Downloads queue in NamaPlay and follow your download settings (concurrent limit, Wi-Fi-only, folder).</string>
+    <string name="season_batch_result_title">Season download</string>
+    <string name="season_batch_result">Queued: %1$s · Skipped: %2$s · Failed: %3$s</string>
     <string name="episode_downloads_title">Choose an episode to download</string>
-    <string name="episode_quality_available">Available quality: %1$s</string>
-    <string name="episode_direct_link">Direct link</string>
-    <string name="episode_multiple_links">Quality %1$s · %2$d links</string>
-    <string name="episode_other_qualities">Not in %1$s · other qualities available</string>
-    <string name="media_link_number">Link %1$d · %2$s</string>
-    <string name="media_source_option">Link %1$d · %2$s</string>
-    <string name="media_link_without_quality">Link %1$d</string>
+    <string name="episode_other_qualities">Other qualities</string>
     <string name="media_pick_link">Choose a download link</string>
     <string name="movie_quality_action_hint">Choose how to use it</string>
     <string name="movie_play_in_app">Play in NamaPlay</string>
@@ -532,6 +547,8 @@
     <string name="download_options_in_app">Download in NamaPlay</string>
     <string name="download_options_browser">Download in browser</string>
     <string name="download_options_adm">Download in ADM</string>
+    <string name="download_options_gopeed">Download in Gopeed</string>
+    <string name="download_options_abdm">Download in AB Download Manager</string>
     <string name="download_refreshing_link">Refreshing download link…</string>
     <string name="download_options_play">Other play options</string>
     <string name="download_options_vlc">Play in VLC</string>
@@ -558,6 +575,15 @@
     <string name="downloads_status_paused">Paused</string>
     <string name="downloads_status_completed">Completed</string>
     <string name="downloads_status_failed">Failed</string>
+    <string name="downloads_pause_all">Pause all</string>
+    <string name="downloads_resume_all">Resume all</string>
+    <string name="downloads_status_filter">Download status</string>
+    <string name="downloads_filter_all">All</string>
+    <string name="downloads_filter_downloading">Downloading</string>
+    <string name="downloads_filter_paused">Paused</string>
+    <string name="downloads_filter_queued">Queued</string>
+    <string name="downloads_filter_completed">Completed</string>
+    <string name="downloads_filter_failed">Failed</string>
     <string name="downloads_status_cancelled">Cancelled</string>
     <string name="downloads_pause">Pause</string>
     <string name="downloads_resume">Resume</string>
@@ -578,6 +604,7 @@
     <string name="downloads_search_hint">Search downloads</string>
     <string name="downloads_search_empty_title">No matches</string>
     <string name="downloads_search_empty_hint">No download matches \"%1$s\".</string>
+    <string name="downloads_filter_empty_hint">No downloads with status \"%1$s\".</string>
     <string name="downloads_sort">Sort</string>
     <string name="downloads_sort_date_newest">Newest first</string>
     <string name="downloads_sort_date_oldest">Oldest first</string>
@@ -663,6 +690,8 @@
     <!-- Search history -->
     <string name="search_history">Search history</string>
     <string name="search_history_hint">Your recent searches are shown on the Search screen</string>
+    <string name="instant_search">Instant search</string>
+    <string name="instant_search_hint">Search while you type. Off searches only when you press Enter or the search button</string>
     <string name="search_recent">Recent searches</string>
     <string name="search_history_clear">Clear search history</string>
     <!-- Continue watching -->
@@ -733,24 +762,39 @@
     <string name="subtitle_upload_hint">Choose an .srt or .vtt file</string>
     <string name="subtitle_upload_loaded">Subtitle loaded: %1$s</string>
     <string name="subtitle_upload_failed">Could not load that subtitle file</string>
-    <!-- Votes -->
-    <string name="movie_votes">%1$s votes</string>
     <!-- Image download -->
     <string name="image_download">Download image</string>
     <string name="image_download_short">Download</string>
     <string name="poster_quality_original">Original quality</string>
     <string name="poster_quality_smaller">Smaller size</string>
+    <string name="person_image_quality_higher">Higher quality</string>
+    <string name="image_size_unknown">Size unknown</string>
     <string name="image_share">Share</string>
     <string name="image_share_short">Share</string>
     <string name="image_share_failed">Could not share image</string>
     <string name="image_downloading">Downloading image…</string>
     <string name="image_download_failed">Could not download image</string>
+    <!-- Cast &amp; crew image download/share/copy (round 132): a person
+         photo is never called a poster in any button, dialog, toast
+         or system download title. -->
+    <string name="person_image_download_title">Cast &amp; crew image download</string>
+    <string name="person_image_downloading">Downloading cast &amp; crew image…</string>
+    <string name="person_image_download_failed">Could not download cast &amp; crew image</string>
+    <string name="person_image_downloaded">Cast &amp; crew image downloaded</string>
+    <string name="person_image_download_completion_failed">Cast &amp; crew image download failed</string>
+    <string name="person_image_share">Share cast &amp; crew image</string>
+    <string name="person_image_share_failed">Could not share cast &amp; crew image</string>
+    <string name="person_image_link_label">Cast &amp; crew image link</string>
+    <string name="person_image_link_copied">Cast &amp; crew image link copied</string>
+    <string name="person_image_select_download_quality">Select cast &amp; crew image quality to download</string>
+    <string name="person_image_select_share_quality">Select cast &amp; crew image quality to share</string>
+    <string name="person_image_select_copy_quality">Select cast &amp; crew image quality to copy</string>
     <!-- Round 3: Home -->
     <string name="home">Home</string>
     <string name="discover">Explore</string>
     <string name="see_all">SEE ALL</string>
-    <string name="popular_movies">Movies</string>
-    <string name="popular_series">Series</string>
+    <string name="popular_movies">Fresh Movies</string>
+    <string name="popular_series">Fresh Series</string>
     <!-- Round 3: playlist chooser -->
     <string name="favorite_save_to_playlists">Save to playlists</string>
     <string name="playlist_none_yet">No playlists yet</string>
@@ -876,7 +920,7 @@
     <string name="settings_advanced_summary">Server, cards, cache, app lock and reset</string>
     <string name="settings_advanced_group_display">Display</string>
     <string name="settings_advanced_group_navigation">Navigation &amp; interaction</string>
-    <string name="settings_advanced_group_server_downloads">Server &amp; downloads</string>
+    <string name="settings_advanced_group_server_downloads">Server, downloads &amp; playback</string>
     <string name="settings_advanced_group_privacy">Privacy &amp; safety</string>
     <string name="settings_advanced_group_history_cache">History &amp; cache</string>
     <string name="settings_advanced_group_about_reset">About &amp; reset</string>
@@ -911,8 +955,8 @@
     <string name="player_subtitle_number">Subtitle %1$s</string>
     <!-- Bottom bar customisation (round 57) -->
     <string name="bottom_bar_custom_title">Bottom bar</string>
-    <string name="bottom_bar_custom_hint">Labels, shape, height and width; long-press to reorder</string>
-    <string name="bottom_bar_custom_hint_tv">Reorder sections from the long-press menu</string>
+    <string name="bottom_bar_custom_hint">Labels, shape, height and width; long-press to reorder — the first section opens on launch</string>
+    <string name="bottom_bar_custom_hint_tv">Reorder sections from the long-press menu — the first section opens on launch</string>
     <string name="bottom_bar_labels_title">Labels</string>
     <string name="bottom_bar_label_auto">Auto</string>
     <string name="bottom_bar_label_selected">Selected</string>
@@ -1057,6 +1101,17 @@
     <string name="player_volume_boost_off">Off</string>
     <string name="player_night_mode">Night mode</string>
     <string name="player_night_mode_desc">Evens out loud and quiet scenes</string>
+    <string name="player_quality_cap">Adaptive quality cap</string>
+    <string name="player_quality_cap_hint">Live TV and multi-quality streams will not go above this quality. Single-quality files are unchanged.</string>
+    <string name="player_quality_cap_auto">Auto</string>
+    <string name="player_audio_delay">Audio delay</string>
+    <string name="player_audio_delay_hint">Shift the sound if it is ahead of or behind the picture. Positive plays the sound later.</string>
+    <string name="player_decoder">Video decoding</string>
+    <string name="player_decoder_hint">Hardware is the default. If the picture is broken or garbled, try software. Applies from the next playback.</string>
+    <string name="player_decoder_hardware">Hardware</string>
+    <string name="player_decoder_software">Software</string>
+    <string name="player_repeat_one">Repeat video</string>
+    <string name="player_repeat_one_hint">Replays this video from the start instead of auto-playing the next episode.</string>
     <string name="player_subtitle_preset">Subtitle look</string>
     <string name="player_preset_classic">Classic</string>
     <string name="player_preset_cinema">Cinema</string>
@@ -1102,7 +1157,7 @@
     <string name="player_controls_section">Player controls</string>
     <string name="player_quick_seek">Quick seek (double tap)</string>
     <string name="player_quick_seek_desc">Double-tap the sides to jump</string>
-    <string name="player_quick_seek_icons">Back / forward seek icons</string>
+    <string name="player_quick_seek_icons">Show back / forward seek icons</string>
     <string name="player_quick_seek_icons_desc">Keep both icons with the player controls</string>
     <string name="player_speed_decrease">Slower</string>
     <string name="player_speed_increase">Faster</string>

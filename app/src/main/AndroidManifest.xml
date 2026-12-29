@@ -46,9 +46,17 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
-    <!-- Round 100: downloaded-file play options show only the
-         external players actually installed (package visibility). -->
+    <!-- External apps are always shown (ADM / Gopeed / AB
+         Download Manager, VLC / MX / KM); these queries let the
+         installed check see them so an absent tap can toast
+         app_not_installed instead of failing silently. -->
     <queries>
+        <package android:name="com.dv.adm" />
+        <package android:name="com.dv.adm.pay" />
+        <package android:name="com.dv.get" />
+        <package android:name="com.dv.adm.old" />
+        <package android:name="com.gopeed.gopeed" />
+        <package android:name="com.abdownloadmanager" />
         <package android:name="org.videolan.vlc" />
         <package android:name="com.mxtech.videoplayer.ad" />
         <package android:name="com.mxtech.videoplayer.pro" />

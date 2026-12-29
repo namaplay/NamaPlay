@@ -208,11 +208,12 @@ fun backgroundTint(base: Color, picked: Color, dark: Boolean): Color {
  * pick is meant to visibly colour cards, buttons and chips, not just hint
  * at a hue. The result is pulled back into the current mode's luminance
  * family — dark: luminance <= ~0.14, light: >= ~0.50 — because
- * onSurface/onSurfaceVariant are fixed per mode (white / #E0E5F2 in dark,
- * #1C1B1F / slate in light): at the dark ceiling white text is still
+ * onSurface/onSurfaceVariant are fixed per mode/style (white /
+ * #C7D0DE in DEFAULT dark, #E0E5F2 in glass dark, #1C1B1F / slate
+ * in light): at the dark ceiling white text is still
  * ~5.5:1 and variant text ~4.4:1, at the light floor dark text is ~8.7:1
  * and variant text ~4.8:1, for ANY pick including pure white/black/yellow
- * (verified for all ten presets + extremes in SurfaceColorRound48Test).
+ * (verified for all ten presets + extremes in SurfaceColorTest).
  * The base surface's alpha is preserved exactly, so in the glass styles
  * the tinted surface stays just as translucent as the style surface it
  * replaces, and in DEFAULT it stays opaque. */
@@ -233,6 +234,144 @@ fun readableAccent(selected: Color, dark: Boolean, surfaces: List<Color>): Color
     }
     return target
 }
+
+/**
+ * The style's own palette before any user tint/pick: background,
+ * surface, surfaceVariant and the variant text colour, plus the
+ * neutral outline pair where the style defines one.
+ *
+ * DEFAULT is a neutral slate family (blue channel >= green >= red
+ * throughout — no lavender cast): dark #0B0E13 / #1C2534 / #2A3548
+ * with #C7D0DE variant text, light #F7F9FC / #FFFFFF / #E9EEF5 with
+ * #475569 variant text, outlines #475569/#2E3A4D (dark) and
+ * #94A3B8/#D9E1EC (light). It replaces the old flat greys
+ * (#121212/#1E1E1E/#2D2D2D, #FFFBFE/#FFFBFE/#E7E0EC) and the
+ * Material baseline outline pair, whose lavender leaked into every
+ * outlined component. Glass and Neon Glass palettes are unchanged
+ * (translucent surfaces, their own variant text, no outline override
+ * — the Material outline they have always rendered with stays).
+ * A user-picked background/surface colour still tints these bases
+ * exactly as before (backgroundTint/surfaceTint), and saved
+ * primary/secondary choices are untouched by this palette.
+ */
+internal data class StylePalette(
+    val background: Color,
+    val surface: Color,
+    val surfaceVariant: Color,
+    val onSurfaceVariant: Color,
+    val outline: Color?,
+    val outlineVariant: Color?
+)
+
+internal fun stylePalette(style: VisualStyle, dark: Boolean): StylePalette = when {
+    dark && style == VisualStyle.DEFAULT -> StylePalette(
+        background = Color(0xFF0B0E13),
+        surface = Color(0xFF1C2534),
+        surfaceVariant = Color(0xFF2A3548),
+        onSurfaceVariant = Color(0xFFC7D0DE),
+        outline = Color(0xFF475569),
+        outlineVariant = Color(0xFF2E3A4D)
+    )
+    dark && style == VisualStyle.GLASS -> StylePalette(
+        background = Color(0xFF101624),
+        surface = Color(0x47273249),
+        surfaceVariant = Color(0x52384560),
+        onSurfaceVariant = Color(0xFFE0E5F2),
+        outline = null,
+        outlineVariant = null
+    )
+    dark -> StylePalette( // NEON_GLASS
+        background = Color(0xFF060919),
+        surface = Color(0x47142039),
+        surfaceVariant = Color(0x521C2A49),
+        onSurfaceVariant = Color(0xFFE0E5F2),
+        outline = null,
+        outlineVariant = null
+    )
+    style == VisualStyle.GLASS -> StylePalette(
+        background = Color(0xFFE5EEFA),
+        surface = Color(0x52F7FAFF),
+        surfaceVariant = Color(0x5CDAE7F5),
+        onSurfaceVariant = Color(0xFF3E475A),
+        outline = null,
+        outlineVariant = null
+    )
+    style == VisualStyle.NEON_GLASS -> StylePalette(
+        // Pale periwinkle, not the old default white.
+        background = Color(0xFFEAF0FF),
+        surface = Color(0x52F2F5FF),
+        surfaceVariant = Color(0x5CDCE3F9),
+        onSurfaceVariant = Color(0xFF39415A),
+        outline = null,
+        outlineVariant = null
+    )
+    else -> StylePalette( // DEFAULT light
+        background = Color(0xFFF7F9FC),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFE9EEF5),
+        onSurfaceVariant = Color(0xFF475569),
+        outline = Color(0xFF94A3B8),
+        outlineVariant = Color(0xFFD9E1EC)
+    )
+}
+
+/**
+ * The surfaceContainer family (+ surfaceBright/Dim and the neutral
+ * secondaryContainer) derived from the resolved background/surface/
+ * surfaceVariant, so containers always belong to the same family as
+ * the surfaces around them. Material's baseline defaults for these
+ * roles are fixed lavender tones that ignore the scheme surface —
+ * in DEFAULT they leaked a purple cast into sheets, menus,
+ * search bars and tonal buttons sitting on the neutral slate
+ * surfaces. Deriving them here fixes that in DEFAULT; in the glass
+ * styles these are the exact derivations round 48 already applied
+ * (glass alpha preserved), so Glass/Neon rendering is unchanged.
+ * secondaryContainer is the surfaceVariant itself (neutral in
+ * DEFAULT, the picked tint when a surface colour is picked); the
+ * glass styles override it to transparent in NamaPlayTheme
+ * (round 11: no selected-state fill in glass).
+ */
+internal data class DerivedContainerColors(
+    val surfaceContainerLowest: Color,
+    val surfaceContainerLow: Color,
+    val surfaceContainer: Color,
+    val surfaceContainerHigh: Color,
+    val surfaceContainerHighest: Color,
+    val surfaceBright: Color,
+    val surfaceDim: Color,
+    val secondaryContainer: Color
+)
+
+/**
+ * A lerp result pinned to the 8-bit ARGB step it renders at.
+ * Compose colours are floats, so a raw lerp of two 8-bit palette
+ * colours lands between steps (e.g. 22.05/255); quantizing makes
+ * the derived container exactly the slate step it displays as,
+ * instead of a float neighbour of it. Alpha is restored by the
+ * caller, so glass translucency stays exact.
+ */
+private fun Color.quantizedToArgbStep(): Color = Color(toArgb())
+
+internal fun derivedContainerColors(
+    background: Color,
+    surface: Color,
+    surfaceVariant: Color,
+    dark: Boolean
+): DerivedContainerColors = DerivedContainerColors(
+    surfaceContainerLowest = lerp(surface, background, 0.35f)
+        .quantizedToArgbStep().copy(alpha = surface.alpha),
+    surfaceContainerLow = lerp(surface, background, 0.18f)
+        .quantizedToArgbStep().copy(alpha = surface.alpha),
+    surfaceContainer = surface,
+    surfaceContainerHigh = surfaceVariant,
+    surfaceContainerHighest = lerp(
+        surfaceVariant, if (dark) Color.White else Color.Black, 0.08f)
+        .quantizedToArgbStep().copy(alpha = surfaceVariant.alpha),
+    surfaceBright = surfaceVariant,
+    surfaceDim = lerp(surface, background, 0.5f)
+        .quantizedToArgbStep().copy(alpha = surface.alpha),
+    secondaryContainer = surfaceVariant
+)
 
 @Composable
 fun NamaPlayTheme(
@@ -303,14 +442,10 @@ fun NamaPlayTheme(
     // glass styles the translucent surfaces sit over this background, so the
     // tint flows through the whole frosted look via the StyleBackdrop
     // gradient (built from colors.background) instead of breaking it.
-    val styleBackground = when {
-        darkTheme && style == VisualStyle.DEFAULT -> Color(0xFF121212)
-        darkTheme && style == VisualStyle.GLASS -> Color(0xFF101624)
-        darkTheme && style == VisualStyle.NEON_GLASS -> Color(0xFF060919)
-        style == VisualStyle.GLASS -> Color(0xFFE5EEFA)
-        style == VisualStyle.NEON_GLASS -> Color(0xFFEAF0FF) // pale periwinkle, not the old default white
-        else -> Color(0xFFFFFBFE)
-    }
+    // The style palettes live in stylePalette() above: DEFAULT is
+    // the neutral slate family, Glass/Neon are unchanged.
+    val palette = stylePalette(style, darkTheme)
+    val styleBackground = palette.background
     // Round 75, item 6: a custom background image, while on,
     // replaces the custom background colour (the saved colour is
     // kept untouched and returns when the image is removed), so
@@ -334,22 +469,8 @@ fun NamaPlayTheme(
     // unchanged, and the StyleBackdrop below gets stronger variation so
     // there is more for the extra transparency to reveal. DEFAULT is
     // byte-for-byte untouched (opaque, as before).
-    val styleSurface = when {
-        darkTheme && style == VisualStyle.DEFAULT -> Color(0xFF1E1E1E)
-        darkTheme && style == VisualStyle.GLASS -> Color(0x47273249)
-        darkTheme && style == VisualStyle.NEON_GLASS -> Color(0x47142039)
-        style == VisualStyle.GLASS -> Color(0x52F7FAFF)
-        style == VisualStyle.NEON_GLASS -> Color(0x52F2F5FF)
-        else -> Color(0xFFFFFBFE)
-    }
-    val styleSurfaceVariant = when {
-        darkTheme && style == VisualStyle.DEFAULT -> Color(0xFF2D2D2D)
-        darkTheme && style == VisualStyle.GLASS -> Color(0x52384560)
-        darkTheme && style == VisualStyle.NEON_GLASS -> Color(0x521C2A49)
-        style == VisualStyle.GLASS -> Color(0x5CDAE7F5)
-        style == VisualStyle.NEON_GLASS -> Color(0x5CDCE3F9)
-        else -> Color(0xFFE7E0EC)
-    }
+    val styleSurface = palette.surface
+    val styleSurfaceVariant = palette.surfaceVariant
     // Round 48, item 3 — the fourth theme colour tints the surfaces
     // themselves, so it reaches everything that draws with them: cards
     // (GlassCard/glassFill), outlined/tonal buttons, chips/pills
@@ -384,7 +505,8 @@ fun NamaPlayTheme(
             onTertiary = Color.White,
             onBackground = Color.White,
             onSurface = Color.White,
-            onSurfaceVariant = Color(0xFFE0E5F2)
+            // DEFAULT: neutral #C7D0DE; glass styles keep #E0E5F2.
+            onSurfaceVariant = palette.onSurfaceVariant
         )
     } else {
         lightColorScheme(
@@ -401,14 +523,11 @@ fun NamaPlayTheme(
             onTertiary = Color.White,
             onBackground = Color(0xFF1C1B1F),
             onSurface = Color(0xFF1C1B1F),
-            // Round 8: Neon light gets its own dark slate-blue variant text
-            // (0xFF39415A, ~8.4:1 on the composited #E3EBFC variant surface),
-            // not the generic 0xFF49454F. No light-grey text on white anywhere.
-            onSurfaceVariant = when (style) {
-                VisualStyle.GLASS -> Color(0xFF3E475A)
-                VisualStyle.NEON_GLASS -> Color(0xFF39415A)
-                else -> Color(0xFF49454F)
-            }
+            // Per style (stylePalette): DEFAULT neutral slate
+            // #475569, Glass #3E475A, Neon #39415A (round 8: its own
+            // dark slate-blue, ~8.4:1 on the composited #E3EBFC
+            // variant surface). No light-grey text on white anywhere.
+            onSurfaceVariant = palette.onSurfaceVariant
         )
     }
     // Round 11 — no highlight/selected-state fill in glass styles (Jason:
@@ -417,46 +536,51 @@ fun NamaPlayTheme(
     // selected fills on playlist/episode/detail cards and option buttons;
     // in glass they become transparent, so those cards are just the
     // uniform translucent glass fill with the faint border — selection is
-    // shown by text/icon colour, not a fill. DEFAULT keeps the scheme
-    // above exactly (copy() is only applied in glass styles).
+    // shown by text/icon colour, not a fill. DEFAULT keeps its
+    // primaryContainer exactly as set above.
     // Round 48, items 3+4 — the surfaceContainer family. Material's
     // defaults for these are fixed opaque tones that ignore the scheme
     // surface, so any component drawing with them (sheet/menu/search-bar
     // defaults, tonal surfaces) stayed an opaque slab in the glass styles
-    // and ignored a picked card colour in every style. They are now
-    // derived from the (possibly tinted) surface/variant — glass alpha
-    // included — whenever the style is glass OR a surface colour is
-    // picked. DEFAULT with no pick keeps the Material defaults exactly.
-    // secondaryContainer (tonal buttons, selected chips in DEFAULT)
-    // follows the picked surface colour the same way; with no pick it
-    // keeps its previous behaviour (transparent in glass per round 11,
-    // Material default in DEFAULT). primaryContainer is deliberately NOT
+    // and ignored a picked card colour in every style. They are derived
+    // from the (possibly tinted) surface/variant — glass alpha included
+    // (derivedContainerColors). DEFAULT now derives them too: the
+    // Material baseline containers are lavender tones, which leaked a
+    // purple cast onto DEFAULT's neutral slate surfaces, and the same
+    // leak applied to secondaryContainer (tonal buttons, selected
+    // chips) and the outline pair. So in DEFAULT the containers and
+    // secondaryContainer are neutral derivations of the slate palette
+    // (or of the picked surface tint, as before) and outline/
+    // outlineVariant take the palette's neutral pair. Glass/Neon are
+    // unchanged: same container derivations as round 48, transparent
+    // secondaryContainer (round 11) unless a surface colour is picked,
+    // and no outline override. primaryContainer is deliberately NOT
     // retinted: it is selection/highlight state, not card surface.
-    val colorScheme = when {
-        style == VisualStyle.DEFAULT && pickedSurfaceColor == null -> baseColorScheme
-        else -> baseColorScheme.copy(
-            primaryContainer = if (style == VisualStyle.DEFAULT)
-                baseColorScheme.primaryContainer else Color.Transparent,
-            secondaryContainer = when {
-                pickedSurfaceColor != null -> surfaceVariant
-                style == VisualStyle.DEFAULT -> baseColorScheme.secondaryContainer
-                else -> Color.Transparent
-            },
-            onSecondaryContainer = if (pickedSurfaceColor != null)
-                baseColorScheme.onSurface else baseColorScheme.onSecondaryContainer,
-            surfaceContainerLowest = lerp(surface, background, 0.35f)
-                .copy(alpha = surface.alpha),
-            surfaceContainerLow = lerp(surface, background, 0.18f)
-                .copy(alpha = surface.alpha),
-            surfaceContainer = surface,
-            surfaceContainerHigh = surfaceVariant,
-            surfaceContainerHighest = lerp(surfaceVariant,
-                if (darkTheme) Color.White else Color.Black, 0.08f)
-                .copy(alpha = surfaceVariant.alpha),
-            surfaceBright = surfaceVariant,
-            surfaceDim = lerp(surface, background, 0.5f).copy(alpha = surface.alpha)
-        )
-    }
+    val containers = derivedContainerColors(
+        background, surface, surfaceVariant, darkTheme)
+    val colorScheme = baseColorScheme.copy(
+        primaryContainer = if (style == VisualStyle.DEFAULT)
+            baseColorScheme.primaryContainer else Color.Transparent,
+        secondaryContainer = when {
+            style == VisualStyle.DEFAULT || pickedSurfaceColor != null ->
+                containers.secondaryContainer
+            else -> Color.Transparent
+        },
+        onSecondaryContainer =
+            if (style == VisualStyle.DEFAULT || pickedSurfaceColor != null)
+                baseColorScheme.onSurface
+            else baseColorScheme.onSecondaryContainer,
+        outline = palette.outline ?: baseColorScheme.outline,
+        outlineVariant = palette.outlineVariant
+            ?: baseColorScheme.outlineVariant,
+        surfaceContainerLowest = containers.surfaceContainerLowest,
+        surfaceContainerLow = containers.surfaceContainerLow,
+        surfaceContainer = containers.surfaceContainer,
+        surfaceContainerHigh = containers.surfaceContainerHigh,
+        surfaceContainerHighest = containers.surfaceContainerHighest,
+        surfaceBright = containers.surfaceBright,
+        surfaceDim = containers.surfaceDim
+    )
 
     // Round 59, item 7 — user-picked font (text) colour. Unset (null)
     // keeps the scheme above exactly. When picked, the text roles
@@ -467,11 +591,11 @@ fun NamaPlayTheme(
     // background, surface, surfaceVariant and the primaryContainer
     // composite — glass translucency composited over the background),
     // so DEFAULT and both glass styles stay readable for any pick.
-    // onSecondaryContainer only follows when its container is the
-    // picked surfaceVariant or transparent glass; in DEFAULT with no
-    // surface pick it keeps the Material pairing. Accent/error roles
-    // and the background itself are untouched, so system bars and the
-    // StyleBackdrop are unaffected.
+    // onSecondaryContainer follows in every style: its container is
+    // now always the surfaceVariant derivation (neutral in DEFAULT,
+    // picked tint, or transparent glass), never a Material baseline
+    // tone. Accent/error roles and the background itself are
+    // untouched, so system bars and the StyleBackdrop are unaffected.
     val themedColorScheme = FontManager.fontColor(fontSettings)?.let { picked ->
         val textSurfaces = listOf(
             background,
@@ -498,14 +622,11 @@ fun NamaPlayTheme(
                 picked,
                 colorScheme.primaryContainer.compositeOver(surfaceComposite)
             ),
-            onSecondaryContainer =
-                if (style != VisualStyle.DEFAULT || pickedSurfaceColor != null)
-                    FontManager.readableFontColorOn(
-                        picked,
-                        colorScheme.secondaryContainer
-                            .compositeOver(surfaceComposite)
-                    )
-                else colorScheme.onSecondaryContainer
+            onSecondaryContainer = FontManager.readableFontColorOn(
+                picked,
+                colorScheme.secondaryContainer
+                    .compositeOver(surfaceComposite)
+            )
         )
     } ?: colorScheme
 
@@ -521,8 +642,8 @@ fun NamaPlayTheme(
             // the style's own background and the user's background tint —
             // so the bars match the app in every mode and style. The old
             // code only set the status bar, and in DEFAULT it used the
-            // primary (a periwinkle status bar over a #121212 / #FFFBFE
-            // app); the navigation bar was never set here at all, and
+            // primary (a periwinkle status bar over the app background);
+            // the navigation bar was never set here at all, and
             // MainActivity's Accompanist writer (now removed) forced both
             // bars transparent with dark icons whenever the mode was not
             // DARK — i.e. also in SYSTEM on a dark phone — leaving the nav

@@ -257,7 +257,6 @@ class CountryPostersRepository(context: Context) : BaseRepository(context) {
             imdb = posterObj.optDouble("imdb", 0.0),
             rating = posterObj.optDouble("rating", 0.0),
             duration = parseDuration(posterObj),
-            votes = parseVotes(posterObj),
             faTitle = parseFaTitle(description),
             image = posterObj.optString("image", ""),
             cover = posterObj.optString("cover", ""),

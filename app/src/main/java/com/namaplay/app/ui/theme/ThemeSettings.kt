@@ -11,7 +11,9 @@ data class ThemeSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val primaryColor: Color = defaultPrimaryColor,
     val secondaryColor: Color = defaultSecondaryColor,
-    val style: VisualStyle = VisualStyle.DEFAULT,
+    // Fresh install / first launch: neon glass, not the
+    // plain default style (Jason's request).
+    val style: VisualStyle = VisualStyle.NEON_GLASS,
     /** Arbitrary ARGB colour picked via the colour picker; overrides [primaryColor] when set. */
     val customPrimaryColor: Color? = null,
     /** Arbitrary ARGB colour picked via the colour picker; overrides [secondaryColor] when set. */
@@ -87,20 +89,35 @@ enum class VisualStyle {
 
     companion object {
         fun fromStored(value: String?): VisualStyle =
-            entries.firstOrNull { it.name == value } ?: DEFAULT
+            entries.firstOrNull { it.name == value }
+                ?: NEON_GLASS
     }
 }
 
-// Keep the ten positions stable; only the former sixth swatch changes hue.
+// Keep the ten positions stable. The first swatch is the fresh-install
+// default primary accent: indigo (blue-violet, matching the logo, less
+// purple than the former periwinkle #838FDA). The fresh secondary is
+// the third swatch, slate #536878 — a neutral blue-grey companion, so
+// a fresh install's secondary roles/backdrop tint stay calm instead of
+// doubling the indigo. Saved choices are NOT rewritten —
+// supportedThemeColor keeps any saved ARGB as-is (a saved indigo
+// secondary, a saved #838FDA, any custom pick), so existing users keep
+// their colours exactly; only an absent primary/secondary key (fresh
+// install, or reset-to-defaults) lands on indigo/slate. Rendering
+// derives a legible shade per mode/style via readableAccent
+// (Theme.kt): raw indigo is 6.1:1 on the light background and 5.4:1 on
+// light glass, and is lightened toward white in dark modes until it
+// reaches 4.5:1 against background/surface/surfaceVariant; slate is
+// lightened the same way in dark glass.
 val colorOptions = listOf(
-    Color(0xFF838FDA), Color(0xFFFFD700), Color(0xFF536878), Color(0xFF26AF9C),
+    Color(0xFF4F46E5), Color(0xFFFFD700), Color(0xFF536878), Color(0xFF26AF9C),
     Color(0xFF00D0FF), Color(0xFFFF0097), Color(0xFFFF0303), Color(0xFFB7FF03),
     Color(0xFF4B4F56), Color(0xFF1E3A8A)
 )
 
 /** Localized, spoken and visible names in the same order as [colorOptions]. */
 val colorOptionNames = listOf(
-    com.namaplay.app.R.string.color_periwinkle, com.namaplay.app.R.string.color_gold,
+    com.namaplay.app.R.string.color_indigo, com.namaplay.app.R.string.color_gold,
     com.namaplay.app.R.string.color_slate_gray, com.namaplay.app.R.string.color_teal,
     com.namaplay.app.R.string.color_cyan, com.namaplay.app.R.string.color_magenta,
     com.namaplay.app.R.string.color_red, com.namaplay.app.R.string.color_lime,
@@ -108,7 +125,9 @@ val colorOptionNames = listOf(
 )
 
 val defaultPrimaryColor = colorOptions.first()
-val defaultSecondaryColor = colorOptions.first()
+// Fresh secondary only: slate #536878 (third swatch). A saved
+// secondary ARGB is preserved unchanged by normalizeStoredThemeColors.
+val defaultSecondaryColor = colorOptions[2]
 
 // Only used for migration; never offered as a palette choice again.
 private val previousSixthColor = Color(0xFFFF0084)
@@ -120,11 +139,44 @@ fun supportedThemeColor(color: Color): Color = when {
     else -> color
 }
 
-/** Old versions may have saved the sixth swatch by name instead of ARGB. */
+/**
+ * Old versions may have saved the sixth swatch by name instead
+ * of ARGB. The raw preference value is read untyped (see
+ * ThemeManager): a value stored under another type by an
+ * older/buggy writer must degrade to the fallback, never
+ * throw ClassCastException out of the first composition.
+ * A fully transparent colour is not a pick any picker can
+ * make — it is the old "unset" 0 leaking through — so it
+ * also resolves to the fallback instead of an invisible UI.
+ */
 private fun storedThemeColor(value: Any?, fallback: Color): Color = when (value) {
-    is Int -> supportedThemeColor(Color(value))
+    is Int -> if (value ushr 24 == 0) fallback
+        else supportedThemeColor(Color(value))
+    is Long -> if (value in Int.MIN_VALUE..Int.MAX_VALUE) {
+        storedThemeColor(value.toInt(), fallback)
+    } else {
+        fallback
+    }
     is String -> if (value.trim().equals("pink", ignoreCase = true)) colorOptions[5] else fallback
     else -> fallback
+}
+
+/**
+ * A nullable stored colour (custom/background/surface picks):
+ * absent, wrong-typed or fully transparent means "no pick",
+ * exactly like a missing key. Same raw-value rule as
+ * [storedThemeColor] — the typed getInt these used to read
+ * through threw on a legacy string value.
+ */
+internal fun storedOptionalThemeColor(value: Any?): Color? = when (value) {
+    is Int -> if (value ushr 24 == 0) null
+        else supportedThemeColor(Color(value))
+    is Long -> if (value in Int.MIN_VALUE..Int.MAX_VALUE) {
+        storedOptionalThemeColor(value.toInt())
+    } else {
+        null
+    }
+    else -> null
 }
 
 /** Called by the preference loader; write normalized ARGBs whenever either saved value changes. */

@@ -35,6 +35,7 @@ import androidx.navigation.navArgument
 import com.namaplay.app.data.model.FontSettings
 import com.namaplay.app.screens.CountryScreen
 import com.namaplay.app.screens.GenreResultsScreen
+import com.namaplay.app.screens.PersonResultsScreen
 import com.namaplay.app.screens.DiscoverScreen
 import com.namaplay.app.screens.DownloadsScreen
 import com.namaplay.app.screens.DiscoverTab
@@ -63,6 +64,7 @@ import com.namaplay.app.ui.theme.SectionEnterGate
 import com.namaplay.app.ui.theme.ThemeSettings
 import com.namaplay.app.ui.theme.rememberReducedMotion
 import com.namaplay.app.ui.tv.LiveTvViewModel
+import com.namaplay.app.utils.BottomBarSettings
 import com.namaplay.app.utils.DeviceUtils
 
 /**
@@ -215,8 +217,9 @@ private fun TvDestination(
  *    screen fades and sinks 3% in 80ms ([NamaMotion.popExit]),
  *    only then the screen underneath fades in
  *    ([NamaMotion.popEnter]). Total 160ms.
- *  - Splash → Home: splash cuts out, Home fades in — no logo
- *    ghost over the arriving rows.
+ *  - Splash → startup section (first in the user's bar order,
+ *    Home by default): splash cuts out, the section fades in —
+ *    no logo ghost over the arriving rows.
  *  - TV: section switches cut like the phone's; forward/pop
  *    keep the sequenced fades without rise/sink, so D-pad
  *    focus restore never chases a moving target. Reduced
@@ -377,8 +380,9 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.exitFor(
     // Jason's recording. With enter also None, no transition
     // frame exists and only the target is composed.
     if (reducedMotion || isSectionSwitch()) return ExitTransition.None
-    // Splash cuts out under Home's fade-in (None, same reason:
-    // a snap fade ghosted the splash under Home for a frame);
+    // Splash cuts out under the startup section's fade-in
+    // (None, same reason: a snap fade ghosted the splash
+    // under the arriving section for a frame);
     // every other leaving screen only fades, quickly, and
     // never moves — no parallax, so it cannot bleed over the
     // incoming screen.
@@ -433,6 +437,11 @@ fun AppNavigation(
     // Which Discover tab a Home SEE ALL link asked for. Hoisted here so the
     // tab survives the Home -> Discover navigation (no route argument).
     var discoverTab by remember { mutableStateOf(DiscoverTab.MOVIES) }
+
+    // Round 130: a cast/crew card tap navigates to the dedicated
+    // person-results destination below (same screen type as genre
+    // results), never to Explore — the hoisted Explore view models
+    // and the Discover tab are not touched by it.
 
     // Round 81, item 3 / round 83, items 3+4: the current entry
     // plus the composed-entry registry drive the leaving-
@@ -504,11 +513,24 @@ fun AppNavigation(
         composable(AppScreens.Splash.route) { entry -> TvDestination(entry, currentEntry, sectionEnterGate, composedEntryIds) {
             SplashScreen(onTimeout = {
                 // One path for TV and phone: splash leaves the stack
-                // atomically with Home's entry (the old phone branch
-                // popped first, then navigated — a second timeout or a
-                // recomposition in between could navigate twice or land
-                // on an empty stack). Back must never return to splash.
-                navController.navigate(AppScreens.Home.route) {
+                // atomically with the startup section's entry (the
+                // old phone branch popped first, then navigated — a
+                // second timeout or a recomposition in between could
+                // navigate twice or land on an empty stack). Back
+                // must never return to splash.
+                // The startup section is the first section of the
+                // user's bottom-bar / sidebar order (Home in the
+                // default order): reordering another section to
+                // the front opens the app on it, and it becomes
+                // this session's navigation anchor (see
+                // AppScreens.sectionNavigationPlan). The app-lock
+                // overlay covers splash and landing alike, so a
+                // locked launch still reveals nothing until unlock;
+                // deep links queued during splash are consumed by
+                // MainScreen only after this landing, as before.
+                navController.navigate(
+                    BottomBarSettings.startupRoute(context)
+                ) {
                     popUpTo(AppScreens.Splash.route) { inclusive = true }
                     launchSingleTop = true
                 }
@@ -522,9 +544,18 @@ fun AppNavigation(
                 navController = navController,
                 onSeeAll = { tab ->
                     discoverTab = tab
-                    navController.navigate(AppScreens.Discover.route) {
-                        launchSingleTop = true
-                    }
+                    // Section navigation, not a plain push: when
+                    // Discover is the startup section (first in
+                    // the user's order) Home sits over it, and a
+                    // plain push would stack a second Discover
+                    // over Home — a multi-section stack a later
+                    // tab switch could save and restore onto the
+                    // wrong section. This lands on the Discover
+                    // root with Home's state saved, exactly like
+                    // tapping the Discover tab / rail item.
+                    AppScreens.navigateToSection(
+                        navController, AppScreens.Discover.route
+                    )
                 }
             )
         } }
@@ -598,6 +629,25 @@ fun AppNavigation(
             TvDestination(entry, currentEntry, sectionEnterGate, composedEntryIds) {
                 GenreResultsScreen(
                     entry.arguments?.getString("genreId")?.toIntOrNull() ?: 0,
+                    navController = navController
+                )
+            }
+        }
+        composable(AppScreens.PersonResults.route,
+            arguments = listOf(
+                navArgument("kind") { defaultValue = CreditKind.ACTOR.name },
+                navArgument("isSeries") { defaultValue = "false" },
+                navArgument("name") { defaultValue = "" }
+            )) { entry ->
+            TvDestination(entry, currentEntry, sectionEnterGate, composedEntryIds) {
+                PersonResultsScreen(
+                    name = entry.arguments?.getString("name").orEmpty(),
+                    kind = runCatching {
+                        CreditKind.valueOf(
+                            entry.arguments?.getString("kind").orEmpty()
+                        )
+                    }.getOrDefault(CreditKind.ACTOR),
+                    isSeries = entry.arguments?.getString("isSeries") == "true",
                     navController = navController
                 )
             }

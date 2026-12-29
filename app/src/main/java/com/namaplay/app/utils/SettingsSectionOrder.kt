@@ -102,7 +102,9 @@ object SettingsSectionOrderLogic {
      * Round 113, item 4 — identifiability headings inside
      * «پیشرفته»/Advanced. The groups are the round-112 default
      * grouping; every Advanced card belongs to exactly one.
-     * Round 115 census (21 cards, each under its own heading):
+     * Round 115 census (21 cards, each under its own heading;
+     * the decoder card added later as a 22nd has since moved
+     * to Settings -> Video player, back to 21):
      * DISPLAY «نمایش» — title-language (Persian titles),
      * card-display, section-visibility (section display);
      * NAVIGATION «ناوبری و تعامل» — bottom-bar-custom,
@@ -133,6 +135,12 @@ object SettingsSectionOrderLogic {
         "haptic-feedback" to AdvancedGroup.NAVIGATION,
         "server" to AdvancedGroup.SERVER_DOWNLOADS,
         "downloads" to AdvancedGroup.SERVER_DOWNLOADS,
+        // No "decoder" entry: video decoding moved to Settings
+        // -> Video player (beside the quality cap, mirrored in
+        // the player panel's Quality tab). A saved Advanced
+        // order or backup still carrying the old id drops it in
+        // sanitize's merge (unknown ids are ignored), so no
+        // stale card or heading slot can reappear.
         "app-lock" to AdvancedGroup.PRIVACY_SAFETY,
         "hide-in-recents" to AdvancedGroup.PRIVACY_SAFETY,
         "panic-button" to AdvancedGroup.PRIVACY_SAFETY,

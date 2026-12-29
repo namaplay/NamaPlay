@@ -96,7 +96,7 @@ object AppDataWipe {
         Log.w(TAG, "System clear unavailable; falling back to manual wipe")
         return try {
             cancelBackgroundWork(appContext)
-            var ok = wipeDirectoryContents(appContext.dataDir)
+            var ok = wipeDirectoryContents(appContext.filesDir.parentFile)
             appContext.externalCacheDir?.let { externalCache ->
                 if (!wipeDirectoryContents(externalCache)) ok = false
             }

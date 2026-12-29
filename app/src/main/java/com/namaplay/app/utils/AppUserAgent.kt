@@ -20,3 +20,13 @@ val appUserAgent: String
 val browserAppUserAgent: String
     get() = "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36 $appUserAgent"
+
+/**
+ * Descriptive UA for cast/crew photo hosts (round 138):
+ * Wikimedia requires a UA naming the app with a contact/info
+ * URL and 403s generic ones; TVMaze accepts the same header
+ * (the PersonPhoto fetch already sends this shape). Derived
+ * from the real version like every other UA here.
+ */
+val descriptiveAppUserAgent: String
+    get() = "$appUserAgent (Android; https://github.com/namaplay/NamaPlay)"

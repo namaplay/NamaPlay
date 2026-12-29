@@ -72,6 +72,7 @@ import com.namaplay.app.components.ColorPickerSheet
 import com.namaplay.app.components.PlayerSeekBar
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeUp
 import com.namaplay.app.components.SettingsCardShape
@@ -103,14 +104,21 @@ import com.namaplay.app.ui.theme.glassDialogColor
 import com.namaplay.app.ui.theme.chromePillColor
 import com.namaplay.app.ui.theme.glassFill
 import com.namaplay.app.utils.LanguageUtils
+import com.namaplay.app.utils.QUALITY_CAP_OPTIONS
 import com.namaplay.app.utils.PlayerSettingsUiState
 import com.namaplay.app.utils.StorageUtils
+import com.namaplay.app.utils.formatPercentText
 import com.namaplay.app.utils.formatPlaybackSpeed
+import com.namaplay.app.utils.formatAudioDelaySeconds
 import com.namaplay.app.utils.formatSubtitleDelaySeconds
+import com.namaplay.app.utils.stepAudioDelayMs
 import com.namaplay.app.utils.localizeDigits
 import com.namaplay.app.utils.rememberAppFontSize
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TextFields
@@ -286,6 +294,37 @@ fun PlayerSettingsScreen(navController: NavController?) {
                         autoplayNextEpisode = !playerSettings.autoplayNextEpisode))
                 }
             )
+            Spacer(modifier = Modifier.height(12.dp))
+            // Repeat-one, mirrored from the in-player panel: same
+            // VideoPlayerSettings.repeatOneEnabled field.
+            SettingsToggleCard(
+                icon = Icons.Default.Repeat,
+                title = stringResource(R.string.player_repeat_one),
+                summary = stringResource(R.string.player_repeat_one_hint),
+                checked = playerSettings.repeatOneEnabled,
+                focusKey = "player-repeat-one",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        repeatOneEnabled = !playerSettings.repeatOneEnabled))
+                }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            // Resume from last position, mirrored from the
+            // in-player panel: same field, default on.
+            SettingsToggleCard(
+                icon = Icons.Default.History,
+                title = stringResource(R.string.resume_from_last_position),
+                summary = stringResource(
+                    R.string.resume_from_last_position_desc
+                ),
+                checked = playerSettings.resumeFromLastPosition,
+                focusKey = "player-resume-last-position",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        resumeFromLastPosition =
+                            !playerSettings.resumeFromLastPosition))
+                }
+            )
             Spacer(modifier = Modifier.height(28.dp))
 
             // ---------- Buffer & network (round 24, cards in round 30) ----------
@@ -413,6 +452,94 @@ fun PlayerSettingsScreen(navController: NavController?) {
 
             Spacer(modifier = Modifier.height(28.dp))
 
+            // ---------- Adaptive quality cap ----------
+            // Mirrored from the in-player panel's Quality tab: same
+            // VideoPlayerSettings.adaptiveQualityCapHeight field and
+            // the same QUALITY_CAP_OPTIONS (0 = Auto, no cap).
+            SettingsSectionTitle(
+                stringResource(R.string.player_quality_cap),
+                Icons.Default.HighQuality
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                QUALITY_CAP_OPTIONS.forEach { capHeight ->
+                    SettingsChoiceChip(
+                        label = if (capHeight == 0) {
+                            stringResource(R.string.player_quality_cap_auto)
+                        } else {
+                            "${capHeight}p".localizeDigits(language)
+                        },
+                        selected =
+                            playerSettings.adaptiveQualityCapHeight == capHeight,
+                        modifier = Modifier.weight(1f).tvFocusItem(
+                            "player-quality-cap-$capHeight"
+                        )
+                    ) {
+                        updatePlayer(playerSettings.copy(
+                            adaptiveQualityCapHeight = capHeight))
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.player_quality_cap_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // ---------- Video decoding ----------
+            // Moved here from Settings -> Advanced: decoding is a
+            // video-player choice, beside the quality cap above,
+            // not a server/downloads one. Same
+            // VideoPlayerSettings.preferSoftwareDecoder field the
+            // in-player panel's Quality tab writes, so the two
+            // surfaces are one setting (and one backup field).
+            SettingsSectionTitle(
+                stringResource(R.string.player_decoder),
+                Icons.Default.Memory
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SettingsChoiceChip(
+                    label = stringResource(
+                        R.string.player_decoder_hardware
+                    ),
+                    selected = !playerSettings.preferSoftwareDecoder,
+                    modifier = Modifier.weight(1f).tvFocusItem(
+                        "player-decoder-hardware"
+                    )
+                ) {
+                    updatePlayer(playerSettings.copy(
+                        preferSoftwareDecoder = false))
+                }
+                SettingsChoiceChip(
+                    label = stringResource(
+                        R.string.player_decoder_software
+                    ),
+                    selected = playerSettings.preferSoftwareDecoder,
+                    modifier = Modifier.weight(1f).tvFocusItem(
+                        "player-decoder-software"
+                    )
+                ) {
+                    updatePlayer(playerSettings.copy(
+                        preferSoftwareDecoder = true))
+                }
+            }
+            Text(
+                text = stringResource(R.string.player_decoder_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
             // ---------- Seek time ----------
             SettingsSectionTitle(stringResource(R.string.player_seek_section), Icons.Default.FastForward)
             SettingsStepperRow(
@@ -472,11 +599,28 @@ fun PlayerSettingsScreen(navController: NavController?) {
             // Round 119: no duplicate "quick seek time" stepper
             // here either — the seek-time stepper above is the
             // one amount (it writes both stored fields).
+            Spacer(modifier = Modifier.height(12.dp))
+            // Mirrored from the player panel: same
+            // quickSeekShowIcons field, so this toggle and the
+            // in-player one are one setting.
+            SettingsToggleCard(
+                icon = Icons.Default.FastForward,
+                title = stringResource(R.string.player_quick_seek_icons),
+                summary = stringResource(R.string.player_quick_seek_icons_desc),
+                checked = playerSettings.quickSeekShowIcons,
+                focusKey = "player-quick-seek-icons",
+                onToggle = {
+                    updatePlayer(playerSettings.copy(
+                        quickSeekShowIcons = !playerSettings.quickSeekShowIcons))
+                }
+            )
             Spacer(modifier = Modifier.height(20.dp))
             SettingsStepperRow(
                 label = stringResource(R.string.player_controls_opacity),
-                valueText = "${(playerSettings.controlsOpacity * 100).roundToInt()}%"
-                    .localizeDigits(language),
+                valueText = formatPercentText(
+                    (playerSettings.controlsOpacity * 100).roundToInt(),
+                    language
+                ),
                 focusKey = "player-controls-opacity-step",
                 canDecrease = playerSettings.controlsOpacity >
                     VideoPlayerSettings.CONTROLS_OPACITY_MIN,
@@ -590,6 +734,47 @@ fun PlayerSettingsScreen(navController: NavController?) {
                         nightMode = !playerSettings.nightMode))
                 }
             )
+            Spacer(modifier = Modifier.height(12.dp))
+            // Audio delay, mirrored from the panel's Audio tab: same
+            // VideoPlayerSettings.audioDelayMs field, 250ms steps
+            // over -10000..10000 via stepAudioDelayMs, exactly like
+            // the subtitle-delay stepper below.
+            SettingsStepperRow(
+                label = stringResource(R.string.player_audio_delay),
+                valueText = stringResource(
+                    R.string.player_subtitle_delay_value,
+                    formatAudioDelaySeconds(playerSettings.audioDelayMs)
+                ).localizeDigits(language),
+                focusKey = "player-audio-delay-step",
+                canDecrease = playerSettings.audioDelayMs > -10_000,
+                canIncrease = playerSettings.audioDelayMs < 10_000,
+                onDecrease = {
+                    updatePlayer(playerSettings.copy(
+                        audioDelayMs = stepAudioDelayMs(
+                            playerSettings.audioDelayMs, -1)))
+                },
+                onIncrease = {
+                    updatePlayer(playerSettings.copy(
+                        audioDelayMs = stepAudioDelayMs(
+                            playerSettings.audioDelayMs, 1)))
+                }
+            )
+            Text(
+                text = stringResource(R.string.player_audio_delay_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (playerSettings.audioDelayMs != 0) {
+                TextButton(
+                    onClick = {
+                        updatePlayer(playerSettings.copy(audioDelayMs = 0))
+                    },
+                    modifier = Modifier.tvFocusItem("player-audio-delay-reset")
+                        .tvFocusBorder(CircleShape)
+                ) {
+                    Text(stringResource(R.string.reset))
+                }
+            }
 
             Spacer(modifier = Modifier.height(28.dp))
 

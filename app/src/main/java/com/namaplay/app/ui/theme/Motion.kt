@@ -70,12 +70,13 @@ import androidx.compose.ui.unit.dp
  *    ([screenEnter] delay = the exit duration, fade + 3% rise;
  *    [popEnter] likewise). The two screens are never visible in
  *    the same frame — the enter delay equals the exit duration
- *    by construction (pinned by TransitionSequencingRound65Test)
+ *    by construction (pinned by TransitionSequencingTest)
  *    — and the backdrop-only instant between them is a single
  *    trough the front-loaded enter easing climbs out of fast.
  *    Totals: 170ms forward, 160ms back.
- *  - Splash → Home: splash cuts out, Home fades in (no logo
- *    ghost over the arriving rows). TV forward/pop keep the same
+ *  - Splash → startup section (first in the user's bar order):
+ *    splash cuts out, the section fades in (no logo ghost over
+ *    the arriving rows). TV forward/pop keep the same
  *    sequenced fades without the rise/sink, so D-pad focus never
  *    chases a moving target; TV section switches cut like the
  *    phone's. Reduced motion is an instant cut everywhere.

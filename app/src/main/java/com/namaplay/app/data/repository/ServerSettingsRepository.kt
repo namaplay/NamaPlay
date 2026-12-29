@@ -37,18 +37,38 @@ class ServerSettingsRepository private constructor(context: Context) : ServerSel
 
     init { preferences.registerOnSharedPreferenceChangeListener(listener) }
 
-    override fun snapshot(): ServerSettings = ServerSettings(
-        automatic = preferences.getBoolean(AUTO, true),
-        currentServer = preferences.getInt(CURRENT, 1).coerceIn(1, 3),
-        server2Url = ServerSettings.normalizeEditableUrl(
-            preferences.getString(SERVER_2, ServerSettings.DEFAULT_SERVER_2).orEmpty()
-        ) ?: ServerSettings.DEFAULT_SERVER_2,
-        server3Url = ServerSettings.normalizeEditableUrl(
-            preferences.getString(SERVER_3, ServerSettings.DEFAULT_SERVER_3).orEmpty()
-        ) ?: ServerSettings.DEFAULT_SERVER_3,
-        // Unknown stored values coerce to Normal inside fromName.
-        timeoutPreset = ConnectionTimeoutPreset.fromName(preferences.getString(TIMEOUT_PRESET, null))
-    )
+    override fun snapshot(): ServerSettings {
+        // Raw map reads, never typed getters: this snapshot
+        // runs in the constructor (first catalogue request)
+        // and on every preference change, so a key stored
+        // under another type by an older/buggy writer must
+        // degrade to that field's default instead of
+        // throwing ClassCastException into composition or
+        // an OkHttp thread. URLs still pass the normalizer,
+        // so a malformed stored origin falls back to the
+        // built-in default and can never reach the failover
+        // interceptor's toHttpUrl() unvalidated.
+        val stored = try {
+            preferences.all
+        } catch (_: Exception) {
+            emptyMap<String, Any?>()
+        }
+        return ServerSettings(
+            automatic = stored[AUTO] as? Boolean ?: true,
+            currentServer = ((stored[CURRENT] as? Number)?.toInt() ?: 1)
+                .coerceIn(1, 3),
+            server2Url = ServerSettings.normalizeEditableUrl(
+                stored[SERVER_2] as? String ?: ServerSettings.DEFAULT_SERVER_2
+            ) ?: ServerSettings.DEFAULT_SERVER_2,
+            server3Url = ServerSettings.normalizeEditableUrl(
+                stored[SERVER_3] as? String ?: ServerSettings.DEFAULT_SERVER_3
+            ) ?: ServerSettings.DEFAULT_SERVER_3,
+            // Unknown stored values coerce to Normal inside fromName.
+            timeoutPreset = ConnectionTimeoutPreset.fromName(
+                stored[TIMEOUT_PRESET] as? String
+            )
+        )
+    }
 
     fun setAutomatic(enabled: Boolean) = synchronized(preferences) {
         preferences.edit().putBoolean(AUTO, enabled).apply()
