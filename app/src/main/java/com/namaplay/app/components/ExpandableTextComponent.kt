@@ -7424,10 +7424,13 @@ internal fun DescriptionDetailsSection(
         // (round 20).
         val infoFields = renderFields.filter {
             creditChipsByField[it] == null && !it.isQuality &&
-                // موضوع and فرمت do not display in the
-                // description (Jason's request); the copy
-                // text still carries them.
+                // ژانر/موضوع and فرمت do not display in the
+                // description (Jason's request); genre chips
+                // above the plot summary collect ژانر/موضوع
+                // from the text, and the copy text still
+                // carries all of them.
                 !it.label.trim().startsWith("موضوع") &&
+                !it.label.trim().startsWith("ژانر") &&
                 !it.label.trim().startsWith("فرمت") &&
                 !(it.isVolume && (hasFoldedSizes ||
                     qualitySizes.unmatchedSizes.isNotEmpty() ||

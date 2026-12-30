@@ -329,3 +329,48 @@ internal fun repairFilmTitleFields(
     }
     return cleanPlot
 }
+
+/**
+ * Genre/topic titles carried only by the description text
+ * («موضوع: اکشن، کمدی، جنایی» — Game Night): the field is
+ * hidden in the description card (copy keeps it), so the
+ * details genre chips collect it from here and show it
+ * above the plot summary, next to any API genres.
+ * Separators are commas, pipes, slashes and semicolons;
+ * «و» stays inside a title («انیمیشن و انیمه» is one
+ * genre). Prose-length values are not genres.
+ */
+internal fun descriptionGenreTitles(description: String): List<String> {
+    if (description.isBlank()) return emptyList()
+    fun norm(text: String): String = text
+        .replace('\u200c', ' ')
+        .replace(cachedRegex("""\s+"""), " ")
+        .trim().lowercase()
+    val titles = mutableListOf<String>()
+    val seen = mutableSetOf<String>()
+    for (field in parseDescriptionSections(description).fields) {
+        val label = field.label.trim()
+        if (!label.startsWith("ژانر") && !label.startsWith("موضوع")) {
+            continue
+        }
+        for (part in field.value.split(
+            ',', '،', '|', '/', '؛', ';', '•', '\n'
+        )) {
+            val title = part.trim()
+                .trim('.', ':', '-', '–', '«', '»', '(', ')')
+                .removePrefix("ژانر ").removePrefix("موضوع ")
+                .trim()
+            if (title.isEmpty() || title.length > 30) continue
+            if (title.none { it.isLetter() }) continue
+            if (norm(title) == norm("چینی ژاپنی")) continue
+            if (seen.add(norm(title))) titles += title
+        }
+    }
+    return titles
+}
+
+/** Normalised genre title for chip de-duplication. */
+internal fun genreTitleKey(title: String): String = title
+    .replace('\u200c', ' ')
+    .replace(cachedRegex("""\s+"""), " ")
+    .trim().lowercase()

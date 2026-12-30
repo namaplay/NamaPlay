@@ -139,6 +139,9 @@ import com.namaplay.app.utils.SimilarTitlesPool
 import com.namaplay.app.utils.SimilarTitlesRanking
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.components.descriptionGenreTitles
+import com.namaplay.app.components.genreTitleKey
+import com.namaplay.app.data.model.Genre
 import com.namaplay.app.data.model.PlaybackMetadataHint
 import com.namaplay.app.data.model.detailsSearchQueries
 import com.namaplay.app.data.model.detailsTypeMatches
@@ -1019,7 +1022,21 @@ fun MovieDetailsContent(
         // «چینی ژاپنی» (37), removed UI-wide at Jason's explicit
         // request (isGenreChip). The section hides entirely when
         // nothing is left.
-        val chipGenres = movie.genres.filter { GenreTranslations.isGenreChip(it) }
+        val apiChipGenres = movie.genres.filter { GenreTranslations.isGenreChip(it) }
+            // Genres the API payload lacks but the description
+            // carries («موضوع: …», hidden in the card, kept in
+            // copy) join the chips above the plot summary
+            // (Game Night). They have no genre id, so their
+            // chips are display-only.
+            val chipGenres = apiChipGenres + descriptionGenreTitles(
+                movie.description
+            ).filter { title ->
+                apiChipGenres.none {
+                    genreTitleKey(it.title) == genreTitleKey(title)
+                }
+            }.mapIndexed { index, title ->
+                Genre(id = -1 - index, title = title)
+            }
         if (chipGenres.isNotEmpty()) {
             // Round 128 (item 9): small genre chips, no heading.
             // Genre chips scroll horizontally (round 19): round 18
@@ -1051,7 +1068,9 @@ fun MovieDetailsContent(
                     // the GlassCard's outer frame/shadow around
                     // the chip is gone (see DetailsChipSurface).
                     DetailsChipSurface(
-                        onClick = { navController?.navigate("genre/${genre.id}") },
+                        onClick = if (genre.id > 0) {
+                                { navController?.navigate("genre/${genre.id}") }
+                            } else null,
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
                             .height(32.dp) // Round 128: small genre chips, uniform movie+series
