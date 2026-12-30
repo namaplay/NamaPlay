@@ -1,6 +1,11 @@
 package com.namaplay.app.components
 
 import org.junit.Assert.assertEquals
+import com.namaplay.app.data.model.Genre
+import com.namaplay.app.data.model.Movie
+import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.utils.SimilarTitlesRanking
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DescriptionGenreTitlesTest {
@@ -52,5 +57,55 @@ class DescriptionGenreTitlesTest {
             emptyList<String>(),
             descriptionGenreTitles(description)
         )
+    }
+
+    @Test
+    fun descriptionGenresResolveToCatalogueIds() {
+        // Game Night: API genres empty, description موضوع
+        // resolves against the catalogue genre list
+        // (Persian, ZWNJ variant and English spellings).
+        val catalogue = listOf(
+            Genre(1, "اکشن"), Genre(3, "کمدی"),
+            Genre(8, "جنایی"), Genre(2, "درام"),
+            Genre(37, "چینی ژاپنی")
+        )
+        assertEquals(
+            listOf(1, 3, 8),
+            GenreTranslations.resolveGenres(
+                listOf("اکشن", "کمدی", "Crime", "ناشناخته"),
+                catalogue
+            ).map { it.id }
+        )
+        assertEquals(
+            emptyList<Genre>(),
+            GenreTranslations.resolveGenres(
+                listOf("چینی ژاپنی"), catalogue
+            )
+        )
+    }
+
+    @Test
+    fun resolvedGenresLetSimilarTitlesShow() {
+        // With no API genres the relevance gate dropped
+        // every unfiltered candidate; resolved description
+        // genres restore the shared-genre signal.
+        val source = Movie(
+            id = 1, title = "Game Night", type = "movie",
+            year = 2018, imdb = 6.9,
+            description = "موضوع: اکشن، کمدی، جنایی",
+            genres = listOf(
+                Genre(1, "اکشن"), Genre(3, "کمدی"),
+                Genre(8, "جنایی")
+            )
+        )
+        val candidate = Movie(
+            id = 2, title = "Tag", type = "movie",
+            year = 2018, imdb = 6.5,
+            genres = listOf(Genre(3, "کمدی"), Genre(1, "اکشن"))
+        )
+        val ranked = SimilarTitlesRanking.rankSimilarMoviesSafely(
+            source, listOf(candidate)
+        )
+        assertTrue(ranked.map { it.id } == listOf(2))
     }
 }

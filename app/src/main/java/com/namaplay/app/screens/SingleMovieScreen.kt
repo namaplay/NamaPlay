@@ -139,6 +139,7 @@ import com.namaplay.app.utils.SimilarTitlesPool
 import com.namaplay.app.utils.SimilarTitlesRanking
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.data.repository.GenreRepository
 import com.namaplay.app.components.descriptionGenreTitles
 import com.namaplay.app.components.genreTitleKey
 import com.namaplay.app.data.model.Genre
@@ -596,8 +597,33 @@ fun MovieDetailsContent(
     var similarMovies by remember(movie.id) { mutableStateOf<List<Movie>?>(null) }
     LaunchedEffect(movie.id) {
         val repository = MovieRepository(context.applicationContext)
+        // Genres carried only by the description («موضوع: …»,
+        // Game Night) resolve to catalogue genre ids, so the
+        // pool fetches those genres and the ranker sees the
+        // shared-genre signal instead of gating every
+        // unfiltered candidate out and hiding the section.
+        val descriptionTitles = descriptionGenreTitles(movie.description)
+            .filter { title ->
+                movie.genres.none {
+                    genreTitleKey(it.title) == genreTitleKey(title)
+                }
+            }
+        val resolvedGenres = if (descriptionTitles.isEmpty()) {
+            emptyList()
+        } else try {
+            GenreTranslations.resolveGenres(
+                descriptionTitles,
+                GenreRepository(context.applicationContext).getGenres()
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val effectiveMovie = if (resolvedGenres.isEmpty()) movie
+            else movie.copy(genres = movie.genres + resolvedGenres)
         val pool = SimilarTitlesPool.fetchPool(
-            genreIds = movie.genres.map { it.id },
+            genreIds = effectiveMovie.genres.map { it.id },
             sourceId = movie.id,
             idOf = { it.id }
         ) { genreId ->
@@ -609,7 +635,7 @@ fun MovieDetailsContent(
         // pool — it ran on the main thread when the fetch landed,
         // stalling whatever frame/scroll was in flight.
         similarMovies = withContext(Dispatchers.Default) {
-            SimilarTitlesRanking.rankSimilarMoviesSafely(movie, pool)
+            SimilarTitlesRanking.rankSimilarMoviesSafely(effectiveMovie, pool)
         }
     }
 

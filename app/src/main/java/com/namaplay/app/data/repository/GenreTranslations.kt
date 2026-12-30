@@ -297,6 +297,38 @@ object GenreTranslations {
     fun displayGenre(genre: Genre, language: String): String =
         displayGenre(genre.title, language)
 
+    /**
+     * Resolve genre titles carried only by a description
+     * («موضوع: اکشن، کمدی، جنایی» — Game Night, whose API
+     * payload has no genres) to catalogue genres, so the
+     * similar-titles pool can fetch by those genre ids and
+     * the ranker sees shared genres. Matches the Persian
+     * title (ZWNJ/spacing-insensitive), its display
+     * override, or its English translation. Unknown titles
+     * resolve to nothing; hidden genres never resolve.
+     */
+    fun resolveGenres(
+        titles: List<String>,
+        allGenres: List<Genre>
+    ): List<Genre> {
+        if (titles.isEmpty() || allGenres.isEmpty()) return emptyList()
+        val resolved = mutableListOf<Genre>()
+        for (title in titles) {
+            val key = normalize(title)
+            val match = allGenres.firstOrNull { genre ->
+                genre.id > 0 && !isHiddenGenre(genre) &&
+                    (normalize(genre.title) == key ||
+                        normalize(displayGenre(genre.title, "fa")) == key ||
+                        translateGenre(genre.title)
+                            .equals(title.trim(), ignoreCase = true))
+            }
+            if (match != null && resolved.none { it.id == match.id }) {
+                resolved += match
+            }
+        }
+        return resolved
+    }
+
     /** Collapse ZWNJ/ZWJ and repeated whitespace so spelling variants match. */
     private fun normalize(text: String): String =
         text.replace('\u200C', ' ').replace('\u200D', ' ')

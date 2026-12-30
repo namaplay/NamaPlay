@@ -141,6 +141,7 @@ import com.namaplay.app.data.model.Series
 import com.namaplay.app.data.repository.CountryNames
 import com.namaplay.app.data.repository.EpisodeLinkGroups
 import com.namaplay.app.data.repository.GenreTranslations
+import com.namaplay.app.data.repository.GenreRepository
 import com.namaplay.app.components.descriptionGenreTitles
 import com.namaplay.app.components.genreTitleKey
 import com.namaplay.app.data.model.Genre
@@ -1040,8 +1041,33 @@ fun SeriesDetailsContent(
     val showSimilarTitles = SectionVisibilitySettings.showSimilarTitles.value
     LaunchedEffect(series.id) {
         val repository = SeriesRepository(context.applicationContext)
+        // Genres carried only by the description («موضوع: …»,
+        // Game Night) resolve to catalogue genre ids, so the
+        // pool fetches those genres and the ranker sees the
+        // shared-genre signal instead of gating every
+        // unfiltered candidate out and hiding the section.
+        val descriptionTitles = descriptionGenreTitles(series.description)
+            .filter { title ->
+                series.genres.none {
+                    genreTitleKey(it.title) == genreTitleKey(title)
+                }
+            }
+        val resolvedGenres = if (descriptionTitles.isEmpty()) {
+            emptyList()
+        } else try {
+            GenreTranslations.resolveGenres(
+                descriptionTitles,
+                GenreRepository(context.applicationContext).getGenres()
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val effectiveSeries = if (resolvedGenres.isEmpty()) series
+            else series.copy(genres = series.genres + resolvedGenres)
         val pool = SimilarTitlesPool.fetchPool(
-            genreIds = series.genres.map { it.id },
+            genreIds = effectiveSeries.genres.map { it.id },
             sourceId = series.id,
             idOf = { it.id }
         ) { genreId ->
@@ -1052,7 +1078,7 @@ fun SeriesDetailsContent(
         // Round 65 (item 4): ranking on Default, not the main
         // thread (see SingleMovieScreen).
         similarSeries = withContext(Dispatchers.Default) {
-            SimilarTitlesRanking.rankSimilarSeriesSafely(series, pool)
+            SimilarTitlesRanking.rankSimilarSeriesSafely(effectiveSeries, pool)
         }
     }
 
