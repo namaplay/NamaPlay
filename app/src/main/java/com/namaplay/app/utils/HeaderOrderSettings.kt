@@ -299,18 +299,22 @@ object HeaderOrderLogic {
         order: List<String>,
         widths: Map<String, Float>,
         clusterGapPx: Float,
-        widthPx: Float
+        widthPx: Float,
+        startGapPx: Float = clusterGapPx
     ): Map<String, Float> {
         val ids = sanitize(order)
         fun w(index: Int) = widths[ids[index]] ?: 0f
         // Frameless header: the first two elements form the
         // start cluster (logo beside the app name by
         // default), the last two the end cluster
-        // (language+theme). Slot 1 sits one cluster gap
-        // after slot 0 instead of centred.
+        // (language+theme). Slot 1 sits one start gap
+        // after slot 0 instead of centred; the start gap is
+        // tighter than the end cluster's because the logo
+        // artwork carries its own transparent padding, so
+        // logo and app name read as one lockup.
         val starts = listOf(
             0f,
-            w(0) + clusterGapPx,
+            w(0) + startGapPx,
             widthPx - w(3) - clusterGapPx - w(2),
             widthPx - w(3)
         )
@@ -353,7 +357,8 @@ object HeaderOrderLogic {
         widths: Map<String, Float>,
         clusterGapPx: Float,
         widthPx: Float,
-        hysteresisPx: Float
+        hysteresisPx: Float,
+        startGapPx: Float = clusterGapPx
     ): DragStep {
         val ids = sanitize(order).toMutableList()
         val draggedWidth = widths[draggedId]
@@ -367,7 +372,7 @@ object HeaderOrderLogic {
         // At most one swap per slot crossed.
         repeat(ids.size) {
             val index = ids.indexOf(draggedId)
-            val starts = slotStarts(ids, widths, clusterGapPx, widthPx)
+            val starts = slotStarts(ids, widths, clusterGapPx, widthPx, startGapPx)
             val slotCentre = (starts[draggedId] ?: 0f) + draggedWidth / 2f
             if (centre >= slotCentre) {
                 if (index >= ids.lastIndex) return DragStep(ids, x)

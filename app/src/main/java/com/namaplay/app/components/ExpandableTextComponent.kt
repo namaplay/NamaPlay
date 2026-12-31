@@ -3,6 +3,9 @@ package com.namaplay.app.components
 import com.namaplay.app.utils.cachedRegex
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -35,6 +38,7 @@ import kotlinx.coroutines.launch
 import android.content.Context
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,7 +106,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 
 /**
  * Round 51 (item 7) — the ONE Show more / Show less button, shared by
@@ -202,38 +205,40 @@ private fun ShowMoreLessButton(
                 color = scheme.primary
             )
             Spacer(Modifier.width(4.dp))
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (expanded) 180f else 0f,
+                animationSpec = tween(
+                    durationMillis = EXPAND_ANIMATION_MS,
+                    easing = FastOutSlowInEasing
+                ),
+                label = "showMoreChevron"
+            )
             Icon(
-                imageVector = if (expanded) {
-                    Icons.Default.KeyboardArrowUp
-                } else {
-                    Icons.Default.KeyboardArrowDown
-                },
+                imageVector = Icons.Default.KeyboardArrowDown,
                 contentDescription = null,
                 tint = scheme.primary,
                 modifier = Modifier.size(20.dp)
+                    .rotate(chevronRotation)
             )
         }
     }
 }
 
 /**
- * Duration of the description section's extra-rows height
- * animation (Claude's expand/collapse fix). There is NO
- * animateContentSize anywhere in this file any more: on the
- * summary text it laid the full text out at its final height
- * inside a still-animating clipped box, so the toggle and
- * the sections below jumped/overlapped mid-animation. The
- * summary text now expands/collapses in one layout pass
- * (siblings move with it, nothing draws over them), and the
- * description's extra rows + quality animate through
- * AnimatedVisibility (expandVertically/shrinkVertically),
- * which reports its animated height to the parent every
- * frame so everything below glides with it. On collapse,
- * both toggles bring themselves back into view (see
- * [ExpandableText] and the section toggle), so the reader
- * is never left stranded past the collapsed block.
+ * Duration of the expand/collapse height animations. The
+ * summary text animates its height with animateContentSize
+ * (a fixed tween, not a spring): the animated size is
+ * reported to the parent every frame, so the toggle and
+ * the sections below glide with it instead of jumping in
+ * one layout pass, which read as stiff. The description's
+ * extra rows + quality animate through AnimatedVisibility
+ * (expandVertically/shrinkVertically) at the same duration.
+ * On collapse, both toggles bring themselves back into
+ * view (see [ExpandableText] and the section toggle), so
+ * the reader is never left stranded past the collapsed
+ * block.
  */
-private const val EXPAND_ANIMATION_MS = 180
+private const val EXPAND_ANIMATION_MS = 320
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -287,10 +292,17 @@ fun ExpandableText(
     }
     val copyDescriptionLabel = stringResource(R.string.copy_description)
 
-    // No animateContentSize on the text (see EXPAND_ANIMATION_MS):
-    // the height change lands in one layout pass, so the toggle
-    // and every sibling below move with the text — no overlap.
-    Column(modifier = modifier) {
+    // Smooth height animation (see EXPAND_ANIMATION_MS): the
+    // column's animated size is reported every frame, so the
+    // toggle and every sibling below glide with the text.
+    Column(
+        modifier = modifier.animateContentSize(
+            animationSpec = tween(
+                durationMillis = EXPAND_ANIMATION_MS,
+                easing = FastOutSlowInEasing
+            )
+        )
+    ) {
         // The copy button is pinned to the TOP of this Row, not centred:
         // the Row's height is the description text's height, which grows
         // from 2 lines to the full text when expanded. With

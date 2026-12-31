@@ -433,11 +433,18 @@ fun MainSectionHeader(
             val clusterGapPx = with(density) {
                 headerIconButtonSpacing.toPx()
             }
+            // Tighter logo-to-title gap: the logo artwork's
+            // own transparent padding (~5.6dp of its 48dp
+            // box) already separates it from the app name,
+            // so the full 8dp cluster gap read as two
+            // unrelated elements instead of one lockup.
+            val startGapPx = with(density) { 3.dp.toPx() }
             val titleMaxWidth = with(density) { titlePx.toDp() }
             // Fixed slot anchors for the visible order,
             // mirrored to physical x in RTL.
             val slotLogicalX = HeaderOrderLogic.slotStarts(
-                visibleOrder, elementWidths, clusterGapPx, widthPx)
+                visibleOrder, elementWidths, clusterGapPx, widthPx,
+                startGapPx)
             fun slotPhysicalX(id: String): Float =
                 HeaderOrderLogic.physicalX(
                     slotLogicalX[id] ?: 0f,
@@ -471,7 +478,8 @@ fun MainSectionHeader(
                     widths = elementWidths,
                     clusterGapPx = clusterGapPx,
                     widthPx = widthPx,
-                    hysteresisPx = with(density) { 16.dp.toPx() }
+                    hysteresisPx = with(density) { 16.dp.toPx() },
+                    startGapPx = startGapPx
                 ).ids
             }
 
@@ -505,7 +513,7 @@ fun MainSectionHeader(
                                 val storedSlots =
                                     HeaderOrderLogic.slotStarts(
                                         dragOrder, elementWidths,
-                                        clusterGapPx, widthPx)
+                                        clusterGapPx, widthPx, startGapPx)
                                 dragPhysicalX =
                                     HeaderOrderLogic.physicalX(
                                         storedSlots[id] ?: 0f,

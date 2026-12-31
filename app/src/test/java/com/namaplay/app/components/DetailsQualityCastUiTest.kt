@@ -469,18 +469,18 @@ class DetailsQualityCastUiTest {
 
     @Test
     fun summaryAndDescriptionExpandWithoutJumpOrOverlap() {
-        // Claude's fix: NO animateContentSize anywhere in the
-        // file (it laid the full text/rows out at final
-        // positions inside a still-animating box, so the
-        // toggle and sections below jumped/overlapped).
-        assertFalse(
+        // Smooth expand/collapse: the summary column animates
+        // its height with a fixed tween (not a spring), so
+        // the toggle and sections below glide instead of
+        // jumping in one layout pass.
+        assertTrue(
             expandable.contains(
                 "import androidx.compose.animation." +
                     "animateContentSize"
             )
         )
-        assertFalse(expandable.contains(".animateContentSize("))
-        assertFalse(expandable.contains("animateSize"))
+        assertTrue(expandable.contains(".animateContentSize("))
+        assertTrue(expandable.contains("FastOutSlowInEasing"))
 
         // Summary/about text: showReadMore is set ONLY by the
         // collapsed layout (expanded hasVisualOverflow is
