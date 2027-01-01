@@ -127,7 +127,7 @@ fun Modifier.chromeHazeEffect(
         val surface = MaterialTheme.colorScheme.surface
         chromeHazeStyle().copy(
             backgroundColor = surface.copy(alpha = 0.32f),
-            tint = HazeTint(surface.copy(alpha = 0.12f)),
+            tints = listOf(HazeTint(surface.copy(alpha = 0.12f))),
             blurRadius = 8.dp,
             noiseFactor = 0.05f
         )
