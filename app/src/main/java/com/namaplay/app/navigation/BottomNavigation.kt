@@ -1261,6 +1261,20 @@ fun BottomNavigationBar(
                         .padding(vertical = 4.dp)
                         .graphicsLayer {
                             translationX = discSlot * (tabWidthPx + spacingPx)
+                            // Liquid stretch: the disc elongates
+                            // along its travel in proportion to
+                            // the remaining distance and settles
+                            // back to round on the slot, so it
+                            // reads as glass/morphing rather than
+                            // a rigid puck sliding.
+                            val remaining = kotlin.math.abs(
+                                (if (isRtl) -discIndex else discIndex) -
+                                    discSlot
+                            )
+                            scaleX = 1f + (remaining * 0.22f)
+                                .coerceAtMost(0.4f)
+                            scaleY = 1f - (remaining * 0.05f)
+                                .coerceAtMost(0.08f)
                             // Round 81: disc yields to the lens.
                             alpha = discAlpha
                         }

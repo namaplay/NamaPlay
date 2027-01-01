@@ -404,9 +404,21 @@ object NamaMotion {
     /**
      * Bottom-bar disc glide (+ tab label icon compensation):
      * retargets with velocity while scrubbing, stops on the slot
-     * with sub-pixel overshoot. ζ 0.85 / k 950 (was 0.9 / 650).
+     * with sub-pixel overshoot. ζ 0.9 / k 700 (was 0.85 / 950):
+     * softer and calmer, matching the disc's liquid stretch
+     * while it travels (BottomNavigation).
      */
-    fun discSpring() = spring<Float>(dampingRatio = 0.85f, stiffness = 950f)
+    fun discSpring() = spring<Float>(dampingRatio = 0.9f, stiffness = 700f)
+
+    /**
+     * Section-enter depth scale for gate [progress]: the
+     * entering section settles from 98.5% to full size along
+     * the rise, so a section switch reads as fade-through
+     * depth without any alpha change (alpha stays exactly 1 —
+     * the round-65 header-pulse rule).
+     */
+    fun sectionEnterScale(progress: Float): Float =
+        0.985f + 0.015f * progress.coerceIn(0f, 1f)
 
     /**
      * Dialog rise spring: settles ~170ms, slight underdamp

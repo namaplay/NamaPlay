@@ -182,6 +182,16 @@ private fun TvDestination(
                     else -> 1f
                 }
                 translationY = riseOffsetPx()
+                // Fade-through depth without alpha: the
+                // entering section settles from 98.5% scale
+                // along the rise (alpha stays exactly 1).
+                val enterScale = if (visible &&
+                    entry.id == currentEntryId
+                ) NamaMotion.sectionEnterScale(
+                    sectionEnterGate.progressFor(entry.id)
+                ) else 1f
+                scaleX = enterScale
+                scaleY = enterScale
             }
         ) { content() }
     }
