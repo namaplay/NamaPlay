@@ -175,6 +175,17 @@ no person photo is bundled with the app. Sources, in order:
   for an exact name match (for a Persian name, under the English
   langlink title above). TVMaze data is CC BY-SA; images remain
   the property of their respective owners.
+- **Wikidata** — entity search and claims (`www.wikidata.org`);
+  the image (P18) of a human entity, served as a bounded
+  Wikimedia thumbnail. Wikidata data is CC0; the image keeps
+  its own license and author as recorded on its file page.
+- **Wikimedia Commons** — exact-name file search
+  (`commons.wikimedia.org`), bounded thumbnail from
+  `thumb.wikimedia.org`; each image keeps its own license and
+  author as recorded on its file page.
+- **Open Library** — author search (`openlibrary.org`), bounded
+  author photo from `covers.openlibrary.org`; images remain the
+  property of their respective owners.
 
 Photos are shown only on an exact name match and are cached on the
 device; they are not redistributed by this project.

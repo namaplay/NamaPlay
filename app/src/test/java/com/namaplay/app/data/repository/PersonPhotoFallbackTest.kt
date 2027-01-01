@@ -150,7 +150,7 @@ class PersonPhotoFallbackTest {
         assertFalse(personPhoto.contains("suggestion/"))
         // Cache bumped so v2 IMDb URLs / pre-langlink
         // negatives never serve again.
-        assertTrue(personPhoto.contains("person-photo-cache-v5.json"))
+        assertTrue(personPhoto.contains("person-photo-cache-v6.json"))
         assertFalse(personPhoto.contains("person-photo-cache-v2.json"))
         // Order in the resolver: Wikipedia, langlink bridge,
         // en Wikipedia, then capped TVMaze.
@@ -189,5 +189,86 @@ class PersonPhotoFallbackTest {
             assertFalse(text.contains("m.media-amazon.com"))
             assertFalse(text.contains("media-imdb"))
         }
+    }
+
+    // ---- Alternative fallbacks: Wikidata / Commons / Open Library ----
+
+    @Test
+    fun wikidataExactLabelSingleEntity() {
+        val json = """
+        {"search":[
+          {"id":"Q37079","label":"Tom Cruise",
+           "description":"American actor (born 1962)"},
+          {"id":"Q1","label":"Tom Cruise Jr",
+           "description":"American actor"}
+        ]}
+        """.trimIndent()
+        assertEquals("Q37079", wikidataEntityIdFromJson(json, "Tom Cruise"))
+        val ambiguous = """
+        {"search":[
+          {"id":"Q1","label":"John Smith","description":"British actor"},
+          {"id":"Q2","label":"John Smith","description":"American director"}
+        ]}
+        """.trimIndent()
+        assertNull(wikidataEntityIdFromJson(ambiguous, "John Smith"))
+    }
+
+    @Test
+    fun wikidataImageRequiresHuman() {
+        val human = """
+        {"claims":{
+          "P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q5"}}}}],
+          "P18":[{"mainsnak":{"datavalue":{"value":"Tom Cruise.jpg"}}}]
+        }}
+        """.trimIndent()
+        assertEquals("Tom Cruise.jpg", wikidataImageFileFromJson(human))
+        val film = human.replace("Q5", "Q11424")
+        assertNull(wikidataImageFileFromJson(film))
+    }
+
+    @Test
+    fun commonsSearchRequiresExactNameAtTitleStart() {
+        val json = """
+        {"query":{"pages":[
+          {"title":"File:Premiere with Tom Cruise.jpg","index":1,
+           "imageinfo":[{"mime":"image/jpeg",
+             "thumburl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Premiere.jpg/250px-Premiere.jpg"}]},
+          {"title":"File:Tom Cruise 2014.jpg","index":2,
+           "imageinfo":[{"mime":"image/jpeg",
+             "thumburl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Tom_Cruise_2014.jpg/250px-Tom_Cruise_2014.jpg"}]}
+        ]}}
+        """.trimIndent()
+        assertEquals(
+            "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/" +
+                "Tom_Cruise_2014.jpg/250px-Tom_Cruise_2014.jpg",
+            commonsPhotoFromJson(json, "Tom Cruise")
+        )
+    }
+
+    @Test
+    fun openLibrarySingleExactAuthorWithPhoto() {
+        val json = """
+        {"docs":[
+          {"name":"Stephen King","key":"/authors/OL1A","photos":[12345]},
+          {"name":"Stephen King Jr","key":"/authors/OL2A","photos":[999]}
+        ]}
+        """.trimIndent()
+        assertEquals(
+            "https://covers.openlibrary.org/a/id/12345-M.jpg",
+            openLibraryPhotoFromJson(json, "Stephen King")
+        )
+        assertEquals(
+            "https://covers.openlibrary.org/a/id/12345-M.jpg",
+            personPhotoThumbnailUrl(
+                "https://covers.openlibrary.org/a/id/12345-M.jpg"
+            )
+        )
+        val ambiguous = """
+        {"docs":[
+          {"name":"John Smith","key":"/authors/OL1A","photos":[1]},
+          {"name":"John Smith","key":"/authors/OL2A","photos":[2]}
+        ]}
+        """.trimIndent()
+        assertNull(openLibraryPhotoFromJson(ambiguous, "John Smith"))
     }
 }

@@ -79,7 +79,7 @@ class CastPhotoGridRowTest {
         val repo = source(
             "src/main/java/com/namaplay/app/data/repository/PersonPhoto.kt"
         )
-        assertTrue(repo.contains("person-photo-cache-v5.json"))
+        assertTrue(repo.contains("person-photo-cache-v6.json"))
         assertTrue(repo.contains("onPartial"))
         val cast = source(
             "src/main/java/com/namaplay/app/components/CastCrewSection.kt"

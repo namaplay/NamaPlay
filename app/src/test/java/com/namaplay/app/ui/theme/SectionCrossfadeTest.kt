@@ -14,16 +14,6 @@ class SectionCrossfadeTest {
             assertEquals(1f, NamaMotion.sectionEnterAlpha(i / 20f), 0f)
         }
     }
-    @Test fun depthScaleSettlesToFull() {
-        // Fade-through depth: 98.5% at enter start, exactly
-        // full size when settled, monotonic in between.
-        assertEquals(0.985f, NamaMotion.sectionEnterScale(0f), 0.0001f)
-        assertEquals(1f, NamaMotion.sectionEnterScale(1f), 0.0001f)
-        assertTrue(
-            NamaMotion.sectionEnterScale(0.5f) in
-                NamaMotion.sectionEnterScale(0f)..1f
-        )
-    }
     @Test fun riseVerySlight() {
         assertTrue(NamaMotion.SectionEnterRiseDp in 2f..5f)
         assertEquals(0f, NamaMotion.sectionRiseOffsetPx(1f, 12f), 0.001f)

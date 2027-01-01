@@ -44,11 +44,13 @@ import java.util.concurrent.TimeUnit
  *    names past the cap are left uncached for the next visit
  *    instead of being negative-cached.
  *
+ * 4. Wikidata, 5. Wikimedia Commons and 6. Open Library as
+ *    alternative fallbacks (see their parsers below).
+ *
  * IMDb is NOT a photo source (removed round 132, slice B):
  * its unofficial suggestion endpoint and Amazon-hosted images
- * are gone from this chain entirely — Wikipedia/Wikimedia and
- * TVMaze are the only sources, credited in
- * THIRD_PARTY_NOTICES.md / NOTICE.
+ * are gone from this chain entirely — the sources above are
+ * the only ones, credited in THIRD_PARTY_NOTICES.md / NOTICE.
  *
  * Deliberately NOT used: TMDB / TheTVDB / Fanart (API keys)
  * and Openverse —
@@ -72,11 +74,10 @@ import java.util.concurrent.TimeUnit
  * falls through to the next source, then to the initial circle.
  *
  * Caching: resolved URLs (and definitive no-photo answers) are
- * kept in memory and in `cacheDir/person-photo-cache-v5.json`
- * (v3 since round 132: v2 entries may hold IMDb/Amazon URLs
- * from the removed source and negatives recorded before the
- * Persian langlink fallback existed — neither may keep
- * serving)
+ * kept in memory and in `cacheDir/person-photo-cache-v6.json`
+ * (v6 since the Wikidata/Commons/Open Library fallbacks:
+ * older negatives were recorded before those sources existed
+ * and must not keep hiding photos they can now find)
  * (30 days positive / 7 days negative, at most
  * [PERSON_PHOTO_CACHE_MAX_ENTRIES] entries, oldest dropped);
  * the image bytes themselves ride Coil's existing memory +
@@ -475,6 +476,183 @@ internal fun tvmazePhotoFromJson(json: String, name: String): String? {
 }
 
 /**
+ * Alternative fallback sources (keyless, verified live
+ * 2027-01-01), tried after Wikipedia/Wikimedia and TVMaze:
+ *
+ * 4. Wikidata — `wbsearchentities` for the exact label, then
+ *    the entity's claims: it must be a human (P31 = Q5) with
+ *    an image (P18); the file's bounded thumbnail comes from
+ *    the Commons imageinfo query below. Covers people whose
+ *    Wikipedia article has no pageimage but whose Wikidata
+ *    item carries a photo.
+ * 5. Wikimedia Commons — file search restricted to the exact
+ *    name at the start of the file title (`intitle:"Name"`),
+ *    JPEG/PNG only, first such file; its 250px thumbnail.
+ *    Covers photos that exist on Commons without being any
+ *    article's pageimage.
+ * 6. Open Library — author search (writers/screenwriters);
+ *    exactly one exact-name author with a photo id, served
+ *    as the bounded `-M` cover image. Several exact-named
+ *    authors are ambiguous and yield no photo.
+ *
+ * The same wrong-face guards apply throughout: exact name,
+ * single candidate, person check where the source offers one.
+ */
+
+/** Wikidata entity search for [name] (exact label preferred). */
+internal fun wikidataSearchUrl(name: String, lang: String): String =
+    "https://www.wikidata.org/w/api.php?action=wbsearchentities" +
+        "&search=" + URLEncoder.encode(name.trim(), "UTF-8") +
+        "&language=$lang&format=json&limit=5"
+
+/** The ONE exact-label entity id in a Wikidata search, or null. */
+internal fun wikidataEntityIdFromJson(json: String, name: String): String? {
+    val arr = runCatching {
+        JSONObject(json).optJSONArray("search")
+    }.getOrNull() ?: return null
+    val ids = HashSet<String>()
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val label = o.optString("label")
+        if (normalizePersonName(label) != normalizePersonName(name)) {
+            continue
+        }
+        // The description must also read as a person when present.
+        val description = o.optString("description")
+        if (description.isNotBlank() &&
+            !isPersonDescription(description)
+        ) continue
+        o.optString("id").takeIf { it.isNotBlank() }?.let { ids += it }
+    }
+    return ids.singleOrNull()
+}
+
+/** Wikidata claims (instance-of + image) for entity [id]. */
+internal fun wikidataClaimsUrl(id: String): String =
+    "https://www.wikidata.org/w/api.php?action=wbgetclaims" +
+        "&entity=" + URLEncoder.encode(id, "UTF-8") +
+        "&property=P31%7CP18&format=json"
+
+/**
+ * The P18 image file name from Wikidata claims, only when the
+ * entity is a human (P31 contains Q5); otherwise null.
+ */
+internal fun wikidataImageFileFromJson(json: String): String? {
+    val claims = runCatching {
+        JSONObject(json).optJSONObject("claims")
+    }.getOrNull() ?: return null
+    val p31 = claims.optJSONArray("P31") ?: return null
+    var human = false
+    for (i in 0 until p31.length()) {
+        val id = p31.optJSONObject(i)
+            ?.optJSONObject("mainsnak")
+            ?.optJSONObject("datavalue")
+            ?.optJSONObject("value")
+            ?.optString("id")
+        if (id == "Q5") human = true
+    }
+    if (!human) return null
+    val p18 = claims.optJSONArray("P18") ?: return null
+    for (i in 0 until p18.length()) {
+        val file = p18.optJSONObject(i)
+            ?.optJSONObject("mainsnak")
+            ?.optJSONObject("datavalue")
+            ?.optString("value")
+            ?.trim()
+        if (!file.isNullOrBlank()) return file
+    }
+    return null
+}
+
+/** Commons imageinfo (bounded thumbnail) for one file [title]. */
+internal fun commonsImageInfoUrl(fileTitle: String): String =
+    "https://commons.wikimedia.org/w/api.php?action=query" +
+        "&format=json&formatversion=2&prop=imageinfo" +
+        "&iiprop=url%7Cmime&iiurlwidth=$PERSON_PHOTO_THUMB_WIDTH_PX" +
+        "&titles=" + URLEncoder.encode(fileTitle, "UTF-8")
+
+/** Commons file search: exact [name] at the file title's start. */
+internal fun commonsSearchUrl(name: String): String =
+    "https://commons.wikimedia.org/w/api.php?action=query" +
+        "&format=json&formatversion=2&generator=search" +
+        "&gsrnamespace=6&gsrlimit=10&prop=imageinfo" +
+        "&iiprop=url%7Cmime&iiurlwidth=$PERSON_PHOTO_THUMB_WIDTH_PX" +
+        "&gsrsearch=" + URLEncoder.encode(
+            "intitle:\"${name.trim()}\" filetype:bitmap", "UTF-8"
+        )
+
+/**
+ * The bounded thumbnail from a Commons imageinfo/search
+ * response. With [name] given (search), the file title must
+ * start with the exact name followed by a separator, so a
+ * group/event photo merely mentioning the person later in
+ * its title is not taken; JPEG/PNG only.
+ */
+internal fun commonsPhotoFromJson(json: String, name: String? = null): String? {
+    val pages = runCatching {
+        JSONObject(json).optJSONObject("query")
+            ?.optJSONArray("pages")
+    }.getOrNull() ?: return null
+    var best: Pair<Int, String>? = null
+    for (i in 0 until pages.length()) {
+        val page = pages.optJSONObject(i) ?: continue
+        if (name != null) {
+            val title = page.optString("title")
+                .removePrefix("File:").trim()
+            val base = title.substringBeforeLast('.')
+            val normalizedBase = normalizePersonName(base)
+            val normalizedName = normalizePersonName(name)
+            if (normalizedBase != normalizedName &&
+                !normalizedBase.startsWith("$normalizedName ")
+            ) continue
+        }
+        val info = page.optJSONArray("imageinfo")
+            ?.optJSONObject(0) ?: continue
+        val mime = info.optString("mime")
+        if (mime != "image/jpeg" && mime != "image/png") continue
+        val thumb = info.optString("thumburl").trim()
+            .substringBefore('?')
+        if (!thumb.startsWith("https://thumb.wikimedia.org/")) continue
+        val index = page.optInt("index", i)
+        if (best == null || index < best.first) best = index to thumb
+    }
+    return best?.second
+}
+
+/** Open Library author search for [name]. */
+internal fun openLibraryAuthorSearchUrl(name: String): String =
+    "https://openlibrary.org/search/authors.json?fields=name,key,photos&q=" +
+        URLEncoder.encode(name.trim(), "UTF-8")
+
+/**
+ * The bounded author photo from an Open Library search:
+ * exactly one exact-name author carrying a photo id.
+ */
+internal fun openLibraryPhotoFromJson(json: String, name: String): String? {
+    val docs = runCatching {
+        JSONObject(json).optJSONArray("docs")
+    }.getOrNull() ?: return null
+    val keys = HashSet<String>()
+    var found: String? = null
+    for (i in 0 until docs.length()) {
+        val doc = docs.optJSONObject(i) ?: continue
+        if (normalizePersonName(doc.optString("name")) !=
+            normalizePersonName(name)
+        ) continue
+        keys += doc.optString("key").ifBlank { "doc-$i" }
+        val photos = doc.optJSONArray("photos") ?: continue
+        for (j in 0 until photos.length()) {
+            val id = photos.optLong(j, -1L)
+            if (id > 0) {
+                found = "https://covers.openlibrary.org/a/id/$id-M.jpg"
+                break
+            }
+        }
+    }
+    return if (keys.size == 1) found else null
+}
+
+/**
  * Round 137 — every person-photo size is bounded BEFORE any
  * download, like posters (whose shown file is a <=480x720
  * thumbnail, never the original):
@@ -525,6 +703,13 @@ private fun personPhotoSizedUrl(
     larger: Boolean = false
 ): String {
     val trimmed = url.trim().substringBefore('?').substringBefore('#')
+    if (trimmed.startsWith("https://covers.openlibrary.org/a/id/") &&
+        trimmed.endsWith("-M.jpg")
+    ) {
+        // Already the bounded medium author photo; Open
+        // Library serves no larger bounded variant we trust.
+        return trimmed
+    }
     if (trimmed.startsWith("https://static.tvmaze.com/")) {
         val medium = trimmed.replace(
             "/original_untouched/", "/medium_portrait/"
@@ -742,6 +927,85 @@ object PersonPhotoRepository {
             }
         }
 
+        // 4-6) Alternative fallbacks for the names still
+        // photo-less: Wikidata (P18 of a human entity),
+        // Wikimedia Commons (exact-name file), Open Library
+        // (authors). Sequential and capped like TVMaze; the
+        // candidate is the Latin name (English langlink title
+        // for Persian names), except Wikidata/Commons which
+        // also answer Persian labels directly.
+        val altAnswered = HashSet<String>()
+        var altSpent = 0
+        for (name in pending) {
+            if (name in out) continue
+            if (altSpent >= TVMAZE_LOOKUP_CAP) continue
+            val persian = isPersianScriptName(name)
+            val candidate = if (persian) {
+                englishTitles[name]?.let { tvmazeCandidateName(it) }
+            } else {
+                name
+            }
+            altSpent++
+            var answered = true
+            var url: String? = null
+
+            // 4) Wikidata.
+            val wdName = candidate ?: name
+            val wdLang = if (persian && candidate == null) "fa" else "en"
+            val searchBody = fetch(wikidataSearchUrl(wdName, wdLang))
+            if (searchBody == null) {
+                answered = false
+            } else {
+                val entityId = wikidataEntityIdFromJson(searchBody, wdName)
+                if (entityId != null) {
+                    val claimsBody = fetch(wikidataClaimsUrl(entityId))
+                    if (claimsBody == null) {
+                        answered = false
+                    } else {
+                        val file = wikidataImageFileFromJson(claimsBody)
+                        if (file != null) {
+                            val infoBody = fetch(
+                                commonsImageInfoUrl("File:$file")
+                            )
+                            if (infoBody == null) {
+                                answered = false
+                            } else {
+                                url = commonsPhotoFromJson(infoBody)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5) Wikimedia Commons exact-name file.
+            if (url == null && candidate != null) {
+                val body = fetch(commonsSearchUrl(candidate))
+                if (body == null) {
+                    answered = false
+                } else {
+                    url = commonsPhotoFromJson(body, candidate)
+                }
+            }
+
+            // 6) Open Library author photo.
+            if (url == null && candidate != null) {
+                val body = fetch(openLibraryAuthorSearchUrl(candidate))
+                if (body == null) {
+                    answered = false
+                } else {
+                    url = openLibraryPhotoFromJson(body, candidate)
+                }
+            }
+
+            if (answered) altAnswered += name
+            if (url != null) {
+                memory[name] = Entry(url, now)
+                dirty = true
+                out[name] = url
+                onPartial(LinkedHashMap(out))
+            }
+        }
+
         // Negative-cache only when every applicable source
         // definitively answered — a capped or failed source
         // leaves the name for the next visit instead of
@@ -751,7 +1015,7 @@ object PersonPhotoRepository {
         // and TVMaze when a Latin candidate exists.
         for (name in pending) {
             if (name in out || name !in wikiAnswered) continue
-            val answered = if (isPersianScriptName(name)) {
+            val answered = name in altAnswered && if (isPersianScriptName(name)) {
                 val english = englishTitles[name]
                 name in langlinkAnswered &&
                     (english == null ||
@@ -804,7 +1068,7 @@ object PersonPhotoRepository {
     }
 
     private fun cacheFile(context: Context): File =
-        File(context.cacheDir, "person-photo-cache-v5.json")
+        File(context.cacheDir, "person-photo-cache-v6.json")
 
     /**
      * One cached entry as it may be trusted: a blank URL is
@@ -827,7 +1091,8 @@ object PersonPhotoRepository {
         if (clean.isEmpty()) return null to atMs
         val trusted = clean.startsWith("https://thumb.wikimedia.org/") ||
             clean.startsWith("https://upload.wikimedia.org/") ||
-            clean.startsWith("https://static.tvmaze.com/")
+            clean.startsWith("https://static.tvmaze.com/") ||
+            clean.startsWith("https://covers.openlibrary.org/")
         return if (trusted) clean to atMs else null
     }
 

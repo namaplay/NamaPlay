@@ -376,7 +376,7 @@ class CastCrewUnifiedTest {
         )
         // Memory + disk cache, sequential capped TVMaze, and no
         // keyed/scraped source sneaks in.
-        assertTrue(repo.contains("person-photo-cache-v5.json"))
+        assertTrue(repo.contains("person-photo-cache-v6.json"))
         assertTrue(repo.contains("TVMAZE_LOOKUP_CAP"))
         assertFalse(repo.contains("themoviedb"))
         assertFalse(repo.contains("imdb.com"))
