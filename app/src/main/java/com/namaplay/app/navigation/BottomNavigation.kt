@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -561,10 +562,31 @@ fun BottomNavigationBar(
     // so the primary icon+label keep their contrast on it. Glass and
     // DEFAULT keep Jason's matte darker disc exactly.
     val neon = style == VisualStyle.NEON_GLASS
-    val selectedDisc = if (neon) colors.primary.copy(alpha = if (darkBar) 0.18f else 0.14f)
-        else Color.Black.copy(alpha = if (darkBar) 0.22f else 0.07f)
-    val pressedDisc = if (neon) colors.primary.copy(alpha = if (darkBar) 0.26f else 0.20f)
-        else Color.Black.copy(alpha = if (darkBar) 0.30f else 0.12f)
+    val liquidGlass = style != VisualStyle.DEFAULT
+    // Liquid-glass indicator (KernelSU / iOS style): a translucent
+    // white/black lens pill (0.10 at rest) with a specular edge,
+    // instead of the matte darker disc; DEFAULT keeps the disc.
+    val selectedDisc = when {
+        neon -> colors.primary.copy(alpha = if (darkBar) 0.18f else 0.14f)
+        liquidGlass && darkBar -> Color.White.copy(alpha = 0.10f)
+        liquidGlass -> Color.Black.copy(alpha = 0.10f)
+        else -> Color.Black.copy(alpha = if (darkBar) 0.22f else 0.07f)
+    }
+    val pressedDisc = when {
+        neon -> colors.primary.copy(alpha = if (darkBar) 0.26f else 0.20f)
+        liquidGlass && darkBar -> Color.White.copy(alpha = 0.16f)
+        liquidGlass -> Color.Black.copy(alpha = 0.14f)
+        else -> Color.Black.copy(alpha = if (darkBar) 0.30f else 0.12f)
+    }
+    // Specular edge: bright at the top rim, fading down — the
+    // liquid-glass light catch on the bar and its lens indicator.
+    val specularBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (darkBar) 0.35f else 0.55f),
+            Color.White.copy(alpha = 0.08f),
+            Color.Black.copy(alpha = if (darkBar) 0.18f else 0.06f)
+        )
+    )
 
     // Round 81, item 10 — liquid-glass lens state. lensActive = a
     // finger is down and the lens is following it; lensVisible also
@@ -598,7 +620,7 @@ fun BottomNavigationBar(
         }
     }
     val lensScale by animateFloatAsState(
-        if (lensActive) 1f else 0.72f,
+        if (lensActive) 1.18f else 0.72f,
         animationSpec = if (lensReducedMotion) NamaMotion.state(duration = 0)
             else NamaMotion.discSpring(),
         label = "nav-lens-scale"
@@ -659,8 +681,15 @@ fun BottomNavigationBar(
             // Round 43 (E) — real backdrop blur, clipped to the bar
             // shape, BEFORE the border, so the faint 1dp border still
             // draws on top of the blur. No-op when hazeActive is false.
-            .chromeHazeEffect(if (hazeActive) hazeState else null, barShape)
-            .glassChrome(barShape),
+            .chromeHazeEffect(
+                if (hazeActive) hazeState else null, barShape,
+                liquid = liquidGlass
+            )
+            .glassChrome(barShape)
+            .then(
+                if (liquidGlass) Modifier.border(1.dp, specularBrush, barShape)
+                else Modifier
+            ),
         shape = barShape,
         // Round 43 (E) — with real blur active the fill is Transparent: Haze
         // draws the pill fill itself (chromeHazeStyle: backgroundColor + tint,
@@ -1279,6 +1308,11 @@ fun BottomNavigationBar(
                             alpha = discAlpha
                         }
                         .background(discColor, discShape)
+                        .then(
+                            if (liquidGlass) Modifier.border(
+                                1.dp, specularBrush, discShape
+                            ) else Modifier
+                        )
                 )
                 LazyRow(
                     state = tabRowState,
@@ -1595,7 +1629,14 @@ fun BottomNavigationBar(
                     shape = CircleShape
                 }
                 .background(lensFill, CircleShape)
-                .border(1.dp, lensBorder, CircleShape)
+                .border(
+                    1.dp,
+                    if (liquidGlass) specularBrush
+                    else Brush.verticalGradient(
+                        listOf(lensBorder, lensBorder)
+                    ),
+                    CircleShape
+                )
         )
     }
 }

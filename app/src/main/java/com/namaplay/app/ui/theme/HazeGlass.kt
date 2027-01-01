@@ -110,10 +110,29 @@ fun chromeHazeStyle(): HazeStyle {
  * No-op (returns the modifier untouched) when there is no shared HazeState, in DEFAULT
  * style, or on a device where blur is unavailable — the caller keeps its plain fill then. */
 @Composable
-fun Modifier.chromeHazeEffect(state: HazeState?, shape: Shape): Modifier {
+fun Modifier.chromeHazeEffect(
+    state: HazeState?,
+    shape: Shape,
+    liquid: Boolean = false
+): Modifier {
     if (state == null || LocalVisualStyle.current == VisualStyle.DEFAULT) return this
     if (!isHazeBlurAvailable(LocalContext.current)) return this
     // Clip first: Haze 1.1.1 has no shape parameter (the shape overload is deprecated in
     // favour of exactly this: clip(shape).hazeChild(state, style)).
-    return this.clip(shape).hazeChild(state, chromeHazeStyle())
+    val style = if (liquid) {
+        // Liquid-glass bottom bar (KernelSU / iOS style): light
+        // blur and a more transparent fill so the backdrop stays
+        // vivid through the pill instead of heavy frost; the
+        // specular edge and lens indicator carry the glass read.
+        val surface = MaterialTheme.colorScheme.surface
+        chromeHazeStyle().copy(
+            backgroundColor = surface.copy(alpha = 0.32f),
+            tint = HazeTint(surface.copy(alpha = 0.12f)),
+            blurRadius = 8.dp,
+            noiseFactor = 0.05f
+        )
+    } else {
+        chromeHazeStyle()
+    }
+    return this.clip(shape).hazeChild(state, style)
 }
